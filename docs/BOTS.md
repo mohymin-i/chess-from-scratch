@@ -8,18 +8,70 @@ and resolves every capture sequence, so it won't leave pieces hanging and will p
 What makes the lower levels beatable is that they deliberately settle for a *good* move instead of the *best* one,
 and they don't search as deep.
 
-| Level | Name    | Style                                   | Thinking                           | Rough target |
-|-------|---------|-----------------------------------------|------------------------------------|--------------|
-| 1     | Pebble  | Solid and practical; punishes loose pieces | 3 plies, picks within ~70 cp of best | ~1100 |
-| 2     | Juniper | Sensible development, small inaccuracies | 4 plies, within ~45 cp              | ~1350 |
-| 3     | Corvid  | Tactical, values active pieces          | 6 plies, within ~25 cp              | ~1600 |
-| 4     | Bastion | Positional: pawn structure and king safety | 0.5 s a move, within ~10 cp       | ~1850 |
-| 5     | Tempest | Aggressive: attacks the king, avoids draws | 1.2 s a move, best move only      | ~2100 |
-| 6     | Zenith  | Full strength                           | 3 s a move, best move only          | ~2300 |
+| Level | Name    | Style                                      | Thinking                                 | Elo        |
+|-------|---------|--------------------------------------------|------------------------------------------|------------|
+| 1     | Pebble  | Solid and practical; punishes loose pieces | 3 plies, picks within ~70 cp of best     | 1100       |
+| 2     | Juniper | Sensible development, small inaccuracies   | 4 plies, within ~35 cp                   | 1550       |
+| 3     | Corvid  | Tactical, values active pieces             | 6 plies, within ~25 cp                   | 2000       |
+| 4     | Bastion | Positional: pawn structure and king safety | 9 plies, within ~10 cp                   | 2400       |
+| 5     | Tempest | Aggressive: attacks the king, avoids draws | 300,000 positions a move, best move only | 2800       |
+| 6     | Zenith  | Full strength                              | 3 s a move, best move only               | ~3250 (provisional) |
 
-The ratings are targets for tuning, not measurements against people. What *has* been measured: in bot-vs-bot
-games from varied openings, every level beats the one below it (`tests/bot_matches.cpp` checks levels 1 to 3 on
-every CI run; levels 4 to 6 were checked by hand at reduced time controls).
+Each level is about 400 Elo stronger than the one below it, so it wins roughly nine games in ten against it. Levels
+1-5 think a fixed amount (a depth, or a number of positions), so they play the same, and keep their rating, on any
+computer; Tempest takes about 0.1 s a move on a 2020 laptop. Zenith thinks for a fixed time, so on a faster computer
+than the one it was measured on it is a little stronger.
+
+> **Re-measured 2026-12-06,** after the evaluation rewrite and the static-exchange pruning: Pebble 1100, Juniper
+> 1534, Corvid 1954, Bastion 2378, Tempest 2770 (Zenith not re-run; 95% intervals about ±70 to ±120). Every level
+> got stronger by about the same amount, so with Pebble pinned the numbers barely moved, except Bastion: its
+> boosted king safety and pawn structure weights cost it more after the rewrite, and at 8 plies it measured 2287
+> (2186 to 2401). It now searches 9 plies. The earlier measurement is below.
+
+## How the ratings were measured
+
+The ratings come from games between computer players, not against people. They show how the levels compare with
+each other; how they compare with a human rating is an estimate (see below).
+
+- **The games.** `chess_ratings` (`tests/bot_ratings.cpp`) plays each pairing from 44 common openings, every one
+  with both colors. A game is adjudicated once the side to move has reported at least ten pawns' advantage for the
+  same side for 8 plies in a row, and drawn after 400 plies.
+- **Reference players.** Neighboring levels are too far apart to measure precisely from their games alone: when one
+  side wins 99%, a game or two either way moves the estimate by hundreds of points. So the ladder is filled in with
+  reference players: the same engine with no randomness, searching 1 to 8 plies or 150,000, 600,000 and 2,400,000
+  positions a move. Neighboring references score about 70 to 85% against each other, which is where results are
+  most informative, and every bot played the two or three references nearest to it.
+- **The fit.** The ratings are the ones that make all the results most likely under the Elo model (Bradley-Terry,
+  solved with minorization-maximization), with 95% intervals from refitting resampled games (`src/rating.h`).
+- **The anchor.** Results only fix the differences between ratings, so one number has to be chosen. Pebble is pinned
+  at 1100, the rating it was designed for. Everything else is measured relative to it.
+
+Measured, rounded in the table above (95% intervals are about ±50 to ±110 points): Pebble 1100, Juniper 1541,
+Corvid 1991, Bastion 2376, Tempest 2763, so the steps are 441, 450, 385 and 387 points. Zenith's number is
+provisional: in 8 games against the earlier 1.2-second Tempest it scored 69%, which puts it near 3250, but its full
+measurement (88 games against N2400k, about 80 minutes with the computer otherwise idle) is still to be run.
+
+**Comparing with human ratings.** Rating lists made only of computer players spread out more than human ones:
+programs exploit each other's consistent weaknesses in a way people don't, and a little search depth is worth more
+against another program than against a person. So treat the gaps as "how much stronger" and the upper numbers as
+generous. Ratings that match human play can only come from games against people; an app could collect those
+results and adjust the numbers over time.
+
+To reproduce or update the measurements after changing a bot (each game is appended to the file as it finishes,
+so a run can be stopped and resumed):
+
+```sh
+# The reference ladder, each with the next two up:
+./build-release/chess_ratings play ratings.csv --players D1,D2,D3,D4,D5,D6,D7,D8,N150k,N600k,N2400k
+# Each bot against the references nearest to it:
+./build-release/chess_ratings play ratings.csv --pairs Pebble:D1,Pebble:D2,Pebble:D3,Juniper:D3,Juniper:D4,Juniper:D5,Corvid:D5,Corvid:D6,Corvid:D7,Bastion:D8,Bastion:N150k,Bastion:N600k,Bastion:Tempest,Tempest:N150k,Tempest:N600k
+./build-release/chess_ratings play ratings.csv --pairs Zenith:N2400k,Zenith:Tempest --threads 3
+./build-release/chess_ratings fit ratings.csv
+```
+
+Use a Release build. Zenith's games need the machine otherwise idle and no more games at once (`--threads`) than
+the computer has fast cores, since a busy or throttled computer makes a timed bot weaker. `--set NAME.FIELD=VALUE`
+tries a changed setting without rebuilding.
 
 ## Why the weakest bot still gives new players a game
 
@@ -57,7 +109,7 @@ Move m = bot.chooseMove(game);
 | `maxDepth`, `maxNodes`, `moveTimeMs` | Search limits. Whichever is hit first stops the search; `0` means no limit for nodes and time. |
 | `randomMargin`, `temperature` | Candidate moves are those within `randomMargin` centipawns of the best. Each is picked with weight `exp(-(best - score) / temperature)`, so better moves are still more likely. `0` always plays the best move. |
 | `mistakeChance`, `mistakeMargin` | With this probability the margin widens for one move, like a human lapse. |
-| `candidateDepth` | Search depth used when choosing among candidates (defaults to `maxDepth`). |
+| `candidateDepth` | Search depth used when choosing among candidates (defaults to `maxDepth`). It caps the whole search for those moves, so a time limit only matters if the bot reaches this depth in less time. |
 | `humanLikeChoice` | When settling for a less-than-best move, prefer natural ones (recaptures, development, castling, checks) over aimless king walks, early edge-pawn pushes, early queen trips and moving a piece twice. On for levels 1-3. |
 | `openingVarietyPlies`, `openingVarietyMargin` | Lets even full-strength bots vary their first few moves so games don't repeat. |
 | `search.weights` | Percent scales for evaluation terms: `material`, `pieceSquare`, `mobility`, `kingSafety`, `pawnStructure`, `passedPawns`. This is where the personalities come from. |

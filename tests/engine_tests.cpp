@@ -38,11 +38,11 @@ std::vector<Board> randomPositions(int count, std::uint32_t seed) {
     return out;
 }
 
-// A copy of a built-in bot with any time limit shortened, so tests run quickly. Levels 1-3 have no time limit
-// (only depth and nodes), so they behave exactly as in real play.
+// A copy of a built-in bot with a short search, so tests run quickly even in sanitizer builds. Levels 1-3 search
+// little enough to stay exactly as in real play.
 BotSettings quick(int level) {
     BotSettings s = *findBot(std::to_string(level));
-    if (s.moveTimeMs > 0) {
+    if (level > 3) {
         s.moveTimeMs = 0;
         s.maxDepth = 4;
         s.candidateDepth = std::min(s.candidateDepth, 3);

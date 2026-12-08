@@ -27,7 +27,7 @@ struct BotSettings {
     std::string name;
     std::string description;
     int level = 0;        // 1 (weakest) to 6 (strongest) for the built-in bots
-    int approxRating = 0; // rough intended strength, not measured against humans
+    int approxRating = 0; // Elo from bot-vs-bot games with Pebble pinned at 1100 (docs/BOTS.md); approximate
 
     // Search limits. Any that is set applies; 0 means no limit for nodes and time.
     int maxDepth = 64;

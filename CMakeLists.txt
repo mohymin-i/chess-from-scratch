@@ -31,7 +31,8 @@ add_library(chess_core
         src/analysis.cpp
         src/savegame.cpp
         src/gameexport.cpp
-        src/piece.cpp)
+        src/piece.cpp
+        src/rating.cpp)
 target_include_directories(chess_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 # Game review can analyze positions on several threads.
 find_package(Threads REQUIRED)
@@ -56,7 +57,8 @@ add_executable(chess_tests
         tests/savegame_tests.cpp
         tests/edge_case_tests.cpp
         tests/export_tests.cpp
-        tests/property_tests.cpp)
+        tests/property_tests.cpp
+        tests/rating_tests.cpp)
 target_link_libraries(chess_tests PRIVATE chess_core)
 
 add_test(NAME unit_tests COMMAND chess_tests)
@@ -87,3 +89,7 @@ add_executable(chess_bench tests/benchmarks.cpp)
 target_link_libraries(chess_bench PRIVATE chess_core)
 add_test(NAME benchmarks COMMAND chess_bench --check)
 set_tests_properties(benchmarks PROPERTIES LABELS perf)
+
+# Elo ratings for the bots from bot-vs-bot matches (see docs/BOTS.md). Takes hours, so it isn't a ctest entry.
+add_executable(chess_ratings tests/bot_ratings.cpp)
+target_link_libraries(chess_ratings PRIVATE chess_core)

@@ -15,6 +15,9 @@ BotSettings make(int level, std::string name, std::string description, int ratin
     return s;
 }
 
+// Levels 1-5 think a fixed amount (a depth, or a number of positions), so they play the same on any computer and
+// their ratings hold everywhere. Only Zenith, the full-strength level, thinks for a fixed time. Each level is roughly
+// 400 Elo above the one below it in bot-vs-bot games; see docs/BOTS.md for how that was measured.
 std::vector<BotSettings> makeBuiltIns() {
     std::vector<BotSettings> bots;
 
@@ -40,11 +43,11 @@ std::vector<BotSettings> makeBuiltIns() {
     BotSettings juniper = make(2, "Juniper",
                                "Sees four moves ahead and plays sensible, developing chess. Makes the occasional "
                                "inaccuracy you can take advantage of.",
-                               1350);
+                               1550);
     juniper.maxDepth = 4;
     juniper.maxNodes = 200'000;
-    juniper.randomMargin = 45;
-    juniper.temperature = 25;
+    juniper.randomMargin = 35;
+    juniper.temperature = 20;
     juniper.mistakeChance = 0.04;
     juniper.mistakeMargin = 140;
     juniper.search.weights.mobility = 80;
@@ -55,7 +58,7 @@ std::vector<BotSettings> makeBuiltIns() {
     BotSettings corvid = make(3, "Corvid",
                               "A sharp tactician that loves active pieces. Calculates six moves deep and rarely "
                               "slips.",
-                              1600);
+                              2000);
     corvid.maxDepth = 6;
     corvid.maxNodes = 600'000;
     corvid.randomMargin = 25;
@@ -70,12 +73,11 @@ std::vector<BotSettings> makeBuiltIns() {
     BotSettings bastion = make(4, "Bastion",
                                "A patient positional player: solid pawns, a safe king, and slow squeezes. Very hard "
                                "to trick.",
-                               1850);
-    bastion.moveTimeMs = 500;
-    bastion.maxNodes = 3'000'000;
+                               2400);
+    bastion.maxDepth = 9;
+    bastion.maxNodes = 1'000'000;
     bastion.randomMargin = 10;
     bastion.temperature = 6;
-    bastion.candidateDepth = 7;
     bastion.search.weights.pawnStructure = 135;
     bastion.search.weights.kingSafety = 120;
     bastion.search.weights.passedPawns = 120;
@@ -86,8 +88,8 @@ std::vector<BotSettings> makeBuiltIns() {
     BotSettings tempest = make(5, "Tempest",
                                "Aggressive and relentless. Goes after your king and avoids quiet draws. Plays its "
                                "best move every time.",
-                               2100);
-    tempest.moveTimeMs = 1200;
+                               2800);
+    tempest.maxNodes = 300'000; // about 0.1 s a move on a 2020 laptop
     tempest.openingVarietyPlies = 8;
     tempest.openingVarietyMargin = 15;
     tempest.candidateDepth = 8;
@@ -100,7 +102,7 @@ std::vector<BotSettings> makeBuiltIns() {
     BotSettings zenith = make(6, "Zenith",
                               "Full strength: the deepest search and the most time. Varies its first few moves, then "
                               "plays the best move it can find.",
-                              2300);
+                              3250); // provisional: see docs/BOTS.md
     zenith.moveTimeMs = 3000;
     zenith.openingVarietyPlies = 6;
     zenith.openingVarietyMargin = 10;
@@ -112,13 +114,24 @@ std::vector<BotSettings> makeBuiltIns() {
     return bots;
 }
 
+// Plies played since the start of the game, from the move counters (so a game set up from a FEN counts from there).
+int gamePly(const Board& board) {
+    return (board.fullmoveNumber() - 1) * 2 + (board.sideToMove() == Color::Black ? 1 : 0);
+}
+
+std::string lower(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
 } // namespace
 
 double moveNaturalness(const Game& game, Move move) {
     const Board& board = game.board();
     const std::optional<Piece> piece = board.pieceAt(move.from());
     if (!piece) return 1.0;
-    const int ply = (board.fullmoveNumber() - 1) * 2 + (board.sideToMove() == Color::Black ? 1 : 0);
+    const int ply = gamePly(board);
     const bool opening = ply < 16;
     const int homeRank = piece->color == Color::White ? 0 : 7;
     const std::vector<Move>& history = game.moves();
@@ -147,16 +160,6 @@ double moveNaturalness(const Game& game, Move move) {
     if (inCheck(after)) w *= 1.15; // people look at checks first
     return w;
 }
-
-namespace {
-
-std::string lower(std::string_view s) {
-    std::string out(s);
-    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
-    return out;
-}
-
-} // namespace
 
 BotSettings BotSettings::validated() const {
     BotSettings s = *this;
@@ -219,17 +222,15 @@ SearchLimits Bot::limits(std::optional<int> clockMs, int incrementMs) const {
 
 Move Bot::chooseMove(const Game& game, std::optional<int> clockMs, int incrementMs) {
     last_ = SearchResult{};
-    if (game.status().isOver() || game.legalMoves().empty()) return Move();
+    if (game.status().isOver()) return Move(); // that includes having no legal moves
     const Board& board = game.board();
     const SearchLimits l = limits(clockMs, incrementMs);
 
-    // How far into the game we are, counted from the actual start position.
-    const int ply = (board.fullmoveNumber() - 1) * 2 + (board.sideToMove() == Color::Black ? 1 : 0);
     int margin = settings_.randomMargin;
     if (settings_.mistakeChance > 0 && std::uniform_real_distribution<double>(0, 1)(rng_) < settings_.mistakeChance) {
         margin = std::max(margin, settings_.mistakeMargin);
     }
-    if (ply < settings_.openingVarietyPlies) margin = std::max(margin, settings_.openingVarietyMargin);
+    if (gamePly(board) < settings_.openingVarietyPlies) margin = std::max(margin, settings_.openingVarietyMargin);
     // Against a bare king, finishing the game is the whole task, and the evaluation only nudges toward it (drive the
     // king to the edge, bring ours closer) by a few centipawns a move. Any randomness drowns that out and the bot
     // wanders until the 50-move rule, which no human of any level does with a queen or rook up. Play it straight.
