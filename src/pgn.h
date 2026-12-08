@@ -25,6 +25,9 @@
 
 using PgnTags = std::vector<std::pair<std::string, std::string>>;
 
+// The value of the first tag called `name`, or nullptr if there isn't one.
+const std::string* findTag(const PgnTags& tags, std::string_view name);
+
 // Thrown by parsePgn. what() names the game number, the line and the problem.
 class PgnError : public std::runtime_error {
 public:

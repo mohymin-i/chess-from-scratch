@@ -30,10 +30,9 @@ std::string csvCell(const std::string& value) {
     return out + "\"";
 }
 
-std::string tagValue(const PgnTags& tags, const std::string& name, const std::string& fallback = "") {
-    for (const auto& [n, v] : tags)
-        if (n == name) return v;
-    return fallback;
+std::string tagValue(const PgnTags& tags, std::string_view name, const char* fallback) {
+    const std::string* value = findTag(tags, name);
+    return value ? *value : fallback;
 }
 
 std::string fixed(double value, int decimals) {
@@ -93,9 +92,7 @@ std::string exportGamePgn(const Game& game, const GameExportOptions& options) {
 
     if (options.analysis) {
         const GameAnalysis& review = *options.analysis;
-        bool hasAnnotator = false;
-        for (const auto& [n, v] : pgn.tags) hasAnnotator |= n == "Annotator";
-        if (!hasAnnotator) pgn.tags.emplace_back("Annotator", "Chess from Scratch");
+        if (!findTag(pgn.tags, "Annotator")) pgn.tags.emplace_back("Annotator", "Chess from Scratch");
 
         Board board = game.startingBoard();
         const std::size_t count = std::min(review.moves.size(), game.moves().size());

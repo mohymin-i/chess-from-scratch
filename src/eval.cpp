@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <vector>
 
 #include "attacks.h"
 #include "movegen.h"
@@ -168,23 +169,67 @@ constexpr int pstIndex(Color color, Square sq) {
 constexpr Score MOBILITY_PER_SQUARE[4] = {{4, 4}, {5, 5}, {2, 4}, {1, 2}};
 constexpr int MOBILITY_TYPICAL[4] = {4, 6, 7, 13};
 
+// Pawn structure.
 constexpr Score DOUBLED_PAWN = {-10, -20};
 constexpr Score ISOLATED_PAWN = {-12, -14};
-// Passed pawn bonus by how far it has advanced (relative rank 0-7).
+// A pawn that has fallen behind its neighbors and can't safely advance to rejoin them.
+constexpr Score BACKWARD_PAWN = {-8, -18};
+// Pawns that defend each other or stand side by side, by relative rank. Doubled for a phalanx, halved when an enemy
+// pawn blocks the file ahead.
+constexpr int CONNECTED_PAWN[8] = {0, 4, 5, 8, 18, 32, 55, 0};
+
+// Passed pawns, by relative rank.
 constexpr Score PASSED_PAWN[8] = {{0, 0}, {5, 10}, {8, 15}, {15, 30}, {30, 55}, {50, 90}, {80, 140}, {0, 0}};
+// Extra endgame bonus per rank past the fourth when nothing of theirs stops the pawn: the whole path is free, or at
+// least the next square is.
+constexpr int PASSED_FREE_PATH = 22;
+constexpr int PASSED_SAFE_STEP = 10;
+// A pawn the enemy king can't catch, in a pawn ending. Close to the value of the queen it becomes.
+constexpr int UNSTOPPABLE_PASSER = 600;
+
+// Pieces.
 constexpr Score BISHOP_PAIR = {30, 50};
 constexpr Score ROOK_OPEN_FILE = {25, 10};
 constexpr Score ROOK_SEMI_OPEN_FILE = {12, 6};
+// A knight or bishop on the 4th-6th rank that no enemy pawn can ever chase away, more if a pawn defends it.
+constexpr Score KNIGHT_OUTPOST[2] = {{14, 6}, {30, 16}};
+constexpr Score BISHOP_OUTPOST[2] = {{6, 2}, {14, 6}};
+// A minor piece directly behind one of our pawns is shielded from frontal attack and doesn't block it.
+constexpr Score MINOR_BEHIND_PAWN = {8, 0};
+// Per own pawn on the bishop's color: they restrict it.
+constexpr Score BISHOP_PAWNS = {-2, -5};
+// A rook boxed in by its own uncastled king, like Kf1 with Rh1.
+constexpr Score TRAPPED_ROOK = {-45, -8};
+
+// Threats: what our pieces attack among theirs.
+constexpr Score THREAT_BY_PAWN = {48, 30};                     // their knight, bishop, rook or queen
+constexpr Score THREAT_BY_MINOR[6] = {{0, 12}, {0, 0}, {0, 0}, {40, 45}, {40, 45}, {0, 0}}; // by victim type
+constexpr Score THREAT_BY_ROOK[6] = {{0, 10}, {10, 15}, {10, 15}, {0, 0}, {40, 40}, {0, 0}};
+constexpr Score HANGING = {30, 18}; // an undefended piece we attack (not a pawn)
+constexpr Score THREAT_BY_KING = {10, 30}; // our king attacks an undefended piece or pawn
+
 constexpr int TEMPO = 12;
 
-// King safety: each enemy piece type adds "attack units" per square of our king zone it hits.
-constexpr int KING_ATTACK_UNITS[6] = {0, 2, 2, 3, 5, 0};
-constexpr int SHIELD_PAWN_MISSING = 14;
-constexpr int OPEN_FILE_NEAR_KING = 18;
+// King safety. Attacks on the enemy king add up to "danger"; the penalty grows with its square.
+constexpr int KING_ATTACK_WEIGHT[6] = {0, 65, 42, 36, 8, 0}; // per attacking piece, by type
+constexpr int KING_ADJACENT_HIT = 55;   // per attack on a square next to the king
+constexpr int KING_WEAK_SQUARE = 150;   // per king-zone square we attack that only the king or queen defends
+constexpr int SAFE_CHECK[6] = {0, 630, 510, 860, 620, 0}; // a piece of this type can check from a safe square
+constexpr int NO_QUEEN_DANGER = 700;    // attacking without a queen is much less dangerous
+constexpr int KING_DANGER_CAP = 2000;
+// Pawn shelter in front of our king, by the relative rank of our nearest pawn on each of the three files (0: none),
+// and storming enemy pawns by how far they've come (relative rank from our side).
+constexpr int SHELTER[8] = {-34, 0, 0, -10, -22, -28, -30, -30};
+constexpr int OPEN_FILE_NEAR_KING = 12;
+constexpr int STORM[8] = {0, 0, -30, -22, -10, -4, 0, 0};
+constexpr int BLOCKED_STORM[8] = {0, 0, -12, -6, 0, 0, 0, 0};
 
 constexpr Bitboard adjacentFiles(int file) {
     return (file > 0 ? fileMask(file - 1) : 0) | (file < 7 ? fileMask(file + 1) : 0);
 }
+
+constexpr Bitboard LIGHT_SQUARES = 0x55AA55AA55AA55AAULL;
+constexpr Bitboard DARK_SQUARES = ~LIGHT_SQUARES;
 
 int relativeRank(Color color, Square sq) { return color == Color::White ? rankOf(sq) : 7 - rankOf(sq); }
 
@@ -208,10 +253,34 @@ constexpr std::array<std::array<Bitboard, NUM_SQUARES>, NUM_COLORS> makePassedSp
 constexpr auto PASSED_SPANS = makePassedSpans();
 
 Bitboard passedSpan(Color color, Square sq) { return PASSED_SPANS[static_cast<int>(color)][sq]; }
+// The squares ahead of a pawn on its own file.
+Bitboard frontSpan(Color color, Square sq) { return passedSpan(color, sq) & fileMask(fileOf(sq)); }
 
 Bitboard pawnAttacksAll(Color color, Bitboard pawns) {
     if (color == Color::White) return ((pawns & ~FILE_A) << 7) | ((pawns & ~FILE_H) << 9);
     return ((pawns & ~FILE_A) >> 9) | ((pawns & ~FILE_H) >> 7);
+}
+// Squares attacked by two of the pawns at once.
+Bitboard pawnDoubleAttacks(Color color, Bitboard pawns) {
+    if (color == Color::White) return ((pawns & ~FILE_A) << 7) & ((pawns & ~FILE_H) << 9);
+    return ((pawns & ~FILE_A) >> 9) & ((pawns & ~FILE_H) >> 7);
+}
+
+Bitboard shiftForward(Color color, Bitboard b) { return color == Color::White ? b << 8 : b >> 8; }
+
+// Every square ahead of the given ones, toward the color's promotion rank, not including them.
+Bitboard fillForward(Color color, Bitboard b) {
+    b = shiftForward(color, b);
+    if (color == Color::White) {
+        b |= b << 8;
+        b |= b << 16;
+        b |= b << 32;
+    } else {
+        b |= b >> 8;
+        b |= b >> 16;
+        b |= b >> 32;
+    }
+    return b;
 }
 
 int chebyshev(Square a, Square b) {
@@ -225,77 +294,22 @@ int centerDistance(Square sq) {
     return f + r;
 }
 
-struct Terms {
-    Score material;
-    Score pieceSquare;
-    Score mobility;
-    Score kingSafety;
-    Score pawnStructure;
-    Score passedPawns;
+// ---------- Pawn structure ----------
+// Doubled, isolated, backward and connected pawns, and which pawns are passed. These depend on nothing but where
+// the pawns are, which changes far less often than the rest of the position, so results are cached by pawn layout.
+
+struct PawnEntry {
+    Bitboard white = 0;
+    Bitboard black = 0;
+    bool filled = false;
+    Score structure[NUM_COLORS];
+    Bitboard passed[NUM_COLORS] = {};
 };
 
-// Adds everything for one side to `t` (white adds, black subtracts afterwards).
-void evaluateSide(const Board& board, Color us, Terms& t) {
+Score evaluatePawns(Color us, Bitboard ourPawns, Bitboard theirPawns, Bitboard& passed) {
     const Color them = opposite(us);
-    const Bitboard occupied = board.occupancy();
-    const Bitboard own = board.occupancy(us);
-    const Bitboard ourPawns = board.pieces(us, PieceType::Pawn);
-    const Bitboard theirPawns = board.pieces(them, PieceType::Pawn);
     const Bitboard theirPawnAttacks = pawnAttacksAll(them, theirPawns);
-    const Square theirKing = static_cast<Square>(std::countr_zero(board.pieces(them, PieceType::King)));
-    const Bitboard theirKingZone = kingAttacks(theirKing) | squareBit(theirKing);
-
-    int attackUnits = 0;
-    int attackers = 0;
-
-    for (int t6 = 0; t6 < 6; ++t6) {
-        const auto type = static_cast<PieceType>(t6);
-        for (Bitboard b = board.pieces(us, type); b;) {
-            const Square sq = popLsb(b);
-            t.material += Score{eval::PIECE_VALUE_MG[t6], eval::PIECE_VALUE_EG[t6]};
-            t.pieceSquare += Score{PST_MG[t6][pstIndex(us, sq)], PST_EG[t6][pstIndex(us, sq)]};
-
-            if (type == PieceType::Pawn || type == PieceType::King) continue;
-            const Bitboard attacks = pieceAttacks(type, sq, occupied);
-            const int reachable = popCount(attacks & ~own & ~theirPawnAttacks);
-            t.mobility += MOBILITY_PER_SQUARE[t6 - 1] * (reachable - MOBILITY_TYPICAL[t6 - 1]);
-            if (const int hits = popCount(attacks & theirKingZone)) {
-                ++attackers;
-                attackUnits += KING_ATTACK_UNITS[t6] * hits;
-            }
-            if (type == PieceType::Rook) {
-                const Bitboard file = fileMask(fileOf(sq));
-                if (!(file & ourPawns)) t.pieceSquare += (file & theirPawns) ? ROOK_SEMI_OPEN_FILE : ROOK_OPEN_FILE;
-            }
-        }
-    }
-
-    if (popCount(board.pieces(us, PieceType::Bishop)) >= 2) t.material += BISHOP_PAIR;
-
-    // Attacking their king. Grows with the square of the pressure, and only counts with two or more attackers
-    // (one piece alone rarely mates). It's a middlegame term: without queens there's little danger.
-    if (attackers >= 2 && board.pieces(us, PieceType::Queen)) {
-        t.kingSafety.mg += std::min(attackUnits * attackUnits, 500) / 2;
-    }
-
-    // Our own king's pawn shield, for a king still near its back rank.
-    const Square ourKing = static_cast<Square>(std::countr_zero(board.pieces(us, PieceType::King)));
-    if (relativeRank(us, ourKing) <= 1) {
-        const int kf = fileOf(ourKing);
-        for (int f = std::max(0, kf - 1); f <= std::min(7, kf + 1); ++f) {
-            const Bitboard filePawns = ourPawns & fileMask(f);
-            // A shield pawn counts if it's on the first two ranks in front of the king.
-            const int forward = us == Color::White ? 1 : -1;
-            const int r1 = rankOf(ourKing) + forward;
-            const int r2 = rankOf(ourKing) + 2 * forward;
-            Bitboard shieldRanks = 0;
-            if (r1 >= 0 && r1 < 8) shieldRanks |= rankMask(r1);
-            if (r2 >= 0 && r2 < 8) shieldRanks |= rankMask(r2);
-            if (!(filePawns & shieldRanks)) t.kingSafety.mg -= SHIELD_PAWN_MISSING;
-            if (!filePawns) t.kingSafety.mg -= OPEN_FILE_NEAR_KING;
-        }
-    }
-
+    Score score;
     // Pawn structure, with whole-board bit operations instead of a loop over files. Folding the ranks together gives
     // one bit per file that has a pawn. Every pawn beyond the first on its file is doubled, so they number pawns minus
     // occupied files; a pawn is isolated when neither neighboring file has one.
@@ -303,18 +317,258 @@ void evaluateSide(const Board& board, Color us, Terms& t) {
     fold |= fold >> 16;
     fold |= fold >> 8;
     const Bitboard pawnFiles = fold & 0xFF;
-    t.pawnStructure += DOUBLED_PAWN * (popCount(ourPawns) - popCount(pawnFiles));
+    score += DOUBLED_PAWN * (popCount(ourPawns) - popCount(pawnFiles));
     const Bitboard isolatedFiles = pawnFiles & ~((pawnFiles << 1) | (pawnFiles >> 1));
-    t.pawnStructure += ISOLATED_PAWN * popCount(ourPawns & (isolatedFiles * FILE_A));
+    const Bitboard isolated = ourPawns & (isolatedFiles * FILE_A);
+    score += ISOLATED_PAWN * popCount(isolated);
+
     for (Bitboard b = ourPawns; b;) {
         const Square sq = popLsb(b);
-        if (passedSpan(us, sq) & theirPawns) continue;
+        const Bitboard bit = squareBit(sq);
+        const int rr = relativeRank(us, sq);
+        const Bitboard neighbors = adjacentFiles(fileOf(sq));
+        const Bitboard phalanx = ourPawns & neighbors & rankMask(rankOf(sq));
+        const bool supported = pawnAttacks(them, sq) & ourPawns;
+        const bool opposed = frontSpan(us, sq) & theirPawns;
+        // Passed: no enemy pawn ahead on this or a neighboring file. Of two on one file, only the front one counts.
+        if (!(passedSpan(us, sq) & theirPawns) && !(frontSpan(us, sq) & ourPawns)) passed |= bit;
+        if (phalanx || supported) {
+            const int v = CONNECTED_PAWN[rr] * (phalanx ? 2 : 1) / (opposed ? 2 : 1);
+            score += Score{v, v * std::max(0, rr - 2) / 4};
+        } else if (!(bit & isolated)) {
+            // Backward: no pawn beside or behind it on the neighboring files can ever defend it, and stepping
+            // forward walks into an enemy pawn's capture.
+            const Bitboard behindOrLevel = neighbors & (passedSpan(them, sq) | rankMask(rankOf(sq)));
+            if (!(ourPawns & behindOrLevel) && (shiftForward(us, bit) & (theirPawnAttacks | theirPawns))) {
+                score += BACKWARD_PAWN;
+            }
+        }
+    }
+    return score;
+}
+
+// One cache per thread, since game review evaluates on several threads at once. 16384 entries of 56 bytes.
+const PawnEntry& probePawns(const Board& board) {
+    constexpr int BITS = 14;
+    thread_local std::vector<PawnEntry> cache(std::size_t{1} << BITS);
+    const Bitboard white = board.pieces(Color::White, PieceType::Pawn);
+    const Bitboard black = board.pieces(Color::Black, PieceType::Pawn);
+    const std::uint64_t key = (white * 0x9E3779B97F4A7C15ULL) ^ (black * 0xC2B2AE3D27D4EB4FULL);
+    PawnEntry& e = cache[(key ^ (key >> 29)) >> (64 - BITS)];
+    if (!e.filled || e.white != white || e.black != black) {
+        e.white = white;
+        e.black = black;
+        e.filled = true;
+        e.passed[0] = e.passed[1] = 0;
+        e.structure[0] = evaluatePawns(Color::White, white, black, e.passed[0]);
+        e.structure[1] = evaluatePawns(Color::Black, black, white, e.passed[1]);
+    }
+    return e;
+}
+
+struct Terms {
+    Score material;
+    Score pieceSquare;
+    Score mobility; // also threats: both measure how active the pieces are
+    Score kingSafety;
+    Score pawnStructure;
+    Score passedPawns;
+};
+
+// What one side's pieces attack, filled in by evaluatePieces and read by the terms that compare both sides.
+struct Attacks {
+    Bitboard byType[6] = {};
+    Bitboard all = 0;
+    Bitboard twice = 0; // attacked by at least two of our pieces
+    // Against the enemy king.
+    int kingAttackers = 0;
+    int kingAttackWeight = 0;
+    int kingAdjacentHits = 0;
+
+    void add(int type, Bitboard attacks) {
+        byType[type] |= attacks;
+        twice |= all & attacks;
+        all |= attacks;
+    }
+};
+
+// The parts that only need this side's own attacks: material, piece-square tables, mobility, piece placement and
+// pawn structure. Fills in `a` for the second pass.
+void evaluatePieces(const Board& board, Color us, Terms& t, Attacks& a) {
+    const Color them = opposite(us);
+    const Bitboard occupied = board.occupancy();
+    const Bitboard own = board.occupancy(us);
+    const Bitboard ourPawns = board.pieces(us, PieceType::Pawn);
+    const Bitboard theirPawns = board.pieces(them, PieceType::Pawn);
+    const Bitboard ourPawnAttacks = pawnAttacksAll(us, ourPawns);
+    const Bitboard theirPawnAttacks = pawnAttacksAll(them, theirPawns);
+    const Square ourKing = kingSquare(board, us);
+    const Square theirKing = kingSquare(board, them);
+    const Bitboard theirKingAdjacent = kingAttacks(theirKing);
+    // Their king's surroundings, reaching one rank further out toward us.
+    const Bitboard theirKingZone = (theirKingAdjacent | squareBit(theirKing)) |
+                                   shiftForward(them, theirKingAdjacent | squareBit(theirKing));
+    // Squares their pawns attack now or could after advancing: where our pieces can never be chased off by a pawn.
+    const Bitboard theirPawnSpan = pawnAttacksAll(them, theirPawns | fillForward(them, theirPawns));
+    const Bitboard outpostRanks = us == Color::White ? (rankMask(3) | rankMask(4) | rankMask(5))
+                                                     : (rankMask(2) | rankMask(3) | rankMask(4));
+
+    a.byType[0] = ourPawnAttacks;
+    a.byType[5] = kingAttacks(ourKing);
+    a.all = ourPawnAttacks | a.byType[5];
+    a.twice = pawnDoubleAttacks(us, ourPawns) | (ourPawnAttacks & a.byType[5]);
+
+    for (int t6 = 0; t6 < 6; ++t6) {
+        const auto type = static_cast<PieceType>(t6);
+        const Bitboard pieces = board.pieces(us, type);
+        t.material += Score{eval::PIECE_VALUE_MG[t6], eval::PIECE_VALUE_EG[t6]} * popCount(pieces);
+        for (Bitboard b = pieces; b;) {
+            const Square sq = popLsb(b);
+            t.pieceSquare += Score{PST_MG[t6][pstIndex(us, sq)], PST_EG[t6][pstIndex(us, sq)]};
+
+            if (type == PieceType::Pawn || type == PieceType::King) continue;
+            const Bitboard attacks = pieceAttacks(type, sq, occupied);
+            a.add(t6, attacks);
+            const int reachable = popCount(attacks & ~own & ~theirPawnAttacks);
+            t.mobility += MOBILITY_PER_SQUARE[t6 - 1] * (reachable - MOBILITY_TYPICAL[t6 - 1]);
+            if (attacks & theirKingZone) {
+                ++a.kingAttackers;
+                a.kingAttackWeight += KING_ATTACK_WEIGHT[t6];
+                a.kingAdjacentHits += popCount(attacks & theirKingAdjacent);
+            }
+
+            if (type == PieceType::Knight || type == PieceType::Bishop) {
+                const Bitboard bit = squareBit(sq);
+                if (bit & outpostRanks & ~theirPawnSpan) {
+                    const int supported = (bit & ourPawnAttacks) ? 1 : 0;
+                    t.pieceSquare += type == PieceType::Knight ? KNIGHT_OUTPOST[supported] : BISHOP_OUTPOST[supported];
+                }
+                if (shiftForward(us, bit) & ourPawns) t.pieceSquare += MINOR_BEHIND_PAWN;
+                if (type == PieceType::Bishop) {
+                    const Bitboard sameColor = (bit & LIGHT_SQUARES) ? LIGHT_SQUARES : DARK_SQUARES;
+                    t.pieceSquare += BISHOP_PAWNS * popCount(ourPawns & sameColor);
+                }
+            } else if (type == PieceType::Rook) {
+                const Bitboard file = fileMask(fileOf(sq));
+                if (!(file & ourPawns)) {
+                    t.pieceSquare += (file & theirPawns) ? ROOK_SEMI_OPEN_FILE : ROOK_OPEN_FILE;
+                } else if (reachable <= 3 && relativeRank(us, sq) == 0 && relativeRank(us, ourKing) == 0) {
+                    // Hemmed in on the back rank by a king that walked toward it instead of castling.
+                    const int kf = fileOf(ourKing);
+                    if ((kf < 4) == (fileOf(sq) < kf)) t.pieceSquare += TRAPPED_ROOK;
+                }
+            }
+        }
+    }
+
+    if (popCount(board.pieces(us, PieceType::Bishop)) >= 2) t.material += BISHOP_PAIR;
+
+}
+
+// The terms that compare both sides' attacks: threats, king danger and how far passed pawns can run.
+void evaluateInteractions(const Board& board, Color us, Terms& t, const Attacks& ours, const Attacks& theirs,
+                          Bitboard passed) {
+    const Color them = opposite(us);
+    const Bitboard occupied = board.occupancy();
+    const Bitboard ourPawns = board.pieces(us, PieceType::Pawn);
+    const Bitboard theirPawns = board.pieces(them, PieceType::Pawn);
+    const Bitboard theirPieces = board.occupancy(them);
+    const Square ourKing = kingSquare(board, us);
+    const Square theirKing = kingSquare(board, them);
+
+    // ---- Threats ----
+    const Bitboard theirNonPawns = theirPieces & ~theirPawns & ~board.pieces(them, PieceType::King);
+    t.mobility += THREAT_BY_PAWN * popCount(ours.byType[0] & theirNonPawns);
+    // Pieces they defend with a pawn, or twice when we attack once, are not really weak.
+    const Bitboard stronglyDefended = theirs.byType[0] | (theirs.twice & ~ours.twice);
+    const Bitboard weak = theirPieces & ~stronglyDefended & ours.all;
+    const Bitboard minorTargets = (theirNonPawns | weak) & (ours.byType[1] | ours.byType[2]);
+    for (Bitboard b = minorTargets; b;) {
+        t.mobility += THREAT_BY_MINOR[static_cast<int>(board.pieceAtUnchecked(popLsb(b))->type)];
+    }
+    for (Bitboard b = weak & ours.byType[3]; b;) {
+        t.mobility += THREAT_BY_ROOK[static_cast<int>(board.pieceAtUnchecked(popLsb(b))->type)];
+    }
+    t.mobility += HANGING * popCount(theirNonPawns & ours.all & ~theirs.all);
+    if (weak & ours.byType[5] & ~theirs.all) t.mobility += THREAT_BY_KING;
+
+    // ---- Our attack on their king ----
+    if (ours.kingAttackers >= 2 || (ours.kingAttackers == 1 && board.pieces(us, PieceType::Queen))) {
+        const Bitboard zone = kingAttacks(theirKing);
+        // Zone squares we attack that they defend only with the king or queen, or not at all.
+        const Bitboard weakZone = zone & ours.all & ~theirs.twice &
+                                  (~theirs.all | theirs.byType[5] | theirs.byType[4]);
+        // Checks from squares they don't guard (or only guard weakly while we have a second attacker there).
+        const Bitboard safe = ~board.occupancy(us) & (~theirs.all | (weakZone & ours.twice));
+        const Bitboard rookChecks = rookAttacks(theirKing, occupied);
+        const Bitboard bishopChecks = bishopAttacks(theirKing, occupied);
+        int danger = ours.kingAttackers * ours.kingAttackWeight + KING_ADJACENT_HIT * ours.kingAdjacentHits +
+                     KING_WEAK_SQUARE * popCount(weakZone);
+        if ((rookChecks | bishopChecks) & ours.byType[4] & safe) danger += SAFE_CHECK[4];
+        if (rookChecks & ours.byType[3] & safe) danger += SAFE_CHECK[3];
+        if (bishopChecks & ours.byType[2] & safe) danger += SAFE_CHECK[2];
+        if (knightAttacks(theirKing) & ours.byType[1] & safe) danger += SAFE_CHECK[1];
+        if (!board.pieces(us, PieceType::Queen)) danger -= NO_QUEEN_DANGER;
+        if (danger > 100) {
+            danger = std::min(danger, KING_DANGER_CAP);
+            t.kingSafety += Score{danger * danger / 11000, danger / 32};
+        }
+    }
+
+    // ---- Our own king's pawn shelter, and enemy pawns storming it ----
+    {
+        const int kf = std::clamp(fileOf(ourKing), 1, 6);
+        const Bitboard aheadRanks = fillForward(us, rankMask(rankOf(ourKing))) | rankMask(rankOf(ourKing));
+        int shelter = 0;
+        for (int f = kf - 1; f <= kf + 1; ++f) {
+            const Bitboard file = fileMask(f);
+            const Bitboard mine = ourPawns & file & aheadRanks;
+            const Bitboard theirsOnFile = theirPawns & file;
+            // Our pawn closest to our back rank, and their most advanced pawn, both as relative ranks from our side.
+            const int ourRank = mine ? relativeRank(us, us == Color::White ? lsb(mine) : msb(mine)) : 0;
+            shelter += SHELTER[ourRank];
+            if (!(ourPawns & file) && !theirsOnFile) shelter -= OPEN_FILE_NEAR_KING;
+            if (theirsOnFile) {
+                const Square front = us == Color::White ? lsb(theirsOnFile) : msb(theirsOnFile);
+                const int stormRank = relativeRank(us, front);
+                const bool blocked = ourRank && ourRank + 1 == stormRank;
+                shelter += blocked ? BLOCKED_STORM[stormRank] : STORM[stormRank];
+            }
+        }
+        t.kingSafety.mg += shelter;
+    }
+
+    // ---- Passed pawns ----
+    const bool theyHavePieces = theirPieces & ~theirPawns & ~board.pieces(them, PieceType::King);
+    int unstoppable = 0;
+    for (Bitboard b = passed; b;) {
+        const Square sq = popLsb(b);
         const int rr = relativeRank(us, sq);
         t.passedPawns += PASSED_PAWN[rr];
         // In the endgame, kings matter for passed pawns: ours should be close, theirs far from where it promotes.
         const Square promotion = makeSquare(fileOf(sq), us == Color::White ? 7 : 0);
         t.passedPawns.eg += (chebyshev(theirKing, promotion) - chebyshev(ourKing, promotion)) * rr;
+
+        const Bitboard path = frontSpan(us, sq);
+        const Bitboard stop = shiftForward(us, squareBit(sq));
+        if (rr >= 3) {
+            const int w = rr - 2;
+            const Bitboard unsafe = path & (theirs.all | theirPieces);
+            if (!unsafe) {
+                t.passedPawns.eg += PASSED_FREE_PATH * w;
+            } else if (!(unsafe & stop)) {
+                t.passedPawns.eg += PASSED_SAFE_STEP * w;
+            } else if (stop & theirPieces) {
+                t.passedPawns -= Score{PASSED_PAWN[rr].mg / 3, PASSED_PAWN[rr].eg / 3}; // blockaded
+            }
+        }
+        // Rule of the square, giving their king the move to be safe about whose turn it is.
+        if (!theyHavePieces && !(path & occupied)) {
+            const int movesToPromote = rr == 1 ? 5 : 7 - rr;
+            if (chebyshev(theirKing, promotion) > movesToPromote + 1) unstoppable = std::max(unstoppable, rr);
+        }
     }
+    if (unstoppable) t.passedPawns.eg += UNSTOPPABLE_PASSER + 10 * unstoppable;
 }
 
 int nonPawnMaterial(const Board& board, Color c) {
@@ -340,40 +594,56 @@ int gamePhase(const Board& board) {
 int evaluate(const Board& board, const EvalWeights& w) {
     Terms white;
     Terms black;
-    evaluateSide(board, Color::White, white);
-    evaluateSide(board, Color::Black, black);
+    Attacks whiteAttacks;
+    Attacks blackAttacks;
+    evaluatePieces(board, Color::White, white, whiteAttacks);
+    evaluatePieces(board, Color::Black, black, blackAttacks);
+    const PawnEntry& pawnInfo = probePawns(board);
+    white.pawnStructure += pawnInfo.structure[0];
+    black.pawnStructure += pawnInfo.structure[1];
+    evaluateInteractions(board, Color::White, white, whiteAttacks, blackAttacks, pawnInfo.passed[0]);
+    evaluateInteractions(board, Color::Black, black, blackAttacks, whiteAttacks, pawnInfo.passed[1]);
 
+    // Each side's terms are scaled before they're subtracted, so a weight affects both colors identically.
     Score total;
-    total += scaled(white.material, w.material);
-    total -= scaled(black.material, w.material);
-    total += scaled(white.pieceSquare, w.pieceSquare);
-    total -= scaled(black.pieceSquare, w.pieceSquare);
-    total += scaled(white.mobility, w.mobility);
-    total -= scaled(black.mobility, w.mobility);
-    total += scaled(white.kingSafety, w.kingSafety);
-    total -= scaled(black.kingSafety, w.kingSafety);
-    total += scaled(white.pawnStructure, w.pawnStructure);
-    total -= scaled(black.pawnStructure, w.pawnStructure);
-    total += scaled(white.passedPawns, w.passedPawns);
-    total -= scaled(black.passedPawns, w.passedPawns);
+    const auto weigh = [&](Score Terms::*term, int percent) {
+        total += scaled(white.*term, percent);
+        total -= scaled(black.*term, percent);
+    };
+    weigh(&Terms::material, w.material);
+    weigh(&Terms::pieceSquare, w.pieceSquare);
+    weigh(&Terms::mobility, w.mobility);
+    weigh(&Terms::kingSafety, w.kingSafety);
+    weigh(&Terms::pawnStructure, w.pawnStructure);
+    weigh(&Terms::passedPawns, w.passedPawns);
+
+    const int nonPawn[NUM_COLORS] = {nonPawnMaterial(board, Color::White), nonPawnMaterial(board, Color::Black)};
+    const int pawns[NUM_COLORS] = {popCount(board.pieces(Color::White, PieceType::Pawn)),
+                                   popCount(board.pieces(Color::Black, PieceType::Pawn))};
+
+    // Opposite-colored bishops and nothing else but pawns: the defender's bishop holds the squares the attacker's
+    // can't, and an extra pawn or even two often isn't enough to win.
+    const Bitboard whiteBishops = board.pieces(Color::White, PieceType::Bishop);
+    const Bitboard blackBishops = board.pieces(Color::Black, PieceType::Bishop);
+    if (nonPawn[0] == eval::PIECE_VALUE_MG[2] && nonPawn[1] == eval::PIECE_VALUE_MG[2] && whiteBishops &&
+        blackBishops && !(whiteBishops & LIGHT_SQUARES) != !(blackBishops & LIGHT_SQUARES)) {
+        total.eg /= 2;
+    }
 
     const int phase = gamePhase(board);
     int score = (total.mg * phase + total.eg * (eval::MAX_PHASE - phase)) / eval::MAX_PHASE;
 
     // Endgame knowledge. "Strong" is decided by material, not by the score, so both colors are treated alike.
-    const int whiteNonPawn = nonPawnMaterial(board, Color::White);
-    const int blackNonPawn = nonPawnMaterial(board, Color::Black);
-    const int whitePawns = popCount(board.pieces(Color::White, PieceType::Pawn));
-    const int blackPawns = popCount(board.pieces(Color::Black, PieceType::Pawn));
-    const int whiteTotal = whiteNonPawn + 100 * whitePawns;
-    const int blackTotal = blackNonPawn + 100 * blackPawns;
+    const int whiteTotal = nonPawn[0] + 100 * pawns[0];
+    const int blackTotal = nonPawn[1] + 100 * pawns[1];
     if (whiteTotal != blackTotal) {
-        const Color strong = whiteTotal > blackTotal ? Color::White : Color::Black;
+        const int s = whiteTotal > blackTotal ? 0 : 1;
+        const Color strong = static_cast<Color>(s);
         const bool white = strong == Color::White;
-        const int strongMaterial = white ? whiteNonPawn : blackNonPawn;
-        const int weakMaterial = white ? blackNonPawn : whiteNonPawn;
-        const int strongPawns = white ? whitePawns : blackPawns;
-        const int weakPawns = white ? blackPawns : whitePawns;
+        const int strongMaterial = nonPawn[s];
+        const int weakMaterial = nonPawn[1 - s];
+        const int strongPawns = pawns[s];
+        const int weakPawns = pawns[1 - s];
         const Bitboard strongKnights = board.pieces(strong, PieceType::Knight);
         const bool onlyKnights = strongMaterial == popCount(strongKnights) * eval::PIECE_VALUE_MG[1];
 

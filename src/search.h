@@ -38,6 +38,9 @@ constexpr int mateInMoves(int score) { return score > 0 ? (MATE - score + 1) / 2
 // both sides always recapture with their least valuable piece and may stop when it stops paying. In centipawns,
 // from the mover's point of view. Non-captures score the risk of the moved piece being taken.
 int staticExchange(const Board& board, Move move);
+// staticExchange(board, move) >= threshold, but faster: it stops as soon as the answer is known, which is usually
+// after a step or two. For pruning, which only needs a yes or no.
+bool staticExchangeAtLeast(const Board& board, Move move, int threshold);
 } // namespace search
 
 // When to stop. Any limit that is reached stops the search; 0 means "no limit" for nodes and time.
@@ -116,6 +119,9 @@ private:
     void begin(const Board& board, const std::vector<std::uint64_t>& history, const SearchLimits& limits,
                const SearchSettings& settings);
     int evaluateHere() const { return evaluate(board_, settings_.weights); }
+    std::int64_t elapsedMs() const {
+        return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start_).count();
+    }
 
     void orderMoves(MoveList& moves, int* scores, Move ttMove, int ply) const;
     TTEntry* probe(std::uint64_t key);

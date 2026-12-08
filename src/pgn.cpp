@@ -437,10 +437,15 @@ std::optional<int> parseClock(std::string_view text) {
 
 std::vector<PgnGame> parsePgn(std::string_view text) { return Parser(text).run(); }
 
-std::string PgnGame::tag(std::string_view name) const {
+const std::string* findTag(const PgnTags& tags, std::string_view name) {
     for (const auto& [n, v] : tags)
-        if (n == name) return v;
-    return "";
+        if (n == name) return &v;
+    return nullptr;
+}
+
+std::string PgnGame::tag(std::string_view name) const {
+    const std::string* value = findTag(tags, name);
+    return value ? *value : std::string();
 }
 
 std::string resultToken(const GameStatus& status) {
