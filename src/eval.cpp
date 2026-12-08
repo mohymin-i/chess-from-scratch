@@ -662,7 +662,12 @@ int evaluate(const Board& board, const EvalWeights& w) {
         if (weakMaterial == 0 && weakPawns == 0 && strongMaterial >= eval::PIECE_VALUE_MG[3] && !onlyKnights) {
             const Square strongKing = kingSquare(board, strong);
             const Square weakKing = kingSquare(board, opposite(strong));
-            const int bonus = 10 * centerDistance(weakKing) + 4 * (7 - chebyshev(strongKing, weakKing));
+            // Without pawns this is the whole plan, so it has to outweigh the positional terms (mobility, piece
+            // squares, threats), which pull the pieces to the center instead; at the lower weights a depth-3 bot
+            // could still wander into the 50-move rule. With pawns, promoting is the plan and this only helps.
+            const bool pawnless = strongPawns == 0;
+            const int bonus = (pawnless ? 20 : 10) * centerDistance(weakKing) +
+                              (pawnless ? 16 : 4) * (7 - chebyshev(strongKing, weakKing));
             score += white ? bonus : -bonus;
         }
     }
