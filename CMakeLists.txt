@@ -59,7 +59,7 @@ add_executable(chess_tests
         tests/export_tests.cpp
         tests/property_tests.cpp
         tests/rating_tests.cpp)
-target_link_libraries(chess_tests PRIVATE chess_core)
+# chess_tests links chess_core through chess_ui (below); linking both would list chess_core twice.
 
 add_test(NAME unit_tests COMMAND chess_tests)
 
@@ -93,3 +93,77 @@ set_tests_properties(benchmarks PROPERTIES LABELS perf)
 # Elo ratings for the bots from bot-vs-bot matches (see docs/BOTS.md). Takes hours, so it isn't a ctest entry.
 add_executable(chess_ratings tests/bot_ratings.cpp)
 target_link_libraries(chess_ratings PRIVATE chess_core)
+
+# ---- The graphical app (roadmap milestone 2) ----
+# Board-interaction logic that needs no window lives in chess_ui, so the tests cover it everywhere. The app itself
+# needs SDL3 (windowing, input, drawing) and Dear ImGui (panels, menus, text); it's only built when SDL3 is found,
+# so CI and anyone who just wants the engine don't need either.
+add_library(chess_ui gui/board_view.cpp gui/piece_set.cpp gui/settings.cpp gui/sound_synth.cpp)
+target_include_directories(chess_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/gui)
+target_link_libraries(chess_ui PUBLIC chess_core)
+target_link_libraries(chess_tests PRIVATE chess_ui)
+target_sources(chess_tests PRIVATE tests/gui_logic_tests.cpp tests/piece_set_tests.cpp)
+target_compile_definitions(chess_tests PRIVATE CHESS_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
+
+option(CHESS_GUI "Build the graphical app if SDL3 is available" ON)
+if (CHESS_GUI)
+    find_package(SDL3 CONFIG QUIET)
+    if (SDL3_FOUND)
+        include(FetchContent)
+        FetchContent_Declare(imgui
+                URL https://github.com/ocornut/imgui/archive/refs/tags/v1.92.9.tar.gz
+                DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+        FetchContent_MakeAvailable(imgui)
+        add_library(imgui STATIC
+                ${imgui_SOURCE_DIR}/imgui.cpp
+                ${imgui_SOURCE_DIR}/imgui_draw.cpp
+                ${imgui_SOURCE_DIR}/imgui_tables.cpp
+                ${imgui_SOURCE_DIR}/imgui_widgets.cpp
+                ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
+                ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp)
+        target_include_directories(imgui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+        target_link_libraries(imgui PUBLIC SDL3::SDL3)
+        # Third-party code: don't hold it to this project's warning flags.
+        target_compile_options(imgui PRIVATE -w)
+
+        add_executable(chess_gui MACOSX_BUNDLE
+                gui/main.cpp
+                gui/app.cpp
+                gui/app_ui.cpp
+                gui/app_board.cpp
+                gui/theme.cpp
+                gui/font_check.cpp
+                gui/piece_renderer.cpp
+                gui/pieces.cpp
+                gui/sound.cpp
+                gui/workers.cpp)
+        # A private copy of ImGui's stb_truetype, to check fonts before ImGui loads them: third-party code.
+        set_source_files_properties(gui/font_check.cpp PROPERTIES COMPILE_OPTIONS "-w")
+        set_target_properties(chess_gui PROPERTIES OUTPUT_NAME "Chess from Scratch"
+                MACOSX_BUNDLE_BUNDLE_NAME "Chess from Scratch"
+                MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.mohymin-i.chess-from-scratch")
+        target_link_libraries(chess_gui PRIVATE chess_ui imgui)
+        # SDL3_image reads piece sets made of image files (SVG, PNG and more). Without it the app still builds, with
+        # the built-in and font piece sets only.
+        find_package(SDL3_image CONFIG QUIET)
+        if (SDL3_image_FOUND)
+            target_link_libraries(chess_gui PRIVATE SDL3_image::SDL3_image)
+            target_compile_definitions(chess_gui PRIVATE CHESS_HAS_SDL_IMAGE)
+        else()
+            message(STATUS "SDL3_image not found: the app can't load image piece sets (install SDL3_image for them)")
+        endif()
+        # The bundled piece sets: inside the app bundle on macOS, next to the program elsewhere. A development build
+        # run from the build folder also falls back to the source tree.
+        if (APPLE)
+            set(CHESS_ASSETS_DEST "$<TARGET_BUNDLE_CONTENT_DIR:chess_gui>/Resources/assets")
+        else()
+            set(CHESS_ASSETS_DEST "$<TARGET_FILE_DIR:chess_gui>/assets")
+        endif()
+        add_custom_command(TARGET chess_gui POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets ${CHESS_ASSETS_DEST}
+                COMMENT "Copying the bundled piece sets")
+        target_compile_definitions(chess_gui PRIVATE CHESS_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
+    else()
+        message(STATUS "SDL3 not found: skipping the graphical app (install SDL3 to build it)")
+    endif()
+endif()

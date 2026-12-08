@@ -1,0 +1,247 @@
+// The graphical app's window-free logic: board geometry and turning clicks and drags into moves.
+#include "board_view.h"
+#include "settings.h"
+#include "sound_synth.h"
+#include "test_framework.h"
+
+namespace {
+Board fen(const char* text) { return Board::fromFen(text); }
+
+MoveList legalMoves(const Board& board) {
+    MoveList moves;
+    generateLegal(board, moves);
+    return moves;
+}
+} // namespace
+
+TEST(gui_geometry_maps_squares_both_ways_up) {
+    BoardGeometry g{100, 50, 800, false};
+    CHECK_EQ(g.squareSize(), 100.0f);
+    CHECK_EQ(g.squareX(A1), 100.0f);
+    CHECK_EQ(g.squareY(A1), 750.0f); // white at the bottom
+    CHECK_EQ(g.squareAt(150, 790), A1);
+    CHECK_EQ(g.squareAt(850, 60), H8);
+    CHECK_EQ(g.squareAt(99, 60), NO_SQUARE);
+    CHECK_EQ(g.squareAt(900, 60), NO_SQUARE); // the right edge belongs to no square
+    g.flipped = true;
+    CHECK_EQ(g.squareX(A1), 800.0f);
+    CHECK_EQ(g.squareY(A1), 50.0f);
+    CHECK_EQ(g.squareAt(150, 790), H8);
+    for (Square sq = A1; sq <= H8; ++sq) {
+        for (const bool flipped : {false, true}) {
+            g.flipped = flipped;
+            CHECK_EQ(g.squareAt(g.squareX(sq) + 1, g.squareY(sq) + 1), sq);
+        }
+    }
+}
+
+TEST(gui_click_to_move) {
+    const Board board;
+    const MoveList legal = legalMoves(board);
+    MoveInput input;
+    CHECK(input.press(board, legal, E2, true) == MoveInput::Outcome::None);
+    CHECK(input.release(legal, E2) == MoveInput::Outcome::None);
+    CHECK_EQ(input.selected(), E2);
+    CHECK_EQ(input.targets(legal), squareBit(E3) | squareBit(E4));
+    CHECK(input.press(board, legal, E4, true) == MoveInput::Outcome::Move);
+    CHECK_EQ(toUci(input.move()), std::string("e2e4"));
+    CHECK_EQ(input.selected(), NO_SQUARE);
+}
+
+TEST(gui_drag_and_drop) {
+    const Board board;
+    const MoveList legal = legalMoves(board);
+    MoveInput input;
+    input.press(board, legal, G1, true);
+    CHECK(input.dragging());
+    CHECK(input.release(legal, F3) == MoveInput::Outcome::Move);
+    CHECK_EQ(toUci(input.move()), std::string("g1f3"));
+    // Dropping on an illegal square snaps back and keeps the piece selected.
+    input.press(board, legal, G1, true);
+    CHECK(input.release(legal, G4) == MoveInput::Outcome::None);
+    CHECK_EQ(input.selected(), G1);
+    CHECK(!input.dragging());
+    // So does dropping off the board.
+    input.press(board, legal, G1, true);
+    CHECK(input.release(legal, NO_SQUARE) == MoveInput::Outcome::None);
+    CHECK_EQ(input.selected(), G1);
+}
+
+TEST(gui_selection_rules) {
+    const Board board;
+    const MoveList legal = legalMoves(board);
+    MoveInput input;
+    // Clicking the selected piece again deselects it.
+    input.press(board, legal, E2, true);
+    input.release(legal, E2);
+    input.press(board, legal, E2, true);
+    input.release(legal, E2);
+    CHECK_EQ(input.selected(), NO_SQUARE);
+    // Clicking another own piece switches the selection.
+    input.press(board, legal, E2, true);
+    input.release(legal, E2);
+    input.press(board, legal, D2, true);
+    input.release(legal, D2);
+    CHECK_EQ(input.selected(), D2);
+    // Clicking an empty square that isn't a destination, or an enemy piece, deselects.
+    input.press(board, legal, A5, true);
+    CHECK_EQ(input.selected(), NO_SQUARE);
+    input.press(board, legal, E7, true);
+    CHECK_EQ(input.selected(), NO_SQUARE);
+    // While it isn't the player's turn nothing can be selected.
+    input.press(board, legal, E2, false);
+    CHECK_EQ(input.selected(), NO_SQUARE);
+}
+
+TEST(gui_promotion_asks_first) {
+    const Board board = fen("8/4P1k1/8/8/8/8/8/4K3 w - - 0 1");
+    const MoveList legal = legalMoves(board);
+    MoveInput input;
+    input.press(board, legal, E7, true);
+    CHECK(input.release(legal, E8) == MoveInput::Outcome::NeedsPromotion);
+    CHECK(input.promotionPending());
+    CHECK_EQ(input.promotionTo(), E8);
+    // The picker takes clicks; the board ignores them meanwhile.
+    CHECK(input.press(board, legal, E1, true) == MoveInput::Outcome::None);
+    CHECK(input.choosePromotion(legal, PieceType::Knight) == MoveInput::Outcome::Move);
+    CHECK_EQ(toUci(input.move()), std::string("e7e8n"));
+    CHECK(!input.promotionPending());
+    // Cancelling leaves nothing selected or pending.
+    input.press(board, legal, E7, true);
+    input.release(legal, E8);
+    input.cancelPromotion();
+    CHECK(!input.promotionPending());
+    CHECK(input.choosePromotion(legal, PieceType::Queen) == MoveInput::Outcome::None);
+}
+
+TEST(gui_material_balance) {
+    CHECK_EQ(materialBalance(Board()), 0);
+    CHECK_EQ(materialBalance(fen("rnb1kbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")), 9);
+    CHECK_EQ(materialBalance(fen("4k3/8/8/8/8/8/8/R3K3 b - - 0 1")), 5);
+    CHECK_EQ(materialBalance(fen("4k3/pp6/8/8/8/8/8/4K3 w - - 0 1")), -2);
+}
+
+TEST(gui_settings_round_trip) {
+    AppSettings s;
+    s.theme = "VS Code Dark+";
+    s.boardStyle = "Green";
+    s.pieceSet = "chessnut";
+    s.uiScale = 1.25f;
+    s.showCoordinates = false;
+    s.showEvalBar = true;
+    s.sound = false;
+    s.volume = 35;
+    s.premoves = false;
+    s.opponent = "Human";
+    s.color = 2;
+    s.timeControl = "300+3";
+    s.sideBarWidth = 333;
+    s.windowWidth = 1920;
+    CHECK(parseSettings(serializeSettings(s)) == s);
+    CHECK(parseSettings(serializeSettings(AppSettings{})) == AppSettings{});
+}
+
+TEST(gui_settings_survive_bad_files) {
+    // Empty, junk, unknown keys and out-of-range values all leave usable settings.
+    CHECK(parseSettings("") == AppSettings{});
+    CHECK(parseSettings("\x01\x02 garbage\n=\n==\n# comment\nno equals sign\n") == AppSettings{});
+    const AppSettings s = parseSettings("future_key = 7\ncolor = 9\nside_bar_width = -50\nui_scale = 1000\n"
+                                        "coordinates = maybe\npanel_height = 12abc\n  theme =  GitHub Light \r\n");
+    CHECK_EQ(s.color, 2);
+    CHECK_EQ(s.sideBarWidth, 180);
+    CHECK_EQ(parseSettings("volume = 250\n").volume, 100);
+    CHECK_EQ(s.uiScale, 2.0f);
+    CHECK(s.showCoordinates); // unreadable: the default stays
+    CHECK_EQ(s.panelHeight, AppSettings{}.panelHeight);
+    CHECK_EQ(s.theme, std::string("GitHub Light"));
+    // A value can't smuggle in another key.
+    AppSettings sneaky;
+    sneaky.opponent = "Pebble\ntheme = Hacked";
+    CHECK_EQ(parseSettings(serializeSettings(sneaky)).theme, AppSettings{}.theme);
+}
+
+TEST(gui_sounds_are_clean) {
+    // Every effect has sound in it, stays in range (no clipping), and starts and ends in silence (no clicks).
+    for (const int rate : {22050, 44100, 48000}) {
+        for (int e = 0; e < NUM_SOUND_EFFECTS; ++e) {
+            const std::vector<float> clip = synthesize(static_cast<SoundEffect>(e), rate);
+            CHECK(clip.size() > static_cast<std::size_t>(rate / 20)); // at least 50 ms
+            CHECK(clip.size() < static_cast<std::size_t>(rate * 3));  // and short
+            float peak = 0;
+            for (const float s : clip) peak = std::max(peak, std::abs(s));
+            CHECK(peak > 0.2f);
+            CHECK(peak <= 0.9f + 1e-6f);
+            CHECK_EQ(clip.front(), 0.0f);
+            CHECK(std::abs(clip.back()) < 1e-3f);
+        }
+    }
+    // The same effect always sounds the same.
+    CHECK(synthesize(SoundEffect::Capture, 48000) == synthesize(SoundEffect::Capture, 48000));
+}
+
+TEST(gui_premove_targets) {
+    // White to move; Black pre-moves. A rook's rays ignore the pieces in the way, which may move.
+    const Board b = fen("r3k2r/pppq1ppp/2n5/4p3/4P3/2N5/PPPQ1PPP/R3K2R w KQkq - 0 1");
+    const Bitboard rook = premoveTargets(b, A8);
+    CHECK(rook & squareBit(A1)); // through its own pawn and White's
+    CHECK(rook & squareBit(H8)); // onto its own rook's square: a possible recapture
+    CHECK(!(rook & squareBit(B7)));
+    // Pawns: one or two forward from the start, and both captures whether or not anything is there.
+    const Bitboard pawn = premoveTargets(b, B7);
+    CHECK_EQ(pawn, squareBit(B6) | squareBit(B5) | squareBit(A6) | squareBit(C6));
+    CHECK_EQ(premoveTargets(b, E5), squareBit(E4) | squareBit(D4) | squareBit(F4));
+    // Castling while the rights remain, even with a piece in the way now.
+    CHECK(premoveTargets(b, E8) & squareBit(G8));
+    CHECK(premoveTargets(b, E8) & squareBit(C8));
+    const Board noRights = fen("r3k2r/pppq1ppp/2n5/4p3/4P3/2N5/PPPQ1PPP/R3K2R w KQ - 0 1");
+    CHECK(!(premoveTargets(noRights, E8) & (squareBit(G8) | squareBit(C8))));
+    CHECK_EQ(premoveTargets(b, D4), Bitboard{0}); // empty square
+}
+
+TEST(gui_premove_resolves_against_the_new_position) {
+    // Black queued ...exd4 hoping White plays d4; White did.
+    Board b = fen("rnbqkbnr/pppp1ppp/8/4p3/3P4/8/PPP1PPPP/RNBQKBNR b KQkq d3 0 2");
+    const std::optional<Move> take = resolvePremove(legalMoves(b), E5, D4);
+    CHECK(take.has_value());
+    CHECK(take->isCapture());
+    // A pre-move that isn't legal now resolves to nothing.
+    CHECK(!resolvePremove(legalMoves(b), E5, F4).has_value());
+    // A promotion becomes a queen.
+    b = fen("8/1P6/8/8/8/8/k7/4K3 w - - 0 1");
+    const std::optional<Move> promote = resolvePremove(legalMoves(b), B7, B8);
+    CHECK(promote.has_value());
+    CHECK(promote->promotionType() == PieceType::Queen);
+    // Castling, written as the king's two-square step.
+    b = fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1");
+    CHECK(resolvePremove(legalMoves(b), E1, G1).has_value());
+    CHECK(resolvePremove(legalMoves(b), E1, G1)->isCastle());
+}
+
+TEST(gui_premove_input) {
+    // White is thinking; Black (the player) picks up a knight and drops it.
+    const Board b = fen("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq e6 0 2");
+    const MoveList legal = legalMoves(b);
+    MoveInput in;
+    CHECK(in.pressPremove(b, Color::Black, G1) == MoveInput::Outcome::None); // not the player's piece
+    CHECK_EQ(in.selected(), NO_SQUARE);
+    CHECK(in.pressPremove(b, Color::Black, G8) == MoveInput::Outcome::None);
+    CHECK(in.premoving());
+    CHECK(in.dragging());
+    CHECK(in.release(legal, F6) == MoveInput::Outcome::Premove);
+    CHECK_EQ(in.premoveFrom(), G8);
+    CHECK_EQ(in.premoveTo(), F6);
+    CHECK_EQ(in.selected(), NO_SQUARE);
+    // Click, then click a square the piece can't reach: no pre-move, and the selection goes.
+    CHECK(in.pressPremove(b, Color::Black, G8) == MoveInput::Outcome::None);
+    CHECK(in.release(legal, G8) == MoveInput::Outcome::None); // a click: stays selected
+    CHECK_EQ(in.selected(), G8);
+    CHECK(in.pressPremove(b, Color::Black, G4) == MoveInput::Outcome::None);
+    CHECK_EQ(in.selected(), NO_SQUARE);
+    // Picked up for a pre-move, but White moved first: the next press carries on as a normal move.
+    CHECK(in.pressPremove(b, Color::Black, G8) == MoveInput::Outcome::None);
+    CHECK(in.release(legal, G8) == MoveInput::Outcome::None);
+    const Board after = fen("rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2");
+    CHECK(in.press(after, legalMoves(after), F6, true) == MoveInput::Outcome::Move);
+    CHECK(!in.premoving());
+    CHECK_EQ(in.move().from(), G8);
+}

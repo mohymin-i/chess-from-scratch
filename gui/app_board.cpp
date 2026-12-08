@@ -1,0 +1,605 @@
+// The board area of the editor: player strips with clocks, the board itself, the evaluation bar, the promotion
+// picker and the game-over card.
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+
+#include "app.h"
+#include "movegen.h"
+#include "pieces.h"
+
+namespace {
+
+constexpr float ANIMATION_SECONDS = 0.14f;
+
+// "4:59", or "0:12.3" in the last 20 seconds, or "1:02:03" for long clocks.
+std::string formatClockTime(int ms) {
+    char buf[32];
+    if (ms < 20'000) {
+        std::snprintf(buf, sizeof buf, "0:%02d.%d", ms / 1000, (ms % 1000) / 100);
+    } else {
+        const int s = (ms + 999) / 1000; // round up, so 4:59.4 shows as 5:00 and the clock never reads 0 early
+        if (s >= 3600) std::snprintf(buf, sizeof buf, "%d:%02d:%02d", s / 3600, (s / 60) % 60, s % 60);
+        else std::snprintf(buf, sizeof buf, "%d:%02d", s / 60, s % 60);
+    }
+    return buf;
+}
+
+float easeOut(float t) { return 1 - (1 - t) * (1 - t) * (1 - t); }
+
+ImVec2 lerp(ImVec2 a, ImVec2 b, float t) { return ImVec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t); }
+
+} // namespace
+
+std::string App::fitText(const std::string& text, float maxWidth) {
+    if (ImGui::CalcTextSize(text.c_str()).x <= maxWidth) return text;
+    const float ellipsis = ImGui::CalcTextSize("...").x;
+    // Binary search for the longest prefix that fits with the ellipsis.
+    std::size_t lo = 0;
+    std::size_t hi = text.size();
+    while (lo < hi) {
+        const std::size_t mid = (lo + hi + 1) / 2;
+        if (ImGui::CalcTextSize(text.data(), text.data() + mid).x + ellipsis <= maxWidth) lo = mid;
+        else hi = mid - 1;
+    }
+    // Don't split a UTF-8 character, and don't leave a dangling space before the ellipsis.
+    while (lo > 0 && (static_cast<unsigned char>(text[lo]) & 0xC0) == 0x80) --lo;
+    while (lo > 0 && text[lo - 1] == ' ') --lo;
+    return text.substr(0, lo) + "...";
+}
+
+void App::drawBoardArea(ImVec2 pos, ImVec2 size) {
+    ImDrawList* draw = ImGui::GetWindowDrawList();
+    const float margin = px(16);
+    const float stripH = std::round(px(46));
+    const float evalW = settings_.showEvalBar ? std::round(px(16)) : 0;
+    const float evalGap = settings_.showEvalBar ? px(10) : 0;
+    const float availW = size.x - 2 * margin - evalW - evalGap;
+    const float availH = size.y - 2 * margin - 2 * stripH;
+    float boardSize = std::floor(std::max(px(160), std::min(availW, availH)) / 8) * 8;
+
+    BoardGeometry g;
+    g.size = boardSize;
+    g.x = std::round(pos.x + (size.x - boardSize + evalW + evalGap) / 2);
+    g.y = std::round(pos.y + (size.y - boardSize) / 2);
+    g.flipped = flipped_;
+
+    const Color top = flipped_ ? Color::White : Color::Black;
+    drawPlayerStrip(draw, ImVec2(g.x, g.y - stripH), boardSize, stripH, top);
+    drawPlayerStrip(draw, ImVec2(g.x, g.y + boardSize), boardSize, stripH, opposite(top));
+    if (settings_.showEvalBar) drawEvalBar(draw, ImVec2(g.x - evalGap - evalW, g.y), ImVec2(evalW, boardSize));
+
+    drawBoard(draw, g);
+    handleBoardInput(g);
+    drawPromotionPicker(ImGui::GetForegroundDrawList(), g);
+    drawGameOverCard(g);
+}
+
+void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
+    const Theme& t = theme();
+    const Board& board = viewedBoard();
+    const float sq = g.squareSize();
+    const ImVec4 light = lightSquareColor();
+    const ImVec4 dark = darkSquareColor();
+
+    // A thin frame, like a bordered box on GitHub.
+    draw->AddRect(ImVec2(g.x - 1, g.y - 1), ImVec2(g.x + g.size + 1, g.y + g.size + 1), toU32(t.boardBorder),
+                  0, 0, 1.0f);
+
+    // Squares, then highlights on top.
+    for (int s = 0; s < 64; ++s) {
+        const auto square = static_cast<Square>(s);
+        const ImVec2 p(g.squareX(square), g.squareY(square));
+        const bool isLight = (fileOf(square) + rankOf(square)) % 2 == 1;
+        draw->AddRectFilled(p, ImVec2(p.x + sq, p.y + sq), toU32(isLight ? light : dark));
+    }
+    const auto tint = [&](Square s, const ImVec4& c) {
+        if (s == NO_SQUARE) return;
+        const ImVec2 p(g.squareX(s), g.squareY(s));
+        draw->AddRectFilled(p, ImVec2(p.x + sq, p.y + sq), toU32(c));
+    };
+    if (settings_.highlightLastMove && viewPly_ > 0) {
+        const Move last = game_.moves()[viewPly_ - 1];
+        tint(last.from(), t.lastMove);
+        tint(last.to(), t.lastMove);
+    }
+    if (input_.selected() != NO_SQUARE && live()) {
+        tint(input_.selected(), input_.premoving() ? withAlpha(t.danger, 0.4f) : t.selectedSquare);
+    }
+    if (premove_) {
+        tint(premove_->from, withAlpha(t.danger, 0.4f));
+        tint(premove_->to, withAlpha(t.danger, 0.55f));
+    }
+    if (inCheck(board)) {
+        // A soft glow under the king in check.
+        const Square k = kingSquare(board, board.sideToMove());
+        const ImVec2 c(g.squareX(k) + sq / 2, g.squareY(k) + sq / 2);
+        for (int i = 6; i >= 1; --i) {
+            draw->AddCircleFilled(c, sq * 0.09f * i, toU32(t.check, 0.18f), 32);
+        }
+    }
+
+    // Hovered target square while dragging.
+    const ImVec2 mouse = ImGui::GetMousePos();
+    if (input_.dragging()) {
+        const Square over = g.squareAt(mouse.x, mouse.y);
+        if (over != NO_SQUARE) {
+            const ImVec2 p(g.squareX(over), g.squareY(over));
+            draw->AddRect(p, ImVec2(p.x + sq, p.y + sq), toU32(withAlpha(t.text, 0.55f)), 0, 0, std::max(2.0f, sq * 0.05f));
+        }
+    }
+
+    // Coordinates inside the edge squares, in the opposite square color, as most sites draw them.
+    if (settings_.showCoordinates) {
+        ImGui::PushFont(nullptr, std::max(9.0f, sq / scale_ * 0.19f));
+        for (int i = 0; i < 8; ++i) {
+            const int file = g.flipped ? 7 - i : i;
+            const Square fileSq = makeSquare(file, g.flipped ? 7 : 0);
+            const char fileChar[2] = {static_cast<char>('a' + file), 0};
+            const bool fileLight = (fileOf(fileSq) + rankOf(fileSq)) % 2 == 1;
+            const ImVec2 fs = ImGui::CalcTextSize(fileChar);
+            draw->AddText(ImVec2(g.squareX(fileSq) + sq - fs.x - sq * 0.06f, g.y + g.size - fs.y - sq * 0.02f),
+                          toU32(fileLight ? dark : light), fileChar);
+
+            const int rank = g.flipped ? i : 7 - i;
+            const Square rankSq = makeSquare(g.flipped ? 7 : 0, rank);
+            const char rankChar[2] = {static_cast<char>('1' + rank), 0};
+            const bool rankLight = (fileOf(rankSq) + rankOf(rankSq)) % 2 == 1;
+            draw->AddText(ImVec2(g.x + sq * 0.06f, g.squareY(rankSq) + sq * 0.03f), toU32(rankLight ? dark : light),
+                          rankChar);
+        }
+        ImGui::PopFont();
+    }
+
+    // The move being animated, if any.
+    std::optional<Animation> anim = animation_;
+    float progress = 1;
+    if (anim) {
+        progress = std::chrono::duration<float>(Clock::now() - anim->start).count() / ANIMATION_SECONDS;
+        if (progress >= 1 || anim->ply != viewPly_) {
+            animation_.reset();
+            anim.reset();
+        }
+    }
+
+    // Pieces.
+    const bool dragging = input_.dragging() && live();
+    for (int s = 0; s < 64; ++s) {
+        const auto square = static_cast<Square>(s);
+        const std::optional<Piece> piece = board.pieceAt(square);
+        if (!piece) continue;
+        if (anim && (square == anim->to || square == anim->rookTo)) continue;
+        if (input_.promotionPending() && square == input_.promotionFrom()) continue;
+        const float alpha = dragging && square == input_.selected() ? 0.3f : 1.0f;
+        pieces_.draw(pieceSet(), draw, *piece, ImVec2(g.squareX(square), g.squareY(square)), sq, t, alpha);
+    }
+    if (anim) {
+        const float e = easeOut(progress);
+        const auto slide = [&](Square from, Square to, Piece piece) {
+            const ImVec2 a(g.squareX(from), g.squareY(from));
+            const ImVec2 b(g.squareX(to), g.squareY(to));
+            pieces_.draw(pieceSet(), draw, piece, lerp(a, b, e), sq, t);
+        };
+        if (anim->rookFrom != NO_SQUARE) slide(anim->rookFrom, anim->rookTo, {PieceType::Rook, anim->piece.color});
+        slide(anim->from, anim->to, anim->piece);
+    }
+
+    // Legal destinations: dots on empty squares, rings around captures.
+    if (settings_.showLegalMoves && live() && input_.selected() != NO_SQUARE && !input_.promotionPending()) {
+        Bitboard targets =
+            input_.premoving() ? input_.premoveTargetsOfSelected() : input_.targets(game_.legalMoves());
+        while (targets) {
+            const auto target = static_cast<Square>(std::countr_zero(targets));
+            targets &= targets - 1;
+            const ImVec2 c(g.squareX(target) + sq / 2, g.squareY(target) + sq / 2);
+            const bool capture = board.pieceAt(target).has_value() ||
+                                 (target == board.enPassantSquare() &&
+                                  board.pieceAt(input_.selected())->type == PieceType::Pawn);
+            // Pre-move targets in red, as pre-moves are drawn on most sites.
+            const ImVec4 mark = input_.premoving() ? withAlpha(t.danger, 0.5f) : t.legalMark;
+            if (capture) draw->AddCircle(c, sq * 0.46f, toU32(mark), 40, sq * 0.08f);
+            else draw->AddCircleFilled(c, sq * 0.16f, toU32(mark), 24);
+        }
+    }
+
+    // Arrows and circles, drawn with the right mouse button.
+    const ImU32 arrowColor = toU32(withAlpha(t.success, 0.75f));
+    for (const Arrow& a : arrows_) drawArrow(draw, g, a, arrowColor);
+    if (arrowStart_ != NO_SQUARE && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
+        const Square over = g.squareAt(mouse.x, mouse.y);
+        if (over != NO_SQUARE) drawArrow(draw, g, {arrowStart_, over}, toU32(withAlpha(t.success, 0.5f)));
+    }
+    // The engine's best move as a blue arrow, when the evaluation is on (not on a finished game's final position).
+    if (settings_.showEvalBar && !(live() && game_.status().isOver())) {
+        if (const auto info = analysisWorker_.latest(); info && info->key == analysisKey_ && !info->pv.empty()) {
+            drawArrow(draw, g, {info->pv[0].from(), info->pv[0].to()}, toU32(withAlpha(t.accent, 0.6f)));
+        }
+    }
+
+    // The dragged piece follows the mouse, above everything else on the board.
+    if (dragging && input_.selected() != NO_SQUARE) {
+        if (const std::optional<Piece> piece = board.pieceAt(input_.selected())) {
+            pieces_.draw(pieceSet(), ImGui::GetForegroundDrawList(), *piece, ImVec2(mouse.x - sq / 2, mouse.y - sq / 2),
+                         sq, t);
+        }
+    }
+}
+
+void App::drawArrow(ImDrawList* draw, const BoardGeometry& g, const Arrow& a, ImU32 color) {
+    const float sq = g.squareSize();
+    const ImVec2 from(g.squareX(a.from) + sq / 2, g.squareY(a.from) + sq / 2);
+    if (a.from == a.to) {
+        draw->AddCircle(from, sq * 0.45f, color, 40, sq * 0.07f);
+        return;
+    }
+    const ImVec2 to(g.squareX(a.to) + sq / 2, g.squareY(a.to) + sq / 2);
+    const float dx = to.x - from.x;
+    const float dy = to.y - from.y;
+    const float len = std::sqrt(dx * dx + dy * dy);
+    const ImVec2 dir(dx / len, dy / len);
+    const ImVec2 normal(-dir.y, dir.x);
+    const float head = sq * 0.42f;
+    const float width = sq * 0.17f;
+    const ImVec2 start(from.x + dir.x * sq * 0.25f, from.y + dir.y * sq * 0.25f);
+    const ImVec2 base(to.x - dir.x * head, to.y - dir.y * head);
+    // Shaft and head as one convex shape each, so the overlap doesn't double the transparency.
+    const ImVec2 shaft[4] = {
+        ImVec2(start.x + normal.x * width / 2, start.y + normal.y * width / 2),
+        ImVec2(base.x + normal.x * width / 2, base.y + normal.y * width / 2),
+        ImVec2(base.x - normal.x * width / 2, base.y - normal.y * width / 2),
+        ImVec2(start.x - normal.x * width / 2, start.y - normal.y * width / 2),
+    };
+    draw->AddConvexPolyFilled(shaft, 4, color);
+    draw->AddTriangleFilled(ImVec2(base.x + normal.x * head * 0.55f, base.y + normal.y * head * 0.55f), to,
+                            ImVec2(base.x - normal.x * head * 0.55f, base.y - normal.y * head * 0.55f), color);
+}
+
+std::optional<ImVec2> App::squareCenter(Square sq) const {
+    if (!lastBoard_) return std::nullopt;
+    const float half = lastBoard_->squareSize() / 2;
+    return ImVec2(lastBoard_->squareX(sq) + half, lastBoard_->squareY(sq) + half);
+}
+
+void App::handleBoardInput(const BoardGeometry& g) {
+    lastBoard_ = g;
+    ImGui::SetCursorScreenPos(ImVec2(g.x, g.y));
+    ImGui::InvisibleButton("##board", ImVec2(g.size, g.size),
+                           ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
+    const bool hovered = ImGui::IsItemHovered();
+    const ImVec2 mouse = ImGui::GetMousePos();
+    const Square over = g.squareAt(mouse.x, mouse.y);
+    const MoveList& legal = game_.legalMoves();
+    const bool canMove = live() && humanToMove() && !input_.promotionPending();
+    const std::optional<Color> premover = live() ? premoveSide() : std::nullopt;
+
+    const auto finish = [&](MoveInput::Outcome outcome, bool animate) {
+        if (outcome == MoveInput::Outcome::NeedsPromotion && settings_.autoQueen) {
+            outcome = input_.choosePromotion(legal, PieceType::Queen);
+        }
+        if (outcome == MoveInput::Outcome::Move) {
+            const Move m = input_.move();
+            input_.reset();
+            playMove(m, std::nullopt, animate);
+        } else if (outcome == MoveInput::Outcome::NeedsPromotion) {
+            promotionFrame_ = ImGui::GetFrameCount();
+        } else if (outcome == MoveInput::Outcome::Premove) {
+            premove_ = Premove{input_.premoveFrom(), input_.premoveTo()};
+        }
+    };
+
+    if (input_.promotionPending()) return; // the picker takes the clicks
+
+    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+        arrows_.clear();
+        if (premover) {
+            // A click while the bot thinks replaces any queued pre-move (or, off the player's pieces, cancels it).
+            premove_.reset();
+            finish(input_.pressPremove(viewedBoard(), *premover, over), true);
+        } else if (over != NO_SQUARE && live()) {
+            finish(input_.press(viewedBoard(), legal, over, canMove), true);
+        }
+    }
+    if (input_.dragging() && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+        // A drop is already where the player wants the piece, so it isn't animated.
+        finish(input_.release(legal, over), false);
+    }
+    const std::optional<Piece> hoveredPiece = hovered && over != NO_SQUARE ? viewedBoard().pieceAt(over) : std::nullopt;
+    if (input_.dragging() || (hoveredPiece && canMove && hoveredPiece->color == viewedBoard().sideToMove()) ||
+        (hoveredPiece && premover && hoveredPiece->color == *premover)) {
+        ImGui::SetMouseCursor(input_.dragging() ? ImGuiMouseCursor_ResizeAll : ImGuiMouseCursor_Hand);
+    }
+
+    // Right button: drag for an arrow, click for a circle. Doing it again removes it.
+    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+        arrowStart_ = over;
+        if (input_.selected() != NO_SQUARE) input_.reset();
+        if (premove_) {
+            premove_.reset(); // a right click cancels the pre-move rather than drawing
+            arrowStart_ = NO_SQUARE;
+        }
+    }
+    if (arrowStart_ != NO_SQUARE && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+        if (over != NO_SQUARE) {
+            const Arrow a{arrowStart_, over};
+            const auto it = std::find(arrows_.begin(), arrows_.end(), a);
+            if (it != arrows_.end()) arrows_.erase(it);
+            else arrows_.push_back(a);
+        }
+        arrowStart_ = NO_SQUARE;
+    }
+}
+
+void App::drawPromotionPicker(ImDrawList* draw, const BoardGeometry& g) {
+    if (!input_.promotionPending()) return;
+    const Theme& t = theme();
+    const float sq = g.squareSize();
+    const Square to = input_.promotionTo();
+    const Color mover = viewedBoard().sideToMove();
+    // Dim the board, then show the four choices in a column running from the promotion square into the board.
+    draw->AddRectFilled(ImVec2(g.x, g.y), ImVec2(g.x + g.size, g.y + g.size), IM_COL32(0, 0, 0, 110));
+    const PieceType choices[] = {PieceType::Queen, PieceType::Knight, PieceType::Rook, PieceType::Bishop};
+    const float x = g.squareX(to);
+    const float y0 = g.squareY(to);
+    const bool down = y0 < g.y + g.size / 2;
+    // The click (or release) that opened the picker mustn't also choose a piece or close it.
+    const bool acceptClicks = ImGui::GetFrameCount() > promotionFrame_;
+    std::optional<PieceType> picked;
+    for (int i = 0; i < 4; ++i) {
+        const float y = down ? y0 + i * sq : y0 - i * sq;
+        const ImVec2 p0(x, y);
+        const ImVec2 p1(x + sq, y + sq);
+        const bool hover = ImGui::IsMouseHoveringRect(p0, p1, false);
+        const ImVec2 c(x + sq / 2, y + sq / 2);
+        draw->AddCircleFilled(c, sq * 0.48f, toU32(hover ? t.accent : ImGui::GetStyle().Colors[ImGuiCol_PopupBg]), 40);
+        draw->AddCircle(c, sq * 0.48f, toU32(t.border), 40, 1.0f);
+        pieces_.draw(pieceSet(), draw, {choices[i], mover}, ImVec2(x + sq * 0.08f, y + sq * 0.08f), sq * 0.84f, t);
+        if (acceptClicks && hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) picked = choices[i];
+    }
+    if (picked) {
+        if (input_.choosePromotion(game_.legalMoves(), *picked) == MoveInput::Outcome::Move) {
+            const Move m = input_.move();
+            input_.reset();
+            playMove(m, std::nullopt, false);
+        }
+    } else if (acceptClicks && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
+                                ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsKeyPressed(ImGuiKey_Escape))) {
+        input_.cancelPromotion();
+    }
+}
+
+void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float height, Color color) {
+    const Theme& t = theme();
+    const Side& side = sides_[static_cast<int>(color)];
+    const Board& board = viewedBoard();
+    // Small black pieces drawn straight on a dark background vanish: give them a light outline there.
+    Theme icons = t;
+    if (t.dark) icons.blackPieceLine = t.textMuted;
+    const float avatar = std::round(height * 0.62f);
+    const float cy = pos.y + height / 2;
+
+    // Avatar: a rounded square like a GitHub identicon. Bots get a knight, people get their initial.
+    const ImVec2 a0(pos.x, cy - avatar / 2);
+    const ImVec2 a1(pos.x + avatar, cy + avatar / 2);
+    const ImVec4 avatarBg = side.human() ? withAlpha(t.accent, 0.25f) : withAlpha(t.text, 0.10f);
+    draw->AddRectFilled(a0, a1, toU32(avatarBg), t.rounding);
+    if (side.human()) {
+        const std::string name = playerName(color);
+        const char initial[2] = {name.empty() ? '?' : static_cast<char>(std::toupper(static_cast<unsigned char>(name[0]))), 0};
+        ImGui::PushFont(nullptr, avatar / scale_ * 0.5f);
+        const ImVec2 ts = ImGui::CalcTextSize(initial);
+        draw->AddText(ImVec2(pos.x + (avatar - ts.x) / 2, cy - ts.y / 2), toU32(t.accent), initial);
+        ImGui::PopFont();
+    } else {
+        drawPiece(draw, {PieceType::Knight, color}, ImVec2(pos.x + avatar * 0.1f, cy - avatar * 0.4f), avatar * 0.8f,
+                  icons);
+    }
+
+    // Name, a rating badge for bots, and a thinking indicator.
+    float x = pos.x + avatar + px(10);
+    const std::string name = playerName(color);
+    const float lineH = ImGui::GetTextLineHeight();
+    const bool toMove = board.sideToMove() == color && !game_.status().isOver() && live();
+    draw->AddText(ImVec2(x, cy - lineH + px(1)), toU32(t.text), name.c_str());
+    float nameEnd = x + ImGui::CalcTextSize(name.c_str()).x;
+    if (!side.human()) {
+        const BotSettings& b = builtInBots()[side.bot];
+        const std::string badge = std::to_string(b.approxRating);
+        ImGui::PushFont(nullptr, 11.0f);
+        const ImVec2 bs = ImGui::CalcTextSize(badge.c_str());
+        const ImVec2 b0(nameEnd + px(8), cy - lineH + px(1) + (lineH - bs.y) / 2 - px(1));
+        draw->AddRect(b0, ImVec2(b0.x + bs.x + px(12), b0.y + bs.y + px(2)), toU32(t.textMuted), px(20), ImDrawFlags_None, 1.0f);
+        draw->AddText(ImVec2(b0.x + px(6), b0.y + px(1)), toU32(t.textMuted), badge.c_str());
+        nameEnd = b0.x + bs.x + px(12);
+        ImGui::PopFont();
+        if (toMove && (botWorker_.busy() || pendingReply_)) {
+            // Three dots pulsing in turn while the bot thinks.
+            const float time = static_cast<float>(ImGui::GetTime());
+            for (int i = 0; i < 3; ++i) {
+                const float phase = 0.5f + 0.5f * std::sin(time * 6 - i * 0.9f);
+                draw->AddCircleFilled(ImVec2(nameEnd + px(14) + i * px(9), cy - lineH / 2 + px(1)), px(2.6f),
+                                      toU32(t.textMuted, 0.35f + 0.65f * phase), 12);
+            }
+        }
+    }
+
+    // Captured pieces (the opponent's) and the material lead, on the second line.
+    {
+        constexpr int START[5] = {8, 2, 2, 2, 1};
+        const Color them = opposite(color);
+        const float icon = std::round(lineH * 1.05f);
+        float cx = x - icon * 0.15f;
+        const float iy = cy + px(1);
+        for (int type = 0; type < 5; ++type) {
+            const auto pt = static_cast<PieceType>(type);
+            const int missing = std::max(0, START[type] - popCount(board.pieces(them, pt)));
+            for (int i = 0; i < missing; ++i) {
+                drawPiece(draw, {pt, them}, ImVec2(cx, iy), icon, icons, 0.9f);
+                cx += icon * 0.55f;
+            }
+            if (missing) cx += icon * 0.3f;
+        }
+        const int lead = materialBalance(board) * (color == Color::White ? 1 : -1);
+        if (lead > 0) {
+            const std::string text = "+" + std::to_string(lead);
+            ImGui::PushFont(nullptr, 12.0f);
+            draw->AddText(ImVec2(cx + icon * 0.4f, iy + (icon - ImGui::GetTextLineHeight()) / 2), toU32(t.textMuted),
+                          text.c_str());
+            ImGui::PopFont();
+        } else if (cx == x - icon * 0.15f) {
+            ImGui::PushFont(nullptr, 12.0f);
+            const char* label = side.human() ? (sides_[1 - static_cast<int>(color)].human() ? "Player" : "Human")
+                                             : builtInBots()[side.bot].description.c_str();
+            const std::string shown = fitText(label, width - avatar - px(140));
+            draw->AddText(ImVec2(x, iy + (icon - ImGui::GetTextLineHeight()) / 2), toU32(t.textMuted), shown.c_str());
+            ImGui::PopFont();
+        }
+    }
+
+    // The clock on the right: a monospace box, highlighted while it runs and red when time is short.
+    if (timeControl_) {
+        const int ms = clockRemaining(color);
+        const std::string text = formatClockTime(ms);
+        ImGui::PushFont(monoFont_, 19.0f);
+        const ImVec2 ts = ImGui::CalcTextSize("00:00.0");
+        const float boxW = ts.x + px(20);
+        const float boxH = ts.y + px(10);
+        const ImVec2 c0(pos.x + width - boxW, cy - boxH / 2);
+        const ImVec2 c1(pos.x + width, cy + boxH / 2);
+        const bool running = clockRunning() && game_.board().sideToMove() == color;
+        const bool low = ms < 20'000;
+        ImVec4 bg = withAlpha(t.text, 0.06f);
+        ImVec4 fg = t.textMuted;
+        if (running) {
+            bg = low ? withAlpha(t.danger, 0.85f) : withAlpha(t.accent, 0.9f);
+            fg = t.buttonText;
+        } else if (low && ms > 0) {
+            fg = t.danger;
+        } else if (ms == 0) {
+            bg = withAlpha(t.danger, 0.2f);
+            fg = t.danger;
+        }
+        draw->AddRectFilled(c0, c1, toU32(bg), t.rounding);
+        if (!running) draw->AddRect(c0, c1, toU32(t.border), t.rounding);
+        const float tw = ImGui::CalcTextSize(text.c_str()).x;
+        draw->AddText(ImVec2(c1.x - tw - px(10), cy - ts.y / 2), toU32(fg), text.c_str());
+        ImGui::PopFont();
+    } else if (toMove) {
+        // Without a clock, a small dot marks whose turn it is.
+        draw->AddCircleFilled(ImVec2(pos.x + width - px(8), cy), px(5), toU32(t.success), 16);
+    }
+}
+
+void App::drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size) {
+    const Theme& t = theme();
+    const std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
+    static float shown = 50; // white's share, eased toward the target so the bar glides
+    float target = 50;
+    int score = 0;
+    bool known = false;
+    if (info && info->key == analysisKey_) {
+        score = info->whiteScore;
+        known = true;
+        if (search::isMateScore(score)) target = score > 0 ? 100.0f : 0.0f;
+        else target = static_cast<float>(analysis::winChance(score));
+    }
+    if (game_.status().isOver() && live()) {
+        const GameResult r = game_.status().result;
+        target = r == GameResult::WhiteWins ? 100.0f : r == GameResult::BlackWins ? 0.0f : 50.0f;
+    }
+    shown += (target - shown) * std::min(1.0f, ImGui::GetIO().DeltaTime * 8);
+    const float whiteShare = std::clamp(shown, 2.0f, 98.0f) / 100;
+    const float whiteH = size.y * whiteShare;
+    const ImVec2 p1(pos.x + size.x, pos.y + size.y);
+    const ImU32 blackCol = toU32(ImVec4(0.17f, 0.17f, 0.18f, 1));
+    const ImU32 whiteCol = toU32(ImVec4(0.93f, 0.93f, 0.92f, 1));
+    draw->AddRectFilled(pos, p1, blackCol, px(3));
+    if (flipped_) draw->AddRectFilled(pos, ImVec2(p1.x, pos.y + whiteH), whiteCol, px(3), ImDrawFlags_RoundCornersTop);
+    else draw->AddRectFilled(ImVec2(pos.x, p1.y - whiteH), p1, whiteCol, px(3), ImDrawFlags_RoundCornersBottom);
+    draw->AddLine(ImVec2(pos.x, pos.y + size.y / 2), ImVec2(p1.x, pos.y + size.y / 2), toU32(t.accent, 0.6f), 1);
+    draw->AddRect(pos, p1, toU32(t.border), px(3));
+
+    if (known) {
+        char buf[16];
+        if (search::isMateScore(score)) std::snprintf(buf, sizeof buf, "M%d", std::abs(search::mateInMoves(score)));
+        else std::snprintf(buf, sizeof buf, "%.1f", std::abs(score) / 100.0);
+        ImGui::PushFont(monoFont_, 9.5f);
+        const ImVec2 ts = ImGui::CalcTextSize(buf);
+        const bool whiteAhead = score >= 0;
+        // The number sits at the end of the leading side's color.
+        const bool atBottom = whiteAhead != flipped_;
+        const float y = atBottom ? p1.y - ts.y - px(4) : pos.y + px(4);
+        draw->AddText(ImVec2(pos.x + (size.x - ts.x) / 2, y), whiteAhead ? blackCol : whiteCol, buf);
+        ImGui::PopFont();
+    }
+    if (ImGui::IsMouseHoveringRect(pos, p1)) {
+        if (known) {
+            ImGui::SetTooltip("%s  depth %d", score >= 0 ? "White is better" : "Black is better", info->depth);
+        } else {
+            ImGui::SetTooltip("Analyzing...");
+        }
+    }
+}
+
+void App::drawGameOverCard(const BoardGeometry& g) {
+    const GameStatus status = game_.status();
+    if (!status.isOver() || gameOverDismissed_ || !live() || animation_) return;
+    const Theme& t = theme();
+    const float w = std::min(px(300), g.size * 0.8f);
+    ImGui::SetNextWindowPos(ImVec2(g.x + g.size / 2, g.y + g.size / 2), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(w, 0));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyle().Colors[ImGuiCol_PopupBg]);
+    ImGui::PushStyleColor(ImGuiCol_Border, t.border);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, t.rounding + 4);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(20), px(18)));
+    ImGui::Begin("##gameover", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing);
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
+
+    // Headline from the player's point of view when they played a bot.
+    std::string headline;
+    const bool vsBot = sides_[0].human() != sides_[1].human();
+    const Color human = sides_[0].human() ? Color::White : Color::Black;
+    if (status.result == GameResult::Draw) {
+        headline = "Draw";
+    } else if (vsBot) {
+        const bool won = (status.result == GameResult::WhiteWins) == (human == Color::White);
+        headline = won ? "You won!" : "You lost";
+    } else {
+        headline = status.result == GameResult::WhiteWins ? "White wins" : "Black wins";
+    }
+    ImGui::PushFont(nullptr, 20.0f);
+    ImGui::TextUnformatted(headline.c_str());
+    ImGui::PopFont();
+    ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - ImGui::GetFrameHeight() + px(4));
+    // Close button.
+    {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float s = ImGui::GetFrameHeight();
+        if (ImGui::InvisibleButton("##dismiss", ImVec2(s, s))) gameOverDismissed_ = true;
+        ImDrawList* d = ImGui::GetWindowDrawList();
+        const ImVec2 c(p.x + s / 2, p.y + s / 2);
+        if (ImGui::IsItemHovered()) d->AddRectFilled(p, ImVec2(p.x + s, p.y + s), toU32(t.hover), px(4));
+        const float k = s * 0.2f;
+        d->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), toU32(t.textMuted), px(1.5f));
+        d->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), toU32(t.textMuted), px(1.5f));
+    }
+    ImGui::TextColored(t.textMuted, "%s \xc2\xb7 %s", statusText().c_str(), resultToken(status).c_str());
+    ImGui::Spacing();
+    ImGui::Spacing();
+    const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
+    if (primaryButton("Rematch", ImVec2(bw, px(30)))) rematch();
+    ImGui::SameLine();
+    if (ImGui::Button("Review", ImVec2(bw, px(30)))) {
+        gameOverDismissed_ = true;
+        startReview();
+    }
+    if (ImGui::Button("New game...", ImVec2(-1, px(28)))) {
+        gameOverDismissed_ = true;
+        view_ = View::Play;
+        settings_.showSideBar = true;
+    }
+    ImGui::End();
+}

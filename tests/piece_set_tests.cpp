@@ -1,0 +1,221 @@
+// Piece sets: reading manifests, finding sets, and the messages for broken ones. No window needed.
+#include <filesystem>
+#include <fstream>
+#include <random>
+
+#include "piece_set.h"
+#include "test_framework.h"
+
+namespace fs = std::filesystem;
+
+namespace {
+
+class TempDir {
+public:
+    TempDir() {
+        std::random_device rd;
+        path_ = fs::temp_directory_path() / ("chess-pieces-test-" + std::to_string(rd()) + std::to_string(rd()));
+        fs::create_directories(path_);
+    }
+    ~TempDir() {
+        std::error_code ec;
+        fs::remove_all(path_, ec);
+    }
+    TempDir(const TempDir&) = delete;
+    TempDir& operator=(const TempDir&) = delete;
+    const fs::path& path() const { return path_; }
+
+private:
+    fs::path path_;
+};
+
+void write(const fs::path& path, const std::string& text) {
+    fs::create_directories(path.parent_path());
+    std::ofstream(path, std::ios::binary) << text;
+}
+
+// A folder with all twelve image files (their contents don't matter here).
+void writeImageSet(const fs::path& folder, const std::string& extension) {
+    for (int i = 0; i < 12; ++i) write(folder / (pieceCode(pieceFromSetIndex(i)) + extension), "x");
+}
+
+bool mentions(const PieceSet& set, const std::string& text) {
+    for (const std::string& p : set.problems) {
+        if (p.find(text) != std::string::npos) return true;
+    }
+    return false;
+}
+
+} // namespace
+
+TEST(pieces_indexes_and_codes_round_trip) {
+    for (int i = 0; i < 12; ++i) CHECK_EQ(pieceSetIndex(pieceFromSetIndex(i)), i);
+    CHECK_EQ(pieceCode({PieceType::King, Color::White}), std::string("wK"));
+    CHECK_EQ(pieceCode({PieceType::Knight, Color::Black}), std::string("bN"));
+    CHECK_EQ(pieceSetIndex({PieceType::Pawn, Color::Black}), 11);
+}
+
+TEST(pieces_glyphs_parse_as_characters_or_code_points) {
+    CHECK_EQ(parsePieceGlyph("U+2654"), std::string("♔"));
+    CHECK_EQ(parsePieceGlyph(" u+265f "), std::string("♟"));
+    CHECK_EQ(parsePieceGlyph("♚"), std::string("♚"));
+    CHECK_EQ(parsePieceGlyph("k"), std::string("k"));
+    CHECK_EQ(parsePieceGlyph("U+1F600"), std::string("\U0001F600"));
+    CHECK(parsePieceGlyph("").empty());
+    CHECK(parsePieceGlyph("kq").empty());          // two characters
+    CHECK(parsePieceGlyph("U+").empty());
+    CHECK(parsePieceGlyph("U+ZZ").empty());
+    CHECK(parsePieceGlyph("U+D800").empty());      // a surrogate, not a character
+    CHECK(parsePieceGlyph("U+110000").empty());    // past the end of Unicode
+    CHECK(parsePieceGlyph("\xE2\x99").empty());    // cut-off UTF-8
+}
+
+TEST(pieces_image_set_without_manifest) {
+    TempDir dir;
+    writeImageSet(dir.path() / "wood", ".png");
+    const PieceSet set = loadPieceSet(dir.path() / "wood", false);
+    CHECK(set.usable());
+    CHECK_EQ(set.name, std::string("wood"));
+    CHECK(set.kind == PieceSetKind::Images);
+    CHECK_EQ(set.files[pieceSetIndex({PieceType::Queen, Color::Black})].filename().string(), std::string("bQ.png"));
+}
+
+TEST(pieces_image_set_prefers_svg_and_takes_explicit_files) {
+    TempDir dir;
+    const fs::path f = dir.path() / "mixed";
+    writeImageSet(f, ".png");
+    write(f / "wK.svg", "x");
+    write(f / "king-black.webp", "x");
+    write(f / "pieces.ini", "# a comment\nname = Mixed Bag\nauthor = Someone\nlicense = CC0\nscale = 1.2\n"
+                            "file.bK = king-black.webp\n");
+    const PieceSet set = loadPieceSet(f, false);
+    CHECK(set.usable());
+    CHECK_EQ(set.name, std::string("Mixed Bag"));
+    CHECK_EQ(set.author, std::string("Someone"));
+    CHECK_EQ(set.scale, 1.2f);
+    CHECK_EQ(set.files[0].filename().string(), std::string("wK.svg"));
+    CHECK_EQ(set.files[6].filename().string(), std::string("king-black.webp"));
+}
+
+TEST(pieces_problems_name_the_fault) {
+    TempDir dir;
+    // Two files missing.
+    const fs::path a = dir.path() / "a";
+    writeImageSet(a, ".png");
+    fs::remove(a / "bN.png");
+    fs::remove(a / "wQ.png");
+    PieceSet set = loadPieceSet(a, false);
+    CHECK(!set.usable());
+    CHECK(mentions(set, "Missing wQ and bN"));
+
+    // An empty folder.
+    fs::create_directories(dir.path() / "empty");
+    CHECK(mentions(loadPieceSet(dir.path() / "empty", false), "No piece images"));
+
+    // Bad manifest lines, each reported.
+    const fs::path b = dir.path() / "b";
+    writeImageSet(b, ".svg");
+    write(b / "pieces.ini", "name = B\nno equals here\ntype = images\ncolour = red\nscale = big\n"
+                            "file.wK = ../../etc/passwd\nfile.wQ = notes.txt\n");
+    write(b / "notes.txt", "x");
+    set = loadPieceSet(b, false);
+    CHECK(mentions(set, "line 2 has no \"=\""));
+    CHECK(mentions(set, "line 4: unknown setting \"colour\""));
+    CHECK(mentions(set, "scale \"big\" isn't a number"));
+    CHECK(mentions(set, "should be a file name in the set's folder")); // can't reach outside the folder
+    CHECK(mentions(set, "notes.txt isn't a supported image"));
+
+    // An unknown type.
+    const fs::path c = dir.path() / "c";
+    write(c / "pieces.ini", "type = hologram\n");
+    CHECK(mentions(loadPieceSet(c, false), "type \"hologram\" should be images, sprite or font"));
+}
+
+TEST(pieces_sprite_sets) {
+    TempDir dir;
+    const fs::path f = dir.path() / "sheet";
+    write(f / "all.png", "x");
+    write(f / "pieces.ini", "type = sprite\nfile = all.png\ncolumns = P N B R Q K\nwhite = bottom\n");
+    PieceSet set = loadPieceSet(f, false);
+    CHECK(set.usable());
+    CHECK(set.kind == PieceSetKind::Sprite);
+    CHECK(!set.whiteOnTop);
+    CHECK(set.columns[0] == PieceType::Pawn);
+    CHECK(set.columns[5] == PieceType::King);
+
+    write(f / "pieces.ini", "type = sprite\nfile = all.png\ncolumns = KQRBNN\nwhite = left\n");
+    set = loadPieceSet(f, false);
+    CHECK(mentions(set, "should list K, Q, R, B, N and P once each"));
+    CHECK(mentions(set, "white \"left\" should be top or bottom"));
+
+    write(f / "pieces.ini", "type = sprite\n");
+    CHECK(mentions(loadPieceSet(f, false), "needs \"file = \""));
+}
+
+TEST(pieces_font_sets) {
+    TempDir dir;
+    const fs::path f = dir.path() / "font";
+    write(f / "chess.ttf", "x");
+    write(f / "pieces.ini", "type = font\nfile = chess.ttf\n");
+    PieceSet set = loadPieceSet(f, false);
+    CHECK(set.usable());
+    // The Unicode defaults: a white piece is the solid symbol under the outline one; a black piece the solid one.
+    CHECK_EQ(set.glyphs[0], std::string("♔"));
+    CHECK_EQ(set.fills[0], std::string("♚"));
+    CHECK_EQ(set.fills[pieceSetIndex({PieceType::Pawn, Color::Black})], std::string("♟"));
+    CHECK(set.glyphs[pieceSetIndex({PieceType::Pawn, Color::Black})].empty());
+
+    // A custom map, with an explicitly empty fill.
+    write(f / "pieces.ini", "type = font\nfile = chess.ttf\nglyph.wK = k\nfill.wK =\nglyph.bK = U+006C\n");
+    set = loadPieceSet(f, false);
+    CHECK(set.usable());
+    CHECK_EQ(set.glyphs[0], std::string("k"));
+    CHECK(set.fills[0].empty());
+    CHECK_EQ(set.glyphs[6], std::string("l"));
+
+    // Nothing to draw, a bad character, and a file that isn't a font.
+    write(f / "notes.txt", "x");
+    write(f / "pieces.ini", "type = font\nfile = notes.txt\nglyph.wK =\nfill.wK =\nglyph.wQ = U+XYZ\n");
+    set = loadPieceSet(f, false);
+    CHECK(mentions(set, "wK has neither a fill nor a glyph"));
+    CHECK(mentions(set, "glyph.wQ \"U+XYZ\" should be one character"));
+    CHECK(mentions(set, "notes.txt isn't a TrueType or OpenType font"));
+}
+
+TEST(pieces_finding_sets) {
+    TempDir bundled, user;
+    writeImageSet(bundled.path() / "zeta", ".svg");
+    write(bundled.path() / "zeta" / "pieces.ini", "name = Zeta\n");
+    writeImageSet(bundled.path() / "alpha", ".svg");
+    write(bundled.path() / "alpha" / "pieces.ini", "name = alpha\n");
+    writeImageSet(user.path() / "alpha", ".png"); // same id as a bundled set: the bundled one wins
+    writeImageSet(user.path() / "mine", ".png");
+    fs::create_directories(user.path() / ".hidden");
+    write(user.path() / "stray-file.txt", "x");
+
+    const std::vector<PieceSet> sets = findPieceSets({bundled.path()}, {user.path(), user.path() / "missing"});
+    CHECK_EQ(sets.size(), std::size_t{4});
+    CHECK_EQ(sets[0].id, std::string("builtin"));
+    CHECK_EQ(sets[1].id, std::string("alpha")); // sorted by name, case aside
+    CHECK(sets[1].bundled);
+    CHECK_EQ(sets[1].files[0].extension().string(), std::string(".svg"));
+    CHECK_EQ(sets[2].id, std::string("zeta"));
+    CHECK_EQ(sets[3].id, std::string("mine"));
+    CHECK(!sets[3].bundled);
+}
+
+TEST(pieces_bundled_sets_are_complete) {
+    // Every set that ships with the app reads cleanly and credits its author and license.
+    const std::vector<PieceSet> sets = findPieceSets({fs::path(CHESS_SOURCE_ASSETS) / "pieces"}, {});
+    CHECK(sets.size() >= 5);
+    for (const PieceSet& set : sets) {
+        CHECK(set.usable());
+        for (const std::string& p : set.problems) std::printf("    %s: %s\n", set.id.c_str(), p.c_str());
+        CHECK(!set.author.empty());
+        CHECK(!set.license.empty());
+        if (set.kind != PieceSetKind::BuiltIn) {
+            const bool hasLicenseFile = fs::exists(set.folder / "LICENSE.txt") || fs::exists(set.folder / "OFL.txt");
+            CHECK(hasLicenseFile);
+        }
+    }
+}
