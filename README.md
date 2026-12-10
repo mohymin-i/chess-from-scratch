@@ -118,8 +118,9 @@ Build in Release for meaningful numbers (`cmake -S . -B build-release -DCMAKE_BU
 The search is deterministic, so the signature only changes when what the search does changes. A pure speed-up
 must leave it alone, which makes it a quick check that an optimization didn't change the engine's play.
 
-Every push and pull request runs the tests on macOS and Linux, with and without sanitizers, through GitHub Actions,
-plus a Linux Release build where the benchmarks enforce their floors and print their results.
+Every pull request (and every push to `main`) runs the tests on macOS and Linux, with and without sanitizers, through
+GitHub Actions, plus a Linux Release build where the benchmarks enforce their floors and print their results, and a
+macOS build of the app.
 
 ## Bot ratings
 
@@ -127,3 +128,8 @@ plus a Linux Release build where the benchmarks enforce their floors and print t
 fixed depths and node counts) and fits Elo ratings with 95% intervals. Use a Release build: Zenith thinks for a fixed
 time, so a slow build makes it weaker. It takes a few hours on a laptop, so it isn't part of `ctest`.
 [docs/BOTS.md](docs/BOTS.md) has the results and the commands.
+
+## License
+
+MIT; see [LICENSE](LICENSE). The bundled piece sets keep their own licenses, listed in
+[docs/PIECE_SETS.md](docs/PIECE_SETS.md#licenses-of-the-bundled-sets).
