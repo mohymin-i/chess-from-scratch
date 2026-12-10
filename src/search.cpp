@@ -33,6 +33,14 @@ int capturedValue(const Board& board, Move move) {
     return victim ? SEE_VALUE[static_cast<int>(victim->type)] : 0;
 }
 
+// staticExchange(board, move) >= 0, for a capture or queen promotion by a piece of type `attacker`. Taking something
+// worth at least the capturing piece can't lose material: the worst case is losing the capturing piece in return.
+// That settles most captures without playing out the exchange.
+bool isWinningOrEven(const Board& board, Move move, int attacker) {
+    if (move.isCapture() && capturedValue(board, move) >= SEE_VALUE[attacker]) return true;
+    return search::staticExchangeAtLeast(board, move, 0);
+}
+
 bool hasNonPawnMaterial(const Board& board, Color c) {
     return board.occupancy(c) & ~(board.pieces(c, PieceType::Pawn) | board.pieces(c, PieceType::King));
 }
@@ -95,6 +103,41 @@ int search::staticExchange(const Board& board, Move move) {
     return gain[0];
 }
 
+bool search::staticExchangeAtLeast(const Board& board, Move move, int threshold) {
+    // Promotions, en passant and castling are rare enough to take the full evaluation.
+    if (move.isPromotion() || move.isEnPassant() || move.isCastle()) return staticExchange(board, move) >= threshold;
+    const Square to = move.to();
+    const Square from = move.from();
+    // `swap` is how far the side that just captured is above the threshold if the piece it captured with is lost.
+    int swap = capturedValue(board, move) - threshold;
+    if (swap < 0) return false; // even keeping the capture free isn't enough
+    swap = SEE_VALUE[static_cast<int>(board.pieceAtUnchecked(from)->type)] - swap;
+    if (swap <= 0) return true; // even losing the moved piece for nothing still meets the threshold
+    Bitboard occupied = board.occupancy() ^ squareBit(from);
+    Bitboard attackers = attackersTo(board, to, occupied);
+    Color side = board.sideToMove();
+    bool result = true; // whether the mover reaches the threshold if the exchange stops here
+    while (true) {
+        side = opposite(side);
+        const Bitboard ours = attackers & board.occupancy(side);
+        if (!ours) break;
+        result = !result;
+        int type = 0;
+        Bitboard candidates = 0;
+        for (; type < 6; ++type) {
+            candidates = ours & board.pieces(side, static_cast<PieceType>(type));
+            if (candidates) break;
+        }
+        // A king can only recapture if nothing can take it back.
+        if (type == 5) return (attackers & board.occupancy(opposite(side))) ? !result : result;
+        swap = SEE_VALUE[type] - swap;
+        if (swap < static_cast<int>(result)) break;
+        occupied ^= candidates & (~candidates + 1);
+        attackers = attackersTo(board, to, occupied);
+    }
+    return result;
+}
+
 Searcher::Searcher(int hashMegabytes) { setHashSize(hashMegabytes); }
 
 void Searcher::setHashSize(int megabytes) {
@@ -151,12 +194,7 @@ bool Searcher::shouldStop() {
     if (limits_.maxNodes && nodes_ >= limits_.maxNodes) stopped_ = true;
     if ((nodes_ & 1023) == 0) {
         if (limits_.stop && limits_.stop->load(std::memory_order_relaxed)) stopped_ = true;
-        if (limits_.moveTimeMs > 0) {
-            const auto elapsed = std::chrono::steady_clock::now() - start_;
-            if (std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count() >= limits_.moveTimeMs) {
-                stopped_ = true;
-            }
-        }
+        if (limits_.moveTimeMs > 0 && elapsedMs() >= limits_.moveTimeMs) stopped_ = true;
     }
     return stopped_;
 }
@@ -174,7 +212,7 @@ void Searcher::orderMoves(MoveList& moves, int* scores, Move ttMove, int ply) co
             if (m.isPromotion() && m.promotionType() != PieceType::Queen) {
                 s = -1'000'000 + mvvLva; // underpromotions almost never matter
             } else {
-                s = search::staticExchange(board_, m) >= 0 ? 5'000'000 + mvvLva : -500'000 + mvvLva;
+                s = isWinningOrEven(board_, m, attacker) ? 5'000'000 + mvvLva : -500'000 + mvvLva;
             }
         } else if (ply < MAX_PLY && m == killers_[ply][0]) {
             s = 4'000'000;
@@ -231,8 +269,8 @@ int Searcher::quiesce(int alpha, int beta, int ply) {
             // Delta pruning: even winning this piece for free can't raise alpha.
             const int promoBonus = m.isPromotion() ? SEE_VALUE[4] - SEE_VALUE[0] : 0;
             if (standPat + capturedValue(board_, m) + promoBonus + 200 < alpha) continue;
-            // Losing capture. orderMoves already ran the exchange evaluation and scored these below zero (every
-            // other noisy move scores above), so its verdict is reused instead of computing it twice.
+            // Losing capture. orderMoves already judged every capture by exchange evaluation and scored the losing
+            // ones below zero (every other noisy move scores above), so its verdict is reused, not computed again.
             if (scores[i] < 0) continue;
         }
         // Set up only once a move survives the pruning above; many quiescence nodes never get that far.
@@ -295,6 +333,10 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, bool pvNode, bool
         }
     }
 
+    // No stored move means this node wasn't searched before, and probably isn't important: search it a ply
+    // shallower. (Internal iterative reduction.)
+    if (depth >= 4 && ttMove.isNull()) --depth;
+
     const Color us = board_.sideToMove();
     // Only the pruning below (never done at PV nodes) and futility pruning (likewise) read it.
     const int staticEval = checked || pvNode ? -INF : evaluateHere();
@@ -336,6 +378,14 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, bool pvNode, bool
         pickNext(moves, scores, i);
         const Move m = moves[i];
         const bool quiet = !m.isCapture() && !m.isPromotion();
+
+        // Near the leaves, skip moves that lose material outright once something has been searched.
+        if (!pvNode && !checked && legal > 0 && depth <= 6 && best > -MATE_BOUND) {
+            if (quiet ? !search::staticExchangeAtLeast(board_, m, -40 * depth * depth)
+                      : scores[i] < 0 && !search::staticExchangeAtLeast(board_, m, -100 * depth)) {
+                continue;
+            }
+        }
 
         const bool certainlyLegal = shortcut.certainlyLegal(m);
         const UndoInfo undo = board_.makeMove(m);
@@ -460,8 +510,7 @@ SearchResult Searcher::search(const Board& board, const std::vector<std::uint64_
         result.pv = {only};
         for (int j = 1; j < pvLength_[1]; ++j) result.pv.push_back(pv_[1][j]);
         result.nodes = nodes_;
-        result.timeMs =
-            std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start_).count();
+        result.timeMs = elapsedMs();
         return result;
     }
 
@@ -494,19 +543,16 @@ SearchResult Searcher::search(const Board& board, const std::vector<std::uint64_
         result.pv.assign(pv_[0], pv_[0] + pvLength_[0]);
         if (!result.pv.empty()) result.bestMove = result.pv[0];
 
-        const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
-            std::chrono::steady_clock::now() - start_).count();
         // A found mate won't get any shorter by searching deeper than its length.
         if (search::isMateScore(score) && depth > 2 * std::abs(search::mateInMoves(score)) + 2) break;
         // The next iteration usually takes several times longer than this one, so don't start it if it likely
         // can't finish.
-        if (limits.moveTimeMs > 0 && elapsed * 2 > limits.moveTimeMs) break;
+        if (limits.moveTimeMs > 0 && elapsedMs() * 2 > limits.moveTimeMs) break;
         if (limits.maxNodes && nodes_ >= limits.maxNodes) break;
     }
 
     result.nodes = nodes_;
-    result.timeMs = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start_)
-                        .count();
+    result.timeMs = elapsedMs();
     return result;
 }
 

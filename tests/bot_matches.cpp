@@ -1,6 +1,7 @@
 // Full games between bots, checking that each difficulty level really is stronger than the one below it.
-// Levels 1-3 are limited by depth and nodes (not time) and the bots are seeded, so these games are the same on
-// every run on a given platform. Runs as its own ctest entry labeled "slow".
+// The bots are seeded and levels 1-3 are limited by depth, so these games are the same on every run on a given
+// platform. Levels 4-6 search too much for a debug or sanitizer build on every CI run; tests/bot_ratings.cpp measures
+// the whole ladder (see docs/BOTS.md). Runs as its own ctest entry labeled "slow".
 #include <string>
 
 #include "analysis.h"

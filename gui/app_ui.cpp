@@ -1,0 +1,1746 @@
+// The workbench around the board: menu bar, activity bar, side bar views, moves column, bottom panel, status bar,
+// command palette and notifications.
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstdio>
+
+#include "app.h"
+#include "pieces.h"
+#include "san.h"
+#include "savegame.h"
+
+namespace {
+
+#ifdef __APPLE__
+constexpr bool MAC = true;
+#else
+constexpr bool MAC = false;
+#endif
+
+// Keyboard shortcut labels in each platform's own style: "⇧⌘P" on a Mac, "Ctrl+Shift+P" elsewhere.
+std::string keys(bool ctrl, bool shift, const char* key) {
+    std::string s;
+    if (MAC) {
+        if (shift) s += "\xe2\x87\xa7"; // ⇧
+        if (ctrl) s += "\xe2\x8c\x98";  // ⌘
+        return s + key;
+    }
+    if (ctrl) s += "Ctrl+";
+    if (shift) s += "Shift+";
+    return s + key;
+}
+
+constexpr const char* TIME_CONTROL_TAGS[] = {"", "60+0", "180+2", "300+3", "600+5", "900+10", "1800+0"};
+constexpr const char* TIME_CONTROL_LABELS[] = {"No clock", "1+0", "3+2", "5+3", "10+5", "15+10", "30+0"};
+constexpr int NUM_CLOCKS = static_cast<int>(std::size(TIME_CONTROL_TAGS));
+
+ImVec2 operator+(ImVec2 a, ImVec2 b) { return {a.x + b.x, a.y + b.y}; }
+
+bool beginPane(const char* id, ImVec2 pos, ImVec2 size, const ImVec4& bg, ImVec2 padding = {0, 0},
+               ImGuiWindowFlags extra = 0) {
+    ImGui::SetNextWindowPos(pos);
+    ImGui::SetNextWindowSize(size);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, bg);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
+    const bool open = ImGui::Begin(id, nullptr,
+                                   ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove |
+                                       ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus |
+                                       ImGuiWindowFlags_NoFocusOnAppearing | extra);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    return open;
+}
+
+// ---- Icons, drawn as shapes so they need no icon font ----
+
+void iconFiles(ImDrawList* d, ImVec2 c, float s, ImU32 col) {
+    const float t = std::max(1.5f, s * 0.07f);
+    d->AddRect({c.x - s * 0.22f, c.y - s * 0.32f}, {c.x + s * 0.18f, c.y + s * 0.22f}, col, s * 0.04f, 0, t);
+    d->AddRect({c.x - s * 0.08f, c.y - s * 0.18f}, {c.x + s * 0.32f, c.y + s * 0.36f}, col, s * 0.04f, 0, t);
+}
+
+void iconGear(ImDrawList* d, ImVec2 c, float s, ImU32 col, ImU32 bg) {
+    const float r = s * 0.27f;
+    for (int i = 0; i < 8; ++i) {
+        const float a = i * 3.14159265f / 4;
+        const ImVec2 dir(std::cos(a), std::sin(a));
+        d->AddLine({c.x + dir.x * r * 0.8f, c.y + dir.y * r * 0.8f}, {c.x + dir.x * r * 1.45f, c.y + dir.y * r * 1.45f},
+                   col, s * 0.13f);
+    }
+    d->AddCircleFilled(c, r, col, 24);
+    d->AddCircleFilled(c, r * 0.45f, bg, 16);
+}
+
+void iconChart(ImDrawList* d, ImVec2 c, float s, ImU32 col) {
+    const float t = std::max(1.5f, s * 0.07f);
+    const ImVec2 pts[] = {{c.x - s * 0.32f, c.y + s * 0.18f}, {c.x - s * 0.12f, c.y - s * 0.04f},
+                          {c.x + s * 0.04f, c.y + s * 0.08f}, {c.x + s * 0.32f, c.y - s * 0.26f}};
+    d->AddPolyline(pts, 4, col, ImDrawFlags_None, t);
+    d->AddLine({c.x - s * 0.36f, c.y + s * 0.32f}, {c.x + s * 0.36f, c.y + s * 0.32f}, col, t);
+}
+
+void iconKnight(ImDrawList* d, ImVec2 c, float s, ImU32 line, ImU32 fill, const Theme& base) {
+    Theme t = base;
+    t.whitePiece = ImGui::ColorConvertU32ToFloat4(fill);
+    t.whitePieceLine = ImGui::ColorConvertU32ToFloat4(line);
+    drawPiece(d, {PieceType::Knight, Color::White}, {c.x - s * 0.5f, c.y - s * 0.5f}, s, t);
+}
+
+enum class Nav { First, Prev, Next, Last };
+
+void iconNav(ImDrawList* d, ImVec2 c, float s, ImU32 col, Nav which) {
+    const float h = s * 0.28f;
+    const float w = s * 0.24f;
+    const bool right = which == Nav::Next || which == Nav::Last;
+    const float dir = right ? 1.0f : -1.0f;
+    const ImVec2 tip(c.x + dir * w * 0.5f, c.y);
+    d->AddTriangleFilled({tip.x - dir * w, c.y - h}, {tip.x - dir * w, c.y + h}, tip, col);
+    if (which == Nav::First || which == Nav::Last) {
+        d->AddRectFilled({tip.x + (right ? 0.0f : -s * 0.08f), c.y - h}, {tip.x + (right ? s * 0.08f : 0.0f), c.y + h},
+                         col);
+    }
+}
+
+// Problems-panel style icons for move labels: info for inaccuracies, warning for mistakes, error for blunders.
+void iconSeverity(ImDrawList* d, ImVec2 c, float s, MoveQuality q, const Theme& t) {
+    const float r = s * 0.42f;
+    if (q == MoveQuality::Blunder) {
+        d->AddCircleFilled(c, r, toU32(t.danger), 20);
+        const float k = r * 0.45f;
+        d->AddLine({c.x - k, c.y - k}, {c.x + k, c.y + k}, toU32(t.editor), s * 0.12f);
+        d->AddLine({c.x - k, c.y + k}, {c.x + k, c.y - k}, toU32(t.editor), s * 0.12f);
+    } else if (q == MoveQuality::Mistake) {
+        d->AddTriangleFilled({c.x, c.y - r}, {c.x + r * 1.1f, c.y + r * 0.85f}, {c.x - r * 1.1f, c.y + r * 0.85f},
+                             toU32(t.warning));
+        d->AddLine({c.x, c.y - r * 0.35f}, {c.x, c.y + r * 0.3f}, toU32(t.editor), s * 0.11f);
+        d->AddCircleFilled({c.x, c.y + r * 0.6f}, s * 0.06f, toU32(t.editor));
+    } else {
+        d->AddCircleFilled(c, r, toU32(t.info), 20);
+        d->AddLine({c.x, c.y - r * 0.05f}, {c.x, c.y + r * 0.55f}, toU32(t.editor), s * 0.11f);
+        d->AddCircleFilled({c.x, c.y - r * 0.42f}, s * 0.06f, toU32(t.editor));
+    }
+}
+
+const char* qualityGlyph(MoveQuality q) {
+    switch (q) {
+        case MoveQuality::Inaccuracy: return "?!";
+        case MoveQuality::Mistake: return "?";
+        case MoveQuality::Blunder: return "??";
+        default: return "";
+    }
+}
+
+bool isProblem(MoveQuality q) {
+    return q == MoveQuality::Inaccuracy || q == MoveQuality::Mistake || q == MoveQuality::Blunder;
+}
+
+std::string formatScore(int whiteScore) {
+    char buf[32];
+    if (search::isMateScore(whiteScore)) {
+        const int moves = search::mateInMoves(whiteScore);
+        std::snprintf(buf, sizeof buf, "%s#%d", moves < 0 ? "-" : "", std::abs(moves));
+    } else {
+        std::snprintf(buf, sizeof buf, "%+.2f", whiteScore / 100.0);
+    }
+    return buf;
+}
+
+std::string formatNodes(std::uint64_t n) {
+    char buf[32];
+    if (n >= 1'000'000) std::snprintf(buf, sizeof buf, "%.1fM", n / 1e6);
+    else if (n >= 1000) std::snprintf(buf, sizeof buf, "%.0fk", n / 1e3);
+    else std::snprintf(buf, sizeof buf, "%llu", static_cast<unsigned long long>(n));
+    return buf;
+}
+
+// "12. Nf3 Nc6 13. Bb5" from a line of moves starting at `board`.
+std::string lineToSan(Board board, const std::vector<Move>& line, int maxMoves) {
+    std::string out;
+    int count = 0;
+    for (const Move m : line) {
+        if (count++ >= maxMoves) break;
+        const bool white = board.sideToMove() == Color::White;
+        if (white || out.empty()) {
+            out += std::to_string(board.fullmoveNumber()) + (white ? ". " : "... ");
+        }
+        out += toSan(board, m) + " ";
+        board.makeMove(m);
+    }
+    return out;
+}
+
+// Does every character of `query` appear in `text`, in order (ignoring case)? The palette's fuzzy match.
+bool fuzzyMatch(const std::string& text, const char* query) {
+    std::size_t i = 0;
+    for (const char* q = query; *q; ++q) {
+        if (*q == ' ') continue;
+        const char want = static_cast<char>(std::tolower(static_cast<unsigned char>(*q)));
+        while (i < text.size() && std::tolower(static_cast<unsigned char>(text[i])) != want) ++i;
+        if (i == text.size()) return false;
+        ++i;
+    }
+    return true;
+}
+
+} // namespace
+
+// ---------- Style ----------
+
+void App::rebuildStyle() {
+    scale_ = displayScale_ * settings_.uiScale;
+    ImGuiIO& io = ImGui::GetIO();
+    if (!uiFont_) {
+        // System fonts, so nothing has to be bundled: the platform's interface font for text, its code font for
+        // moves and PGN, and a symbol font merged into both for arrows and keyboard glyphs.
+        const char* uiFonts[] = {"/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc",
+                                 "C:\\Windows\\Fonts\\segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                                 "/usr/share/fonts/TTF/DejaVuSans.ttf",
+                                 "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"};
+        const char* monoFonts[] = {"/System/Library/Fonts/SFNSMono.ttf", "/System/Library/Fonts/Menlo.ttc",
+                                   "C:\\Windows\\Fonts\\consola.ttf",
+                                   "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+                                   "/usr/share/fonts/TTF/DejaVuSansMono.ttf"};
+        const char* symbolFonts[] = {"/System/Library/Fonts/Apple Symbols.ttf", "C:\\Windows\\Fonts\\seguisym.ttf",
+                                     "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"};
+        const auto load = [&](const char* const* paths, std::size_t n) -> ImFont* {
+            for (std::size_t i = 0; i < n; ++i) {
+                if (!std::filesystem::exists(paths[i])) continue;
+                if (ImFont* f = io.Fonts->AddFontFromFileTTF(paths[i])) {
+                    for (const char* sym : symbolFonts) {
+                        if (!std::filesystem::exists(sym) || std::string(sym) == paths[i]) continue;
+                        ImFontConfig merge;
+                        merge.MergeMode = true;
+                        io.Fonts->AddFontFromFileTTF(sym, 0, &merge);
+                        break;
+                    }
+                    return f;
+                }
+            }
+            return nullptr;
+        };
+        uiFont_ = load(uiFonts, std::size(uiFonts));
+        if (!uiFont_) uiFont_ = io.Fonts->AddFontDefault();
+        monoFont_ = load(monoFonts, std::size(monoFonts));
+        if (!monoFont_) monoFont_ = uiFont_;
+    }
+    ImGuiStyle& style = ImGui::GetStyle();
+    style = ImGuiStyle();
+    applyTheme(theme());
+    style.ScaleAllSizes(scale_);
+    style.FontSizeBase = 14.0f;
+    style.FontScaleMain = settings_.uiScale;
+    style.FontScaleDpi = displayScale_;
+    styleDirty_ = false;
+}
+
+// ---------- Small widgets ----------
+
+bool App::primaryButton(const char* label, ImVec2 size) {
+    const Theme& t = theme();
+    ImGui::PushStyleColor(ImGuiCol_Button, t.button);
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, t.buttonHover);
+    ImGui::PushStyleColor(ImGuiCol_ButtonActive, t.buttonHover);
+    ImGui::PushStyleColor(ImGuiCol_Text, t.buttonText);
+    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
+    const bool clicked = ImGui::Button(label, size);
+    ImGui::PopStyleColor(5);
+    return clicked;
+}
+
+bool App::chip(const char* label, bool selected) {
+    const Theme& t = theme();
+    if (selected) {
+        ImGui::PushStyleColor(ImGuiCol_Button, withAlpha(t.accent, 0.22f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, withAlpha(t.accent, 0.30f));
+        ImGui::PushStyleColor(ImGuiCol_Border, t.accent);
+    } else {
+        ImGui::PushStyleColor(ImGuiCol_Button, t.secondaryButton);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, t.secondaryButtonHover);
+        ImGui::PushStyleColor(ImGuiCol_Border, t.border);
+    }
+    const bool clicked = ImGui::Button(label);
+    ImGui::PopStyleColor(3);
+    return clicked;
+}
+
+bool App::sectionHeader(const char* label, bool defaultOpen) {
+    const Theme& t = theme();
+    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
+    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, t.hover);
+    ImGui::PushStyleColor(ImGuiCol_HeaderActive, t.hover);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(4), px(4)));
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f); // flat, like VS Code's side bar sections
+    ImGui::PushFont(nullptr, 11.0f);
+    const bool open = ImGui::CollapsingHeader(label, defaultOpen ? ImGuiTreeNodeFlags_DefaultOpen : 0);
+    ImGui::PopFont();
+    ImGui::PopStyleVar(2);
+    ImGui::PopStyleColor(3);
+    return open;
+}
+
+void App::sideBarTitle(const char* title) {
+    ImGui::SetCursorPos(ImVec2(px(20), px(11)));
+    ImGui::PushFont(nullptr, 11.0f);
+    ImGui::TextColored(theme().textMuted, "%s", title);
+    ImGui::PopFont();
+    ImGui::SetCursorPosY(px(35));
+}
+
+// ---------- The frame ----------
+
+void App::frame() {
+    // Piece set changes happen here, before anything is drawn, so no texture is freed while a draw list uses it.
+    pieces_.beginFrame();
+    if (rescanPieceSets_) {
+        rescanPieceSets_ = false;
+        scanPieceSets();
+    }
+    if (pendingPieceSet_) {
+        const int index = *pendingPieceSet_;
+        pendingPieceSet_.reset();
+        choosePieceSet(index, true);
+    }
+    {
+        std::optional<std::filesystem::path> open;
+        std::optional<std::filesystem::path> save;
+        {
+            std::lock_guard lock(dialogMutex_);
+            open.swap(dialogOpen_);
+            save.swap(dialogSave_);
+        }
+        if (open) openPath(*open);
+        if (save) savePath(save->extension().empty() ? save->replace_extension(".pgn") : *save);
+    }
+    pollWorkers();
+    updateClocks();
+    startBotIfNeeded();
+    updateAnalysis();
+
+    const std::string title = "Chess from Scratch \xe2\x80\x94 " + gameTitle();
+    if (title != windowTitle_) {
+        windowTitle_ = title;
+        SDL_SetWindowTitle(window_, title.c_str());
+    }
+
+    handleShortcuts();
+    drawMenuBar();
+
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const ImVec2 origin = vp->WorkPos;
+    const ImVec2 full = vp->WorkSize;
+    const float statusH = std::round(px(24));
+    const float activityW = std::round(px(48));
+    const float bodyH = full.y - statusH;
+    float sideW = settings_.showSideBar ? std::round(px(static_cast<float>(settings_.sideBarWidth))) : 0;
+    sideW = std::min(sideW, std::max(0.0f, full.x - activityW - px(420)));
+    const float mainX = origin.x + activityW + sideW;
+    const float mainW = full.x - activityW - sideW;
+    float panelH = settings_.showPanel ? std::round(px(static_cast<float>(settings_.panelHeight))) : 0;
+    panelH = std::min(panelH, bodyH * 0.6f);
+
+    drawActivityBar(origin, ImVec2(activityW, bodyH));
+    if (sideW > 0) drawSideBar(ImVec2(origin.x + activityW, origin.y), ImVec2(sideW, bodyH));
+    drawEditor(ImVec2(mainX, origin.y), ImVec2(mainW, bodyH - panelH));
+    if (panelH > 0) drawPanel(ImVec2(mainX, origin.y + bodyH - panelH), ImVec2(mainW, panelH));
+    drawStatusBar(ImVec2(origin.x, origin.y + bodyH), ImVec2(full.x, statusH));
+
+    // Splitters: drag the side bar's edge or the panel's top edge to resize them.
+    const auto splitter = [&](const char* id, ImVec2 pos, ImVec2 size, bool horizontal, int& value, int lo, int hi,
+                              float sign) {
+        ImGui::SetNextWindowPos(pos);
+        ImGui::SetNextWindowSize(size);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(1, 1)); // the default minimum of 32 would eat clicks
+        ImGui::Begin(id, nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoFocusOnAppearing);
+        ImGui::PopStyleVar(2);
+        ImGui::InvisibleButton("##drag", size);
+        const bool hot = ImGui::IsItemHovered() || ImGui::IsItemActive();
+        if (hot) ImGui::SetMouseCursor(horizontal ? ImGuiMouseCursor_ResizeEW : ImGuiMouseCursor_ResizeNS);
+        if (ImGui::IsItemActive()) {
+            const float delta = horizontal ? ImGui::GetIO().MouseDelta.x : ImGui::GetIO().MouseDelta.y;
+            value = std::clamp(value + static_cast<int>(std::lround(sign * delta / scale_)), lo, hi);
+        }
+        if (ImGui::IsItemDeactivated()) saveSettings();
+        if (hot) {
+            ImGui::GetWindowDrawList()->AddRectFilled(pos, pos + size, toU32(theme().accent));
+        }
+        ImGui::End();
+    };
+    const float grip = px(4);
+    if (sideW > 0) {
+        splitter("##sideSplit", ImVec2(mainX - grip / 2, origin.y), ImVec2(grip, bodyH), true, settings_.sideBarWidth,
+                 180, 600, 1);
+    }
+    if (panelH > 0) {
+        splitter("##panelSplit", ImVec2(mainX, origin.y + bodyH - panelH - grip / 2), ImVec2(mainW, grip), false,
+                 settings_.panelHeight, 80, 600, -1);
+    }
+
+    drawModals();
+    drawCommandPalette();
+    drawToasts(ImVec2(origin.x + full.x - px(14), origin.y + bodyH - px(12)));
+}
+
+// ---------- Menu bar ----------
+
+void App::drawMenuBar() {
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(8), px(7)));
+    if (!ImGui::BeginMainMenuBar()) {
+        ImGui::PopStyleVar();
+        return;
+    }
+    ImGui::PopStyleVar();
+    const Theme& t = theme();
+    // A small knight as the app's mark, where VS Code shows its logo.
+    {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        const float h = ImGui::GetFrameHeight();
+        iconKnight(ImGui::GetWindowDrawList(), ImVec2(p.x + h * 0.5f, p.y + h * 0.5f), h * 0.75f, toU32(t.accent),
+                   toU32(t.titleBar), t);
+        ImGui::Dummy(ImVec2(h, h));
+    }
+    if (ImGui::BeginMenu("File")) {
+        if (ImGui::MenuItem("New Game", keys(true, false, "N").c_str())) {
+            newGame(newGameOpponent_, newGameColor_, TimeControl::fromPgnTag(TIME_CONTROL_TAGS[newGameClock_]));
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Open...", keys(true, false, "O").c_str())) openFileDialog();
+        if (ImGui::MenuItem("Save", keys(true, false, "S").c_str())) saveToGamesFolder();
+        if (ImGui::MenuItem("Save As...", keys(true, true, "S").c_str())) saveFileDialog();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Copy PGN")) copyPgn();
+        if (ImGui::MenuItem("Copy FEN", keys(true, true, "C").c_str())) copyFen();
+        if (ImGui::MenuItem("Paste FEN or PGN", keys(true, true, "V").c_str())) pasteFromClipboard();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Quit", keys(true, false, "Q").c_str())) quit_ = true;
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Game")) {
+        const bool over = game_.status().isOver();
+        if (ImGui::MenuItem("Take Back", keys(true, false, "Z").c_str(), false, !game_.moves().empty())) takeback();
+        if (ImGui::MenuItem("Resign", nullptr, false, !over)) {
+            if (settings_.confirmResign) resignConfirm_ = true;
+            else resign();
+        }
+        if (ImGui::MenuItem("Rematch", nullptr, false, over)) rematch();
+        ImGui::Separator();
+        if (ImGui::MenuItem("Review Game", nullptr, false, !game_.moves().empty())) startReview();
+        if (ImGui::MenuItem("Evaluation Bar", keys(true, false, "E").c_str(), settings_.showEvalBar)) toggleEvalBar();
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("View")) {
+        if (ImGui::MenuItem("Command Palette...", keys(true, true, "P").c_str())) {
+            paletteOpen_ = true;
+            paletteJustOpened_ = true;
+        }
+        ImGui::Separator();
+        if (ImGui::MenuItem("Side Bar", keys(true, false, "B").c_str(), settings_.showSideBar)) {
+            settings_.showSideBar = !settings_.showSideBar;
+        }
+        if (ImGui::MenuItem("Panel", keys(true, false, "J").c_str(), settings_.showPanel)) {
+            settings_.showPanel = !settings_.showPanel;
+        }
+        if (ImGui::MenuItem("Flip Board", "F")) flipped_ = !flipped_;
+        ImGui::Separator();
+        if (ImGui::BeginMenu("Theme")) {
+            for (const Theme& th : builtInThemes()) {
+                if (ImGui::MenuItem(th.name.c_str(), nullptr, th.name == settings_.theme)) {
+                    settings_.theme = th.name;
+                    styleDirty_ = true;
+                    saveSettings();
+                }
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::MenuItem("Zoom In", keys(true, false, "=").c_str())) {
+            settings_.uiScale = std::min(2.0f, settings_.uiScale + 0.1f);
+            styleDirty_ = true;
+        }
+        if (ImGui::MenuItem("Zoom Out", keys(true, false, "-").c_str())) {
+            settings_.uiScale = std::max(0.75f, settings_.uiScale - 0.1f);
+            styleDirty_ = true;
+        }
+        if (ImGui::MenuItem("Reset Zoom", keys(true, false, "0").c_str())) {
+            settings_.uiScale = 1.0f;
+            styleDirty_ = true;
+        }
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Help")) {
+        if (ImGui::MenuItem("Keyboard Shortcuts")) openShortcuts_ = true;
+        if (ImGui::MenuItem("About Chess from Scratch")) openAbout_ = true;
+        ImGui::EndMenu();
+    }
+    ImGui::EndMainMenuBar();
+}
+
+// ---------- Activity bar ----------
+
+void App::drawActivityBar(ImVec2 pos, ImVec2 size) {
+    const Theme& t = theme();
+    beginPane("##activity", pos, size, t.activityBar);
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const float cell = size.x;
+    const auto item = [&](int index, View v, const char* tip, bool bottom) {
+        const ImVec2 at = bottom ? ImVec2(pos.x, pos.y + size.y - cell * (index + 1)) : ImVec2(pos.x, pos.y + cell * index);
+        ImGui::SetCursorScreenPos(at);
+        ImGui::PushID(index + (bottom ? 100 : 0));
+        const bool clicked = ImGui::InvisibleButton("##item", ImVec2(cell, cell));
+        ImGui::PopID();
+        const bool active = settings_.showSideBar && view_ == v;
+        const bool hovered = ImGui::IsItemHovered();
+        if (hovered) ImGui::SetTooltip("%s", tip);
+        if (clicked) {
+            // As in VS Code: clicking the open view's icon hides the side bar.
+            if (active) {
+                settings_.showSideBar = false;
+            } else {
+                view_ = v;
+                settings_.showSideBar = true;
+            }
+        }
+        const ImU32 col = toU32(active || hovered ? t.activityIconActive : t.activityIcon);
+        if (active) d->AddRectFilled(at, ImVec2(at.x + px(2), at.y + cell), toU32(t.accent));
+        const ImVec2 c(at.x + cell * 0.5f, at.y + cell * 0.5f);
+        const float s = cell * 0.62f;
+        switch (v) {
+            case View::Explorer: iconFiles(d, c, s, col); break;
+            case View::Play: iconKnight(d, c, s * 1.05f, col, toU32(t.activityBar), t); break;
+            case View::Review: iconChart(d, c, s, col); break;
+            case View::Settings: iconGear(d, c, s, col, toU32(t.activityBar)); break;
+        }
+    };
+    item(0, View::Explorer, "Explorer: saved games", false);
+    item(1, View::Play, "Play", false);
+    item(2, View::Review, "Review", false);
+    item(0, View::Settings, "Settings", true);
+    ImGui::End();
+}
+
+// ---------- Side bar ----------
+
+void App::drawSideBar(ImVec2 pos, ImVec2 size) {
+    const Theme& t = theme();
+    beginPane("##sidebar", pos, size, t.sideBar);
+    ImGui::GetWindowDrawList()->AddLine(ImVec2(pos.x + size.x - 1, pos.y), ImVec2(pos.x + size.x - 1, pos.y + size.y),
+                                        toU32(t.border));
+    switch (view_) {
+        case View::Explorer: sideBarTitle("EXPLORER"); break;
+        case View::Play: sideBarTitle("PLAY"); break;
+        case View::Review: sideBarTitle("REVIEW"); break;
+        case View::Settings: sideBarTitle("SETTINGS"); break;
+    }
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(12), px(4)));
+    ImGui::BeginChild("##sideContent", ImVec2(size.x - 1, 0), ImGuiChildFlags_AlwaysUseWindowPadding);
+    switch (view_) {
+        case View::Explorer: drawExplorerView(); break;
+        case View::Play: drawPlayView(); break;
+        case View::Review: drawReviewView(); break;
+        case View::Settings: drawSettingsView(); break;
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::End();
+}
+
+void App::drawExplorerView() {
+    const Theme& t = theme();
+    const std::filesystem::path dir = gamesFolder();
+    if (Clock::now() - explorerScanned_ > std::chrono::seconds(3)) {
+        explorerScanned_ = Clock::now();
+        explorerFiles_.clear();
+        std::error_code ec;
+        if (!dir.empty() && std::filesystem::is_directory(dir, ec)) {
+            for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+                const std::string ext = entry.path().extension().string();
+                if (entry.is_regular_file() && (ext == ".pgn" || ext == ".fen")) explorerFiles_.push_back(entry.path());
+            }
+        }
+        // Newest first: file names start with the date.
+        std::sort(explorerFiles_.begin(), explorerFiles_.end(), std::greater<>());
+    }
+
+    if (sectionHeader("OPEN GAME")) {
+        ImGui::Indent(px(8));
+        ImGui::TextUnformatted(gameTitle().c_str());
+        ImGui::TextColored(t.textMuted, "%s \xc2\xb7 %d moves", statusText().c_str(),
+                           static_cast<int>((game_.moves().size() + 1) / 2));
+        if (!openFile_.empty()) ImGui::TextColored(t.textMuted, "%s", openFile_.filename().string().c_str());
+        ImGui::Unindent(px(8));
+        ImGui::Spacing();
+    }
+    if (sectionHeader("SAVED GAMES")) {
+        if (explorerFiles_.empty()) {
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextColored(t.textMuted, "No saved games yet. Save one with %s and it shows up here.",
+                               keys(true, false, "S").c_str());
+            ImGui::PopTextWrapPos();
+        }
+        for (const auto& path : explorerFiles_) {
+            const bool current = path == openFile_;
+            ImGui::PushID(path.string().c_str());
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            if (ImGui::Selectable("##file", current, 0, ImVec2(0, ImGui::GetTextLineHeight() + px(4)))) openPath(path);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", path.string().c_str());
+            ImDrawList* d = ImGui::GetWindowDrawList();
+            const float h = ImGui::GetTextLineHeight() + px(4);
+            // A small file glyph, then the name without its extension.
+            d->AddRect(ImVec2(p.x + px(6), p.y + h * 0.18f), ImVec2(p.x + px(16), p.y + h * 0.82f),
+                       toU32(t.accent), px(1.5f), 0, px(1.4f));
+            d->AddText(ImVec2(p.x + px(24), p.y + px(2)), toU32(t.text), path.stem().string().c_str());
+            ImGui::PopID();
+        }
+        ImGui::Spacing();
+        if (ImGui::Button("Open...")) openFileDialog();
+        ImGui::SameLine();
+        if (ImGui::Button("Save")) saveToGamesFolder();
+        ImGui::SameLine();
+        if (!dir.empty() && ImGui::Button("Show Folder")) showFolder(dir);
+    }
+}
+
+void App::drawPlayView() {
+    const Theme& t = theme();
+    const auto& bots = builtInBots();
+    if (sectionHeader("OPPONENT")) {
+        const float rowH = ImGui::GetTextLineHeight() * 2 + px(14);
+        for (int i = 0; i <= static_cast<int>(bots.size()); ++i) {
+            ImGui::PushID(i);
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x;
+            if (ImGui::Selectable("##opponent", newGameOpponent_ == i, 0, ImVec2(0, rowH))) newGameOpponent_ = i;
+            ImDrawList* d = ImGui::GetWindowDrawList();
+            const float line = ImGui::GetTextLineHeight();
+            const std::string name = i == 0 ? "Two players" : bots[i - 1].name;
+            const std::string about = i == 0 ? "Play both sides on this computer" : bots[i - 1].description;
+            d->AddText(ImVec2(p.x + px(6), p.y + px(5)), toU32(t.text), name.c_str());
+            if (i > 0) {
+                // A level badge like a GitHub label, and the approximate rating on the right.
+                const std::string badge = "Level " + std::to_string(bots[i - 1].level);
+                const float nameW = ImGui::CalcTextSize(name.c_str()).x;
+                ImGui::PushFont(nullptr, 11.0f);
+                const ImVec2 bs = ImGui::CalcTextSize(badge.c_str());
+                const ImVec2 b0(p.x + px(14) + nameW, p.y + px(5) + (line - bs.y) / 2 - px(1));
+                d->AddRect(b0, ImVec2(b0.x + bs.x + px(12), b0.y + bs.y + px(2)), toU32(t.accent), px(20), 0, px(1));
+                d->AddText(ImVec2(b0.x + px(6), b0.y + px(1)), toU32(t.accent), badge.c_str());
+                const std::string rating = "~" + std::to_string(bots[i - 1].approxRating);
+                const float rw = ImGui::CalcTextSize(rating.c_str()).x;
+                d->AddText(ImVec2(p.x + w - rw - px(6), p.y + px(6)), toU32(t.textMuted), rating.c_str());
+                ImGui::PopFont();
+            }
+            // One line of description, cut to fit.
+            ImGui::PushFont(nullptr, 12.0f);
+            const std::string shown = fitText(about, w - px(14));
+            d->AddText(ImVec2(p.x + px(6), p.y + px(8) + line), toU32(t.textMuted), shown.c_str());
+            ImGui::PopFont();
+            if (ImGui::IsItemHovered() && i > 0) {
+                ImGui::SetNextWindowSize(ImVec2(px(280), 0));
+                ImGui::BeginTooltip();
+                ImGui::PushTextWrapPos(0);
+                ImGui::TextUnformatted(about.c_str());
+                ImGui::PopTextWrapPos();
+                ImGui::EndTooltip();
+            }
+            ImGui::PopID();
+        }
+        ImGui::Spacing();
+    }
+    if (newGameOpponent_ > 0 && sectionHeader("PLAY AS")) {
+        const char* labels[] = {"White", "Black", "Random"};
+        for (int i = 0; i < 3; ++i) {
+            if (i) ImGui::SameLine();
+            if (chip(labels[i], newGameColor_ == i)) newGameColor_ = i;
+        }
+        ImGui::Spacing();
+    }
+    if (sectionHeader("CLOCK")) {
+        const float avail = ImGui::GetContentRegionAvail().x;
+        float x = 0;
+        for (int i = 0; i < NUM_CLOCKS; ++i) {
+            const float w = ImGui::CalcTextSize(TIME_CONTROL_LABELS[i]).x + ImGui::GetStyle().FramePadding.x * 2;
+            if (i && x + w < avail) ImGui::SameLine();
+            else if (i) x = 0;
+            if (chip(TIME_CONTROL_LABELS[i], newGameClock_ == i)) newGameClock_ = i;
+            x += w + ImGui::GetStyle().ItemSpacing.x;
+        }
+        ImGui::Spacing();
+    }
+    ImGui::Spacing();
+    if (primaryButton("Start game", ImVec2(-1, px(32)))) {
+        newGame(newGameOpponent_, newGameColor_, TimeControl::fromPgnTag(TIME_CONTROL_TAGS[newGameClock_]));
+    }
+    ImGui::Spacing();
+    ImGui::Spacing();
+    if (sectionHeader("THIS GAME")) {
+        ImGui::TextUnformatted(gameTitle().c_str());
+        const GameStatus s = game_.status();
+        ImGui::TextColored(s.isOver() ? t.warning : t.textMuted, "%s", statusText().c_str());
+        if (timeControl_) ImGui::TextColored(t.textMuted, "Clock %s", timeControl_->toPgnTag().c_str());
+        ImGui::Spacing();
+        ImGui::BeginDisabled(game_.moves().empty());
+        if (ImGui::Button("Take back")) takeback();
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (s.isOver()) {
+            if (ImGui::Button("Rematch")) rematch();
+        } else if (ImGui::Button("Resign")) {
+            if (settings_.confirmResign) resignConfirm_ = true;
+            else resign();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Flip")) flipped_ = !flipped_;
+    }
+}
+
+void App::drawReviewView() {
+    const Theme& t = theme();
+    if (reviewWorker_.busy()) {
+        const int total = std::max(1, reviewWorker_.total());
+        ImGui::TextUnformatted("Analyzing the game...");
+        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, t.accent);
+        char overlay[64];
+        std::snprintf(overlay, sizeof overlay, "%d / %d moves", reviewWorker_.done(), total);
+        ImGui::ProgressBar(static_cast<float>(reviewWorker_.done()) / total, ImVec2(-1, px(6)), "");
+        ImGui::PopStyleColor();
+        ImGui::TextColored(t.textMuted, "%s", overlay);
+        if (ImGui::Button("Cancel")) reviewWorker_.cancel();
+        return;
+    }
+    if (!review_) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(t.textMuted,
+                           "A review goes through every move with the engine: what it would have played, how much "
+                           "each move cost, and an accuracy score for each player. Mistakes show up in the Problems "
+                           "panel.");
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+        ImGui::BeginDisabled(game_.moves().empty());
+        if (primaryButton("Review game", ImVec2(-1, px(32)))) startReview();
+        ImGui::EndDisabled();
+    } else {
+        // Accuracy cards side by side.
+        const float w = (ImGui::GetContentRegionAvail().x - px(8)) / 2;
+        for (int c = 0; c < 2; ++c) {
+            if (c) ImGui::SameLine(0, px(8));
+            const PlayerSummary& s = review_->player(static_cast<Color>(c));
+            ImGui::PushID(c);
+            ImGui::PushStyleColor(ImGuiCol_ChildBg, t.dark ? withAlpha(t.text, 0.04f) : withAlpha(t.text, 0.03f));
+            ImGui::PushStyleColor(ImGuiCol_Border, t.border);
+            ImGui::PushStyleVar(ImGuiStyleVar_ChildRounding, t.rounding);
+            ImGui::BeginChild("##card", ImVec2(w, px(78)), ImGuiChildFlags_Borders);
+            ImGui::TextColored(t.textMuted, "%s", playerName(static_cast<Color>(c)).c_str());
+            ImGui::PushFont(nullptr, 26.0f);
+            ImGui::Text("%.1f", s.accuracy);
+            ImGui::PopFont();
+            ImGui::TextColored(t.textMuted, "accuracy");
+            ImGui::EndChild();
+            ImGui::PopStyleVar();
+            ImGui::PopStyleColor(2);
+            ImGui::PopID();
+        }
+        ImGui::Spacing();
+        if (ImGui::BeginTable("##summary", 3, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, 2.0f);
+            ImGui::TableSetupColumn("White", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            ImGui::TableSetupColumn("Black", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+            const auto row = [&](const char* label, int white, int black, const ImVec4& color) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextColored(color, "%s", label);
+                ImGui::TableNextColumn();
+                ImGui::Text("%d", white);
+                ImGui::TableNextColumn();
+                ImGui::Text("%d", black);
+            };
+            row("Inaccuracies", review_->white.inaccuracies, review_->black.inaccuracies, t.info);
+            row("Mistakes", review_->white.mistakes, review_->black.mistakes, t.warning);
+            row("Blunders", review_->white.blunders, review_->black.blunders, t.danger);
+            row("Avg. loss (cp)", review_->white.averageCentipawnLoss, review_->black.averageCentipawnLoss,
+                t.textMuted);
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        if (sectionHeader("KEY MOMENTS")) {
+            bool any = false;
+            for (int i = 0; i < static_cast<int>(review_->moves.size()); ++i) {
+                const MoveAnalysis& m = review_->moves[i];
+                if (m.quality != MoveQuality::Mistake && m.quality != MoveQuality::Blunder) continue;
+                any = true;
+                const Board& before = positions_[i];
+                const int number = before.fullmoveNumber();
+                const std::string label = std::to_string(number) + (before.sideToMove() == Color::White ? ". " : "... ") +
+                                          san_[i] + qualityGlyph(m.quality);
+                ImGui::PushID(i);
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                const float h = ImGui::GetTextLineHeight() + px(4);
+                if (ImGui::Selectable("##moment", viewPly_ == i + 1, 0, ImVec2(0, h))) setView(i + 1, false);
+                ImDrawList* d = ImGui::GetWindowDrawList();
+                iconSeverity(d, ImVec2(p.x + px(10), p.y + h / 2), h * 0.8f, m.quality, t);
+                d->AddText(ImVec2(p.x + px(22), p.y + px(2)), toU32(t.text), label.c_str());
+                const std::string best = toSan(before, m.best) + " was best";
+                d->AddText(ImVec2(p.x + px(22) + ImGui::CalcTextSize(label.c_str()).x + px(10), p.y + px(2)),
+                           toU32(t.textMuted), best.c_str());
+                ImGui::PopID();
+            }
+            if (!any) ImGui::TextColored(t.success, "No mistakes or blunders. Clean game!");
+        }
+        ImGui::Spacing();
+        if (ImGui::Button("Review again")) startReview();
+    }
+    ImGui::Spacing();
+    if (sectionHeader("ANALYSIS")) {
+        bool on = settings_.showEvalBar;
+        if (ImGui::Checkbox("Evaluation bar and engine line", &on)) toggleEvalBar();
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(t.textMuted, "Off by default, so it never spoils a game. It pauses while a bot thinks.");
+        ImGui::PopTextWrapPos();
+    }
+}
+
+void App::drawSettingsView() {
+    const Theme& t = theme();
+    if (sectionHeader("APPEARANCE")) {
+        ImGui::TextColored(t.textMuted, "Color theme");
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##theme", settings_.theme.c_str())) {
+            for (const Theme& th : builtInThemes()) {
+                if (ImGui::Selectable(th.name.c_str(), th.name == settings_.theme)) {
+                    settings_.theme = th.name;
+                    styleDirty_ = true;
+                    saveSettings();
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::Spacing();
+        ImGui::TextColored(t.textMuted, "Board");
+        // Each board style as a small 2x2 preview.
+        const float cell = px(14);
+        for (int i = 0; i < static_cast<int>(boardStyles().size()); ++i) {
+            const BoardStyle& b = boardStyles()[i];
+            const ImVec4 light = i == 0 ? t.lightSquare : b.light;
+            const ImVec4 dark = i == 0 ? t.darkSquare : b.dark;
+            if (i) ImGui::SameLine();
+            ImGui::PushID(i);
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            if (ImGui::InvisibleButton("##board", ImVec2(cell * 2 + px(6), cell * 2 + px(6)))) {
+                settings_.boardStyle = b.name;
+                saveSettings();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", i == 0 ? "Match the theme" : b.name.c_str());
+            ImDrawList* d = ImGui::GetWindowDrawList();
+            const ImVec2 o(p.x + px(3), p.y + px(3));
+            for (int r = 0; r < 2; ++r)
+                for (int c = 0; c < 2; ++c)
+                    d->AddRectFilled(ImVec2(o.x + c * cell, o.y + r * cell), ImVec2(o.x + (c + 1) * cell, o.y + (r + 1) * cell),
+                                     toU32((r + c) % 2 ? dark : light));
+            if (findBoardStyle(settings_.boardStyle) == i) {
+                d->AddRect(p, ImVec2(p.x + cell * 2 + px(6), p.y + cell * 2 + px(6)), toU32(t.accent), t.rounding, 0,
+                           px(2));
+            }
+            ImGui::PopID();
+        }
+        ImGui::Spacing();
+        drawPieceSetPicker();
+        ImGui::Spacing();
+        ImGui::TextColored(t.textMuted, "Interface size");
+        int percent = static_cast<int>(std::lround(settings_.uiScale * 100));
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::SliderInt("##scale", &percent, 75, 200, "%d%%")) settings_.uiScale = percent / 100.0f;
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            styleDirty_ = true;
+            saveSettings();
+        }
+        ImGui::Spacing();
+    }
+    const auto toggle = [&](const char* label, bool& value, const char* help = nullptr) {
+        if (ImGui::Checkbox(label, &value)) saveSettings();
+        if (help && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", help);
+    };
+    if (sectionHeader("BOARD")) {
+        toggle("Coordinates", settings_.showCoordinates);
+        toggle("Legal move dots", settings_.showLegalMoves);
+        toggle("Highlight the last move", settings_.highlightLastMove);
+        toggle("Animate moves", settings_.animateMoves);
+        ImGui::Spacing();
+    }
+    if (sectionHeader("PLAY")) {
+        toggle("Always promote to a queen", settings_.autoQueen, "Skip the promotion picker");
+        if (ImGui::Checkbox("Pre-moves", &settings_.premoves)) {
+            if (!settings_.premoves) cancelPremove();
+            saveSettings();
+        }
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("Move while the bot is thinking: the move is played as soon as the bot has moved, if "
+                              "it's legal then. Right-click or Escape cancels it.");
+        }
+        toggle("Bots move instantly", settings_.instantBotMoves,
+               "Otherwise weaker bots pause briefly, as a person would");
+        toggle("Ask before resigning", settings_.confirmResign);
+        bool eval = settings_.showEvalBar;
+        if (ImGui::Checkbox("Evaluation bar", &eval)) toggleEvalBar();
+        ImGui::Spacing();
+    }
+    if (sectionHeader("SOUND")) {
+        toggle("Sound effects", settings_.sound);
+        ImGui::BeginDisabled(!settings_.sound);
+        ImGui::SetNextItemWidth(-1);
+        ImGui::SliderInt("##volume", &settings_.volume, 0, 100, "Volume %d%%");
+        // Let the player hear the level they picked.
+        if (ImGui::IsItemDeactivatedAfterEdit()) {
+            sound_.play(SoundEffect::Move, settings_.volume);
+            saveSettings();
+        }
+        ImGui::EndDisabled();
+        ImGui::Spacing();
+    }
+    if (sectionHeader("FILES", false)) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(t.textMuted, "Games are saved in %s", gamesFolder().string().c_str());
+        ImGui::TextColored(t.textMuted, "The game in progress is saved after every move and restored at launch.");
+        ImGui::PopTextWrapPos();
+        ImGui::Spacing();
+    }
+    if (ImGui::Button("Restore default settings")) {
+        const int w = settings_.windowWidth;
+        const int h = settings_.windowHeight;
+        settings_ = AppSettings{};
+        settings_.windowWidth = w;
+        settings_.windowHeight = h;
+        styleDirty_ = true;
+        saveSettings();
+        notify("Settings restored to their defaults", t.info);
+    }
+}
+
+// ---------- Editor: the tab, breadcrumbs, board and moves ----------
+
+void App::drawEditor(ImVec2 pos, ImVec2 size) {
+    const Theme& t = theme();
+    beginPane("##editor", pos, size, t.editor);
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const float tabH = std::round(px(35));
+    const float crumbH = std::round(px(24));
+
+    // Tab strip with the one open game, styled like an editor tab.
+    d->AddRectFilled(pos, ImVec2(pos.x + size.x, pos.y + tabH), toU32(t.tabBar));
+    d->AddLine(ImVec2(pos.x, pos.y + tabH - 1), ImVec2(pos.x + size.x, pos.y + tabH - 1), toU32(t.border));
+    const std::string tabLabel = gameTitle();
+    const float tabW = ImGui::CalcTextSize(tabLabel.c_str()).x + px(56);
+    d->AddRectFilled(pos, ImVec2(pos.x + tabW, pos.y + tabH), toU32(t.tabActive));
+    d->AddRectFilled(pos, ImVec2(pos.x + tabW, pos.y + px(2)), toU32(t.accent));
+    d->AddLine(ImVec2(pos.x + tabW, pos.y), ImVec2(pos.x + tabW, pos.y + tabH), toU32(t.border));
+    iconKnight(d, ImVec2(pos.x + px(18), pos.y + tabH / 2), px(18), toU32(t.accent), toU32(t.tabActive), t);
+    d->AddText(ImVec2(pos.x + px(32), pos.y + (tabH - ImGui::GetTextLineHeight()) / 2), toU32(t.text),
+               tabLabel.c_str());
+    // A dot like VS Code's unsaved marker while a game is in progress and not saved to a file.
+    if (openFile_.empty() && !game_.moves().empty()) {
+        d->AddCircleFilled(ImVec2(pos.x + tabW - px(14), pos.y + tabH / 2), px(4), toU32(t.textMuted));
+    }
+
+    // Breadcrumbs: where in the game the board is.
+    const float crumbY = pos.y + tabH;
+    std::string crumbs = event_ + "  \xe2\x80\xba  " + gameTitle();
+    if (viewPly_ > 0) {
+        const Board& before = positions_[viewPly_ - 1];
+        crumbs += "  \xe2\x80\xba  " + std::to_string(before.fullmoveNumber()) +
+                  (before.sideToMove() == Color::White ? ". " : "... ") + san_[viewPly_ - 1];
+    } else {
+        crumbs += "  \xe2\x80\xba  Start";
+    }
+    ImGui::PushFont(nullptr, 12.5f);
+    d->AddText(ImVec2(pos.x + px(16), crumbY + (crumbH - ImGui::GetTextLineHeight()) / 2), toU32(t.textMuted),
+               crumbs.c_str());
+    if (!live()) {
+        const std::string back = "Viewing an earlier position \xc2\xb7 End returns to the game";
+        const float w = ImGui::CalcTextSize(back.c_str()).x;
+        d->AddText(ImVec2(pos.x + size.x - w - px(16), crumbY + (crumbH - ImGui::GetTextLineHeight()) / 2),
+                   toU32(t.warning), back.c_str());
+    }
+    ImGui::PopFont();
+
+    const float contentY = crumbY + crumbH;
+    const float movesW = size.x > px(760) ? std::round(px(250)) : 0;
+    drawBoardArea(ImVec2(pos.x, contentY), ImVec2(size.x - movesW, pos.y + size.y - contentY));
+    if (movesW > 0) drawMovesColumn(ImVec2(pos.x + size.x - movesW, contentY), ImVec2(movesW, pos.y + size.y - contentY));
+    ImGui::End();
+}
+
+void App::drawMovesColumn(ImVec2 pos, ImVec2 size) {
+    const Theme& t = theme();
+    // A child of the editor window, so it always draws over the editor's contents.
+    ImGui::SetCursorScreenPos(pos);
+    ImGui::PushStyleColor(ImGuiCol_ChildBg, t.panel);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0, 0));
+    ImGui::BeginChild("##moves", size, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    ImGui::PopStyleVar();
+    ImGui::PopStyleColor();
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    d->AddLine(pos, ImVec2(pos.x, pos.y + size.y), toU32(t.border));
+    ImGui::SetCursorPos(ImVec2(px(14), px(8)));
+    ImGui::PushFont(nullptr, 11.0f);
+    ImGui::TextColored(t.textMuted, "MOVES");
+    ImGui::PopFont();
+
+    const float toolbarH = std::round(px(44));
+    ImGui::SetCursorPos(ImVec2(1, px(30)));
+    ImGui::BeginChild("##moveList", ImVec2(size.x - 1, size.y - px(30) - toolbarH));
+    ImGui::PushFont(monoFont_, 13.0f);
+    const float rowH = ImGui::GetTextLineHeight() + px(6);
+    const float gutterW = ImGui::CalcTextSize("000").x + px(14);
+    const float colW = (ImGui::GetContentRegionAvail().x - gutterW) / 2;
+    const int n = static_cast<int>(san_.size());
+    const bool blackFirst = game_.startingBoard().sideToMove() == Color::Black;
+    const int firstNumber = game_.startingBoard().fullmoveNumber();
+    static int lastScrolled = -1;
+    if (n == 0) {
+        ImGui::SetCursorPosX(gutterW);
+        ImGui::TextColored(t.textMuted, "No moves yet");
+    }
+    // Moves laid out like lines of code: the move number in the gutter, then white's and black's moves.
+    for (int row = 0, i = 0; i < n; ++row) {
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        char number[16];
+        std::snprintf(number, sizeof number, "%d", firstNumber + row);
+        const float numW = ImGui::CalcTextSize(number).x;
+        const bool rowCurrent = viewPly_ > 0 && (viewPly_ - 1 == i || (viewPly_ - 1 == i + 1));
+        d = ImGui::GetWindowDrawList();
+        d->AddText(ImVec2(p.x + gutterW - numW - px(10), p.y + px(3)),
+                   toU32(rowCurrent ? t.text : t.textMuted), number);
+        for (int side = 0; side < 2; ++side) {
+            const int ply = i;
+            const bool empty = (row == 0 && side == 0 && blackFirst) || ply >= n;
+            ImGui::SetCursorScreenPos(ImVec2(p.x + gutterW + side * colW, p.y));
+            if (empty) {
+                if (!(row == 0 && side == 0 && blackFirst)) break;
+                ImGui::Dummy(ImVec2(colW, rowH));
+                continue;
+            }
+            const bool current = viewPly_ == ply + 1;
+            ImGui::PushID(ply);
+            if (ImGui::Selectable("##move", current, 0, ImVec2(colW - px(4), rowH))) setView(ply + 1, false);
+            ImGui::PopID();
+            const ImVec2 cell = ImGui::GetItemRectMin();
+            std::string text = san_[ply];
+            ImVec4 color = current ? t.text : withAlpha(t.text, 0.85f);
+            if (review_ && ply < static_cast<int>(review_->moves.size())) {
+                const MoveQuality q = review_->moves[ply].quality;
+                if (isProblem(q)) {
+                    const ImVec4 qc = q == MoveQuality::Blunder ? t.danger : q == MoveQuality::Mistake ? t.warning : t.info;
+                    const float tw = ImGui::CalcTextSize(text.c_str()).x;
+                    d->AddText(ImVec2(cell.x + px(6) + tw, cell.y + px(3)), toU32(qc), qualityGlyph(q));
+                }
+            }
+            d->AddText(ImVec2(cell.x + px(6), cell.y + px(3)), toU32(color), text.c_str());
+            if (current && lastScrolled != viewPly_) {
+                ImGui::SetScrollHereY(0.5f);
+                lastScrolled = viewPly_;
+            }
+            ++i;
+        }
+        ImGui::SetCursorScreenPos(ImVec2(p.x, p.y + rowH));
+    }
+    if (game_.status().isOver()) {
+        ImGui::SetCursorPosX(gutterW + px(6));
+        ImGui::TextColored(t.warning, "%s", resultToken(game_.status()).c_str());
+    }
+    if (viewPly_ == 0) lastScrolled = 0;
+    ImGui::PopFont();
+    ImGui::EndChild();
+
+    // Toolbar: step through the game.
+    const float y = pos.y + size.y - toolbarH;
+    d = ImGui::GetWindowDrawList();
+    d->AddLine(ImVec2(pos.x, y), ImVec2(pos.x + size.x, y), toU32(t.border));
+    const float bw = (size.x - px(20)) / 4;
+    const Nav navs[] = {Nav::First, Nav::Prev, Nav::Next, Nav::Last};
+    const char* tips[] = {"Start (Home)", "Back (\xe2\x86\x90)", "Forward (\xe2\x86\x92)", "Latest (End)"};
+    for (int i = 0; i < 4; ++i) {
+        ImGui::SetCursorScreenPos(ImVec2(pos.x + px(10) + i * bw, y + px(6)));
+        ImGui::PushID(i);
+        const bool enabled = i < 2 ? viewPly_ > 0 : !live();
+        ImGui::BeginDisabled(!enabled);
+        if (ImGui::Button("##nav", ImVec2(bw - px(4), toolbarH - px(12)))) {
+            const int last = static_cast<int>(game_.moves().size());
+            setView(i == 0 ? 0 : i == 1 ? viewPly_ - 1 : i == 2 ? viewPly_ + 1 : last, i == 2);
+        }
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tips[i]);
+        const ImVec2 mn = ImGui::GetItemRectMin();
+        const ImVec2 mx = ImGui::GetItemRectMax();
+        iconNav(d, ImVec2((mn.x + mx.x) / 2, (mn.y + mx.y) / 2), toolbarH - px(12),
+                toU32(enabled ? t.text : t.textMuted), navs[i]);
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+}
+
+// ---------- Bottom panel ----------
+
+void App::drawPanel(ImVec2 pos, ImVec2 size) {
+    const Theme& t = theme();
+    beginPane("##panel", pos, size, t.panel);
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    d->AddLine(pos, ImVec2(pos.x + size.x, pos.y), toU32(t.border));
+
+    int problems = 0;
+    if (review_) {
+        for (const MoveAnalysis& m : review_->moves) problems += isProblem(m.quality) ? 1 : 0;
+    }
+    // Tabs: uppercase labels, the active one underlined, as in VS Code's panel.
+    const float tabH = std::round(px(35));
+    float x = pos.x + px(12);
+    const auto tab = [&](PanelTab which, const char* label, int badge) {
+        ImGui::PushFont(nullptr, 11.0f);
+        const ImVec2 ts = ImGui::CalcTextSize(label);
+        const std::string count = badge > 0 ? std::to_string(badge) : "";
+        const ImVec2 cs = ImGui::CalcTextSize(count.c_str());
+        const float w = ts.x + (badge > 0 ? cs.x + px(16) : 0) + px(16);
+        ImGui::SetCursorScreenPos(ImVec2(x, pos.y));
+        ImGui::PushID(label);
+        if (ImGui::InvisibleButton("##tab", ImVec2(w, tabH))) panelTab_ = which;
+        ImGui::PopID();
+        const bool active = panelTab_ == which;
+        const bool hovered = ImGui::IsItemHovered();
+        const float ty = pos.y + (tabH - ts.y) / 2;
+        d->AddText(ImVec2(x + px(8), ty), toU32(active || hovered ? t.text : t.textMuted), label);
+        if (badge > 0) {
+            const ImVec2 b0(x + px(8) + ts.x + px(6), ty - px(1));
+            d->AddRectFilled(b0, ImVec2(b0.x + cs.x + px(10), b0.y + cs.y + px(2)), toU32(t.accent), px(10));
+            d->AddText(ImVec2(b0.x + px(5), b0.y + px(1)), toU32(t.buttonText), count.c_str());
+        }
+        if (active) d->AddRectFilled(ImVec2(x + px(8), pos.y + tabH - px(4)), ImVec2(x + w - px(8), pos.y + tabH - px(3)),
+                                     toU32(t.accent));
+        x += w;
+        ImGui::PopFont();
+    };
+    tab(PanelTab::Problems, "PROBLEMS", problems);
+    tab(PanelTab::Engine, "ENGINE", 0);
+    tab(PanelTab::Pgn, "PGN", 0);
+    focusPanelTab_ = false;
+
+    // Close button on the right, like the panel's "x".
+    {
+        const float s = px(22);
+        ImGui::SetCursorScreenPos(ImVec2(pos.x + size.x - s - px(10), pos.y + (tabH - s) / 2));
+        if (ImGui::InvisibleButton("##closePanel", ImVec2(s, s))) settings_.showPanel = false;
+        const ImVec2 c(pos.x + size.x - s / 2 - px(10), pos.y + tabH / 2);
+        if (ImGui::IsItemHovered()) {
+            d->AddRectFilled(ImVec2(c.x - s / 2, c.y - s / 2), ImVec2(c.x + s / 2, c.y + s / 2), toU32(t.hover), px(4));
+            ImGui::SetTooltip("Hide panel (%s)", keys(true, false, "J").c_str());
+        }
+        const float k = s * 0.22f;
+        d->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), toU32(t.textMuted), px(1.5f));
+        d->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), toU32(t.textMuted), px(1.5f));
+    }
+
+    ImGui::SetCursorScreenPos(ImVec2(pos.x + 1, pos.y + tabH));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(16), px(2)));
+    ImGui::BeginChild("##panelContent", ImVec2(size.x - 2, size.y - tabH), ImGuiChildFlags_AlwaysUseWindowPadding);
+    ImGui::PushFont(monoFont_, 13.0f);
+    switch (panelTab_) {
+        case PanelTab::Problems: {
+            if (!review_) {
+                ImGui::PushFont(uiFont_, 13.0f);
+                ImGui::TextColored(t.textMuted, "No problems have been detected in this game yet.");
+                ImGui::SameLine();
+                ImGui::BeginDisabled(game_.moves().empty() || reviewWorker_.busy());
+                if (ImGui::SmallButton(reviewWorker_.busy() ? "Reviewing..." : "Review game")) startReview();
+                ImGui::EndDisabled();
+                ImGui::PopFont();
+                break;
+            }
+            if (problems == 0) ImGui::TextColored(t.success, "No problems found. Well played!");
+            for (int i = 0; i < static_cast<int>(review_->moves.size()); ++i) {
+                const MoveAnalysis& m = review_->moves[i];
+                if (!isProblem(m.quality)) continue;
+                const Board& before = positions_[i];
+                ImGui::PushID(i);
+                const ImVec2 p = ImGui::GetCursorScreenPos();
+                const float h = ImGui::GetTextLineHeight() + px(4);
+                if (ImGui::Selectable("##problem", viewPly_ == i + 1, 0, ImVec2(0, h))) setView(i + 1, false);
+                d = ImGui::GetWindowDrawList();
+                iconSeverity(d, ImVec2(p.x + px(8), p.y + h / 2), h * 0.8f, m.quality, t);
+                const std::string where = std::to_string(before.fullmoveNumber()) +
+                                          (before.sideToMove() == Color::White ? ". " : "... ") + san_[i] +
+                                          qualityGlyph(m.quality);
+                std::string label = toString(m.quality);
+                if (!label.empty()) label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
+                char loss[96];
+                std::snprintf(loss, sizeof loss, "%s: lost %.0f%% win chance. %s was best", label.c_str(),
+                              m.winChanceBefore - m.winChanceAfter, toSan(before, m.best).c_str());
+                d->AddText(ImVec2(p.x + px(22), p.y + px(2)), toU32(t.text), where.c_str());
+                d->AddText(ImVec2(p.x + px(22) + ImGui::CalcTextSize(where.c_str()).x + px(12), p.y + px(2)),
+                           toU32(t.textMuted), loss);
+                ImGui::PopID();
+            }
+            break;
+        }
+        case PanelTab::Engine: {
+            if (!settings_.showEvalBar) {
+                ImGui::PushFont(uiFont_, 13.0f);
+                ImGui::TextColored(t.textMuted, "Analysis is off, so it never spoils a game.");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Turn on")) toggleEvalBar();
+                ImGui::SameLine();
+                ImGui::TextColored(t.textMuted, "(%s)", keys(true, false, "E").c_str());
+                ImGui::PopFont();
+                break;
+            }
+            const std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
+            if (botWorker_.busy()) {
+                ImGui::TextColored(t.textMuted, "[engine] paused while %s thinks",
+                                   playerName(game_.board().sideToMove()).c_str());
+            } else if (!info || info->key != analysisKey_) {
+                ImGui::TextColored(t.textMuted, "[engine] starting...");
+            } else {
+                ImGui::TextColored(t.textMuted, "[engine]");
+                ImGui::SameLine();
+                ImGui::Text("depth %d", info->depth);
+                ImGui::SameLine();
+                ImGui::TextColored(info->whiteScore >= 0 ? t.success : t.danger, "%s",
+                                   formatScore(info->whiteScore).c_str());
+                ImGui::SameLine();
+                ImGui::TextColored(t.textMuted, "nodes %s  time %.1fs%s", formatNodes(info->nodes).c_str(),
+                                   info->timeMs / 1000.0, info->finished ? "  (done)" : "");
+                ImGui::PushTextWrapPos(0);
+                ImGui::TextColored(t.accent, "%s", lineToSan(viewedBoard(), info->pv, 16).c_str());
+                ImGui::PopTextWrapPos();
+            }
+            break;
+        }
+        case PanelTab::Pgn: {
+            PgnWriteOptions options;
+            options.tags = currentTags();
+            options.timeControl = timeControl_;
+            options.clocks = false;
+            options.elapsed = false;
+            const std::string pgn = toPgn(game_, options);
+            ImGui::PushFont(uiFont_, 13.0f);
+            if (ImGui::SmallButton("Copy PGN")) copyPgn();
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Copy FEN")) copyFen();
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Save...")) saveFileDialog();
+            ImGui::PopFont();
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextUnformatted(pgn.c_str());
+            ImGui::PopTextWrapPos();
+            break;
+        }
+    }
+    ImGui::PopFont();
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::End();
+}
+
+// ---------- Status bar ----------
+
+void App::drawStatusBar(ImVec2 pos, ImVec2 size) {
+    const Theme& t = theme();
+    beginPane("##status", pos, size, t.statusBar);
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    ImGui::PushFont(nullptr, 12.0f);
+    const float textY = pos.y + (size.y - ImGui::GetTextLineHeight()) / 2;
+    float left = pos.x;
+    float right = pos.x + size.x;
+    const auto item = [&](const std::string& text, bool alignRight, const char* tip, const std::function<void()>& onClick,
+                          bool spinner = false) {
+        const float spin = spinner ? size.y * 0.7f : 0;
+        const float w = ImGui::CalcTextSize(text.c_str()).x + px(20) + spin;
+        const float x = alignRight ? right - w : left;
+        ImGui::SetCursorScreenPos(ImVec2(x, pos.y));
+        ImGui::PushID(text.c_str());
+        const bool clicked = ImGui::InvisibleButton("##status", ImVec2(w, size.y));
+        ImGui::PopID();
+        if (ImGui::IsItemHovered() && onClick) {
+            d->AddRectFilled(ImVec2(x, pos.y), ImVec2(x + w, pos.y + size.y), toU32(t.statusItemHover));
+        }
+        if (ImGui::IsItemHovered() && tip) ImGui::SetTooltip("%s", tip);
+        if (clicked && onClick) onClick();
+        if (spinner) {
+            // A turning arc, like VS Code's sync icon while work is running.
+            const float a = static_cast<float>(ImGui::GetTime()) * 6.0f;
+            const ImVec2 c(x + px(10) + spin * 0.35f, pos.y + size.y / 2);
+            d->PathArcTo(c, spin * 0.3f, a, a + 4.2f, 16);
+            d->PathStroke(toU32(t.statusText), ImDrawFlags_None, px(1.6f));
+        }
+        d->AddText(ImVec2(x + px(10) + spin, textY), toU32(t.statusText), text.c_str());
+        if (alignRight) right -= w;
+        else left += w;
+    };
+
+    item(statusText(), false, "The game's state", nullptr);
+    if (botWorker_.busy() || pendingReply_) {
+        item(playerName(game_.board().sideToMove()) + " is thinking", false, nullptr, nullptr, true);
+    }
+    if (reviewWorker_.busy()) {
+        item("Reviewing " + std::to_string(reviewWorker_.done()) + "/" + std::to_string(reviewWorker_.total()), false,
+             "Game review in progress", [this] { view_ = View::Review; settings_.showSideBar = true; }, true);
+    }
+    if (!live()) item("Viewing move " + std::to_string((viewPly_ + 1) / 2), false, "Press End to return", [this] {
+        setView(static_cast<int>(game_.moves().size()), false);
+    });
+
+    item(theme().name, true, "Change the color theme", [this] {
+        const auto& all = builtInThemes();
+        settings_.theme = all[(findTheme(settings_.theme) + 1) % all.size()].name;
+        styleDirty_ = true;
+        saveSettings();
+    });
+    if (settings_.showEvalBar) {
+        const std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
+        const std::string text = info && info->key == analysisKey_
+                                     ? "Eval " + formatScore(info->whiteScore) + " \xc2\xb7 depth " + std::to_string(info->depth)
+                                     : "Eval \xe2\x80\xa6";
+        item(text, true, "Engine analysis of the position on the board", [this] {
+            settings_.showPanel = true;
+            panelTab_ = PanelTab::Engine;
+        });
+    }
+    if (timeControl_) item("Clock " + timeControl_->toPgnTag(), true, "Time control (minutes+seconds)", nullptr);
+    {
+        const int moveNumber = static_cast<int>(game_.moves().size() + 1) / 2;
+        item("Move " + std::to_string(std::max(1, moveNumber)), true, nullptr, nullptr);
+    }
+    ImGui::PopFont();
+    ImGui::End();
+}
+
+// ---------- Command palette, notifications and dialogs ----------
+
+void App::showFolder(const std::filesystem::path& folder) {
+    std::error_code ec;
+    std::filesystem::create_directories(folder, ec);
+    // A file URL, with everything but unreserved characters and slashes percent-encoded ("Application Support").
+    std::string url = "file://";
+    for (const unsigned char c : folder.generic_string()) {
+        if (std::isalnum(c) || c == '/' || c == '-' || c == '_' || c == '.' || c == '~') {
+            url += static_cast<char>(c);
+        } else {
+            static const char* hex = "0123456789ABCDEF";
+            url += '%';
+            url += hex[c >> 4];
+            url += hex[c & 15];
+        }
+    }
+    SDL_OpenURL(url.c_str());
+}
+
+void App::drawPieceSetPicker() {
+    const Theme& t = theme();
+    ImGui::TextColored(t.textMuted, "Pieces");
+    // Each set as a card: a white knight on a light square and a black queen on a dark one, with its name.
+    const float gap = px(6);
+    const float sq = px(28);
+    const float pad = px(4);
+    const float cardW = std::max(sq * 2 + pad * 2, px(70));
+    const float cardH = sq + pad * 3 + ImGui::GetTextLineHeight();
+    const int perRow = std::max(1, static_cast<int>((ImGui::GetContentRegionAvail().x + gap) / (cardW + gap)));
+    const ImVec4 light = lightSquareColor();
+    const ImVec4 dark = darkSquareColor();
+    for (int i = 0; i < static_cast<int>(pieceSets_.size()); ++i) {
+        const PieceSet& set = pieceSets_[i];
+        const std::vector<std::string>& problems = pieces_.prepare(set);
+        const bool usable = problems.empty();
+        if (i % perRow) ImGui::SameLine(0, gap);
+        ImGui::PushID(i);
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        if (ImGui::InvisibleButton("##set", ImVec2(cardW, cardH)) && usable) pendingPieceSet_ = i;
+        const bool hovered = ImGui::IsItemHovered();
+        if (hovered) {
+            ImGui::BeginTooltip();
+            ImGui::TextUnformatted(set.name.c_str());
+            if (!set.author.empty()) ImGui::TextColored(t.textMuted, "by %s", set.author.c_str());
+            if (!set.license.empty()) ImGui::TextColored(t.textMuted, "License: %s", set.license.c_str());
+            if (!set.bundled) ImGui::TextColored(t.textMuted, "From your pieces folder");
+            for (const std::string& problem : problems) ImGui::TextColored(t.danger, "%s", problem.c_str());
+            for (const std::string& warning : pieces_.warnings(set)) ImGui::TextColored(t.warning, "%s", warning.c_str());
+            ImGui::EndTooltip();
+        }
+        ImDrawList* d = ImGui::GetWindowDrawList();
+        const ImVec2 p1(p.x + cardW, p.y + cardH);
+        if (hovered && usable) d->AddRectFilled(p, p1, toU32(ImGui::GetStyle().Colors[ImGuiCol_FrameBgHovered]), t.rounding);
+        const float fade = usable ? 1.0f : 0.35f;
+        const ImVec2 board(p.x + (cardW - sq * 2) / 2, p.y + pad);
+        d->AddRectFilled(board, ImVec2(board.x + sq, board.y + sq), toU32(withAlpha(light, fade)));
+        d->AddRectFilled(ImVec2(board.x + sq, board.y), ImVec2(board.x + sq * 2, board.y + sq), toU32(withAlpha(dark, fade)));
+        pieces_.draw(set, d, {PieceType::Knight, Color::White}, board, sq, t, fade);
+        pieces_.draw(set, d, {PieceType::Queen, Color::Black}, ImVec2(board.x + sq, board.y), sq, t, fade);
+        const std::string name = fitText(set.name, cardW - pad * 2);
+        const float textW = ImGui::CalcTextSize(name.c_str()).x;
+        d->AddText(ImVec2(p.x + (cardW - textW) / 2, board.y + sq + pad), toU32(usable ? t.text : t.textMuted),
+                   name.c_str());
+        if (!usable) {
+            // A small warning badge in the corner: hover for the reasons.
+            const ImVec2 c(p1.x - px(8), p.y + px(8));
+            d->AddCircleFilled(c, px(6), toU32(t.danger));
+            d->AddText(ImVec2(c.x - ImGui::CalcTextSize("!").x / 2, c.y - ImGui::GetTextLineHeight() / 2),
+                       toU32(t.buttonText), "!");
+        }
+        if (i == pieceSetIndex_) d->AddRect(p, p1, toU32(t.accent), t.rounding, ImDrawFlags_None, px(2));
+        ImGui::PopID();
+    }
+    if (ImGui::SmallButton("Add Your Own...")) showFolder(userPieceSetFolder());
+    if (ImGui::IsItemHovered()) {
+        ImGui::SetTooltip("Opens your pieces folder. Put each set in a folder of its own: twelve images named\n"
+                          "wK, wQ, wR, wB, wN, wP, bK, ... (SVG or PNG), a sprite sheet, or a chess font,\n"
+                          "with an optional pieces.ini. Then press Reload.");
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Reload")) rescanPieceSets_ = true;
+}
+
+void App::buildCommands() {
+    commands_.clear();
+    const auto add = [&](std::string name, std::string shortcut, std::function<void()> run) {
+        commands_.push_back({std::move(name), std::move(shortcut), std::move(run)});
+    };
+    add("Game: New Game", keys(true, false, "N"), [this] {
+        newGame(newGameOpponent_, newGameColor_, TimeControl::fromPgnTag(TIME_CONTROL_TAGS[newGameClock_]));
+    });
+    for (int i = 0; i < static_cast<int>(builtInBots().size()); ++i) {
+        const BotSettings& b = builtInBots()[i];
+        add("Game: Play " + b.name + " (level " + std::to_string(b.level) + ")", "", [this, i] {
+            newGame(i + 1, newGameColor_, TimeControl::fromPgnTag(TIME_CONTROL_TAGS[newGameClock_]));
+        });
+    }
+    add("Game: Two Players on This Computer", "", [this] {
+        newGame(0, 0, TimeControl::fromPgnTag(TIME_CONTROL_TAGS[newGameClock_]));
+    });
+    add("Game: Rematch", "", [this] { rematch(); });
+    add("Game: Take Back", keys(true, false, "Z"), [this] { takeback(); });
+    add("Game: Resign", "", [this] {
+        if (settings_.confirmResign) resignConfirm_ = true;
+        else resign();
+    });
+    add("Game: Review Game", "", [this] { startReview(); });
+    add("Game: Toggle Evaluation Bar", keys(true, false, "E"), [this] { toggleEvalBar(); });
+    add("Board: Flip", "F", [this] { flipped_ = !flipped_; });
+    add("Board: Go to Start", "Home", [this] { setView(0, false); });
+    add("Board: Go to Latest Move", "End", [this] { setView(static_cast<int>(game_.moves().size()), false); });
+    add("File: Open...", keys(true, false, "O"), [this] { openFileDialog(); });
+    add("File: Save", keys(true, false, "S"), [this] { saveToGamesFolder(); });
+    add("File: Save As...", keys(true, true, "S"), [this] { saveFileDialog(); });
+    add("File: Copy PGN", "", [this] { copyPgn(); });
+    add("File: Copy FEN", keys(true, true, "C"), [this] { copyFen(); });
+    add("File: Paste FEN or PGN", keys(true, true, "V"), [this] { pasteFromClipboard(); });
+    add("View: Show All Commands", keys(true, true, "P"), [this] {
+        paletteOpen_ = true;
+        paletteJustOpened_ = true;
+        paletteQuery_[0] = 0;
+        paletteSelection_ = 0;
+    });
+    add("View: Toggle Side Bar", keys(true, false, "B"), [this] { settings_.showSideBar = !settings_.showSideBar; });
+    add("View: Toggle Panel", keys(true, false, "J"), [this] { settings_.showPanel = !settings_.showPanel; });
+    add("View: Show Explorer", "", [this] { view_ = View::Explorer; settings_.showSideBar = true; });
+    add("View: Show Play", "", [this] { view_ = View::Play; settings_.showSideBar = true; });
+    add("View: Show Review", "", [this] { view_ = View::Review; settings_.showSideBar = true; });
+    add("View: Show Problems", "", [this] { settings_.showPanel = true; panelTab_ = PanelTab::Problems; });
+    add("Preferences: Open Settings", keys(true, false, ","), [this] {
+        view_ = View::Settings;
+        settings_.showSideBar = true;
+    });
+    for (const Theme& th : builtInThemes()) {
+        const std::string name = th.name;
+        add("Preferences: Color Theme: " + name, "", [this, name] {
+            settings_.theme = name;
+            styleDirty_ = true;
+            saveSettings();
+        });
+    }
+    for (const BoardStyle& b : boardStyles()) {
+        const std::string name = b.name;
+        add("Preferences: Board: " + (name == "Theme" ? std::string("Match Theme") : name), "", [this, name] {
+            settings_.boardStyle = name;
+            saveSettings();
+        });
+    }
+    for (int i = 0; i < static_cast<int>(pieceSets_.size()); ++i) {
+        add("Preferences: Pieces: " + pieceSets_[i].name, "", [this, i] { pendingPieceSet_ = i; });
+    }
+    add("Preferences: Show Piece Sets Folder", "", [] { showFolder(userPieceSetFolder()); });
+    add("Preferences: Reload Piece Sets", "", [this] { rescanPieceSets_ = true; });
+    add("Preferences: Toggle Sound Effects", "", [this] {
+        settings_.sound = !settings_.sound;
+        saveSettings();
+        notify(settings_.sound ? "Sound effects on" : "Sound effects off", theme().info);
+    });
+    add("View: Zoom In", keys(true, false, "="), [this] {
+        settings_.uiScale = std::min(2.0f, settings_.uiScale + 0.1f);
+        styleDirty_ = true;
+    });
+    add("View: Zoom Out", keys(true, false, "-"), [this] {
+        settings_.uiScale = std::max(0.75f, settings_.uiScale - 0.1f);
+        styleDirty_ = true;
+    });
+    add("View: Reset Zoom", keys(true, false, "0"), [this] {
+        settings_.uiScale = 1.0f;
+        styleDirty_ = true;
+    });
+    add("Help: Keyboard Shortcuts", "", [this] { openShortcuts_ = true; });
+    add("Help: About", "", [this] { openAbout_ = true; });
+}
+
+bool App::runCommand(const std::string& name) {
+    for (const Command& c : commands_) {
+        if (c.name == name) {
+            c.run();
+            return true;
+        }
+    }
+    return false;
+}
+
+void App::handleShortcuts() {
+    const ImGuiIO& io = ImGui::GetIO();
+    constexpr ImGuiInputFlags G = ImGuiInputFlags_RouteGlobal;
+    const auto openPalette = [this] {
+        paletteOpen_ = true;
+        paletteJustOpened_ = true;
+        paletteQuery_[0] = 0;
+        paletteSelection_ = 0;
+    };
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, G) || ImGui::Shortcut(ImGuiKey_F1, G)) openPalette();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, G)) {
+        newGame(newGameOpponent_, newGameColor_, TimeControl::fromPgnTag(TIME_CONTROL_TAGS[newGameClock_]));
+    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, G)) openFileDialog();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, G)) saveToGamesFolder();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S, G)) saveFileDialog();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_C, G)) copyFen();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_V, G)) pasteFromClipboard();
+    // Cmd/Ctrl+Z in a text field undoes typing, not a move.
+    if (!io.WantTextInput && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, G)) takeback();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_B, G)) settings_.showSideBar = !settings_.showSideBar;
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_J, G)) settings_.showPanel = !settings_.showPanel;
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_E, G)) toggleEvalBar();
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Comma, G)) {
+        view_ = View::Settings;
+        settings_.showSideBar = true;
+    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Q, G)) quit_ = true;
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Equal, G)) {
+        settings_.uiScale = std::min(2.0f, settings_.uiScale + 0.1f);
+        styleDirty_ = true;
+    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Minus, G)) {
+        settings_.uiScale = std::max(0.75f, settings_.uiScale - 0.1f);
+        styleDirty_ = true;
+    }
+    if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_0, G)) {
+        settings_.uiScale = 1.0f;
+        styleDirty_ = true;
+    }
+    // Single keys only when no text field or popup wants them.
+    if (io.WantTextInput || paletteOpen_ || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) return;
+    const int last = static_cast<int>(game_.moves().size());
+    if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) setView(viewPly_ - 1, false);
+    if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) setView(viewPly_ + 1, true);
+    if (ImGui::IsKeyPressed(ImGuiKey_Home, false) || ImGui::IsKeyPressed(ImGuiKey_UpArrow, false)) setView(0, false);
+    if (ImGui::IsKeyPressed(ImGuiKey_End, false) || ImGui::IsKeyPressed(ImGuiKey_DownArrow, false)) setView(last, false);
+    if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !io.KeyCtrl && !io.KeySuper) flipped_ = !flipped_;
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        input_.reset();
+        arrows_.clear();
+        cancelPremove();
+    }
+}
+
+void App::drawCommandPalette() {
+    if (!paletteOpen_) return;
+    const Theme& t = theme();
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const float w = std::min(px(620), vp->WorkSize.x * 0.8f);
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + (vp->WorkSize.x - w) / 2, vp->WorkPos.y + px(8)));
+    ImGui::SetNextWindowSize(ImVec2(w, 0));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyle().Colors[ImGuiCol_PopupBg]);
+    ImGui::PushStyleColor(ImGuiCol_Border, t.border);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, t.rounding + 2);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(6), px(6)));
+    ImGui::Begin("##palette", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
+
+    if (paletteJustOpened_) {
+        ImGui::SetKeyboardFocusHere();
+        ImGui::SetWindowFocus();
+        paletteJustOpened_ = false;
+    }
+    ImGui::SetNextItemWidth(-1);
+    ImGui::PushStyleColor(ImGuiCol_Border, t.accent);
+    const bool enter = ImGui::InputTextWithHint("##query", "Type a command", paletteQuery_, sizeof paletteQuery_,
+                                                ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::PopStyleColor();
+    if (ImGui::IsItemEdited()) paletteSelection_ = 0;
+
+    std::vector<int> matches;
+    for (int i = 0; i < static_cast<int>(commands_.size()); ++i) {
+        if (fuzzyMatch(commands_[i].name, paletteQuery_)) matches.push_back(i);
+    }
+    const int count = static_cast<int>(matches.size());
+    if (ImGui::IsKeyPressed(ImGuiKey_DownArrow)) paletteSelection_ = std::min(count - 1, paletteSelection_ + 1);
+    if (ImGui::IsKeyPressed(ImGuiKey_UpArrow)) paletteSelection_ = std::max(0, paletteSelection_ - 1);
+    paletteSelection_ = std::clamp(paletteSelection_, 0, std::max(0, count - 1));
+
+    std::function<void()> run;
+    const float rowH = ImGui::GetTextLineHeight() + px(8);
+    ImGui::BeginChild("##results", ImVec2(0, std::min(count, 12) * rowH + px(4)));
+    for (int k = 0; k < count; ++k) {
+        const Command& c = commands_[matches[k]];
+        ImGui::PushID(k);
+        const bool selected = k == paletteSelection_;
+        const ImVec2 p = ImGui::GetCursorScreenPos();
+        if (ImGui::Selectable("##cmd", selected, 0, ImVec2(0, rowH))) run = c.run;
+        if (selected && (ImGui::IsKeyPressed(ImGuiKey_DownArrow) || ImGui::IsKeyPressed(ImGuiKey_UpArrow))) {
+            ImGui::SetScrollHereY();
+        }
+        ImDrawList* d = ImGui::GetWindowDrawList();
+        d->AddText(ImVec2(p.x + px(8), p.y + px(4)), toU32(t.text), c.name.c_str());
+        if (!c.shortcut.empty()) {
+            const float sw = ImGui::CalcTextSize(c.shortcut.c_str()).x;
+            const float right = p.x + ImGui::GetContentRegionAvail().x;
+            d->AddRect(ImVec2(right - sw - px(14), p.y + px(3)), ImVec2(right - px(4), p.y + rowH - px(3)),
+                       toU32(t.border), px(3));
+            d->AddText(ImVec2(right - sw - px(9), p.y + px(4)), toU32(t.textMuted), c.shortcut.c_str());
+        }
+        ImGui::PopID();
+    }
+    if (count == 0) ImGui::TextColored(t.textMuted, "  No matching commands");
+    ImGui::EndChild();
+    if (enter && count > 0) run = commands_[matches[paletteSelection_]].run;
+    const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape);
+    const bool lostFocus = !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !paletteJustOpened_;
+    ImGui::End();
+    if (run || escape || lostFocus) {
+        paletteOpen_ = false;
+        paletteQuery_[0] = 0;
+    }
+    if (run) run();
+}
+
+void App::drawToasts(ImVec2 bottomRight) {
+    const Theme& t = theme();
+    const auto now = Clock::now();
+    while (!toasts_.empty() && now - toasts_.front().shown > std::chrono::milliseconds(4500)) toasts_.pop_front();
+    ImDrawList* d = ImGui::GetForegroundDrawList();
+    float y = bottomRight.y;
+    const float w = px(380);
+    ImGui::PushFont(uiFont_, 13.0f);
+    for (auto it = toasts_.rbegin(); it != toasts_.rend(); ++it) {
+        const float age = std::chrono::duration<float>(now - it->shown).count();
+        const float alpha = std::clamp(std::min(age / 0.15f, (4.5f - age) / 0.4f), 0.0f, 1.0f);
+        const ImVec2 ts = ImGui::CalcTextSize(it->text.c_str(), nullptr, false, w - px(44));
+        const float h = ts.y + px(24);
+        const ImVec2 p0(bottomRight.x - w, y - h);
+        const ImVec2 p1(bottomRight.x, y);
+        const ImVec4 bg = ImGui::GetStyle().Colors[ImGuiCol_PopupBg];
+        d->AddRectFilled(ImVec2(p0.x + px(2), p0.y + px(3)), ImVec2(p1.x + px(2), p1.y + px(3)),
+                         IM_COL32(0, 0, 0, static_cast<int>(60 * alpha)), t.rounding);
+        d->AddRectFilled(p0, p1, toU32(bg, alpha), t.rounding);
+        d->AddRect(p0, p1, toU32(t.border, alpha), t.rounding);
+        d->AddCircleFilled(ImVec2(p0.x + px(18), p0.y + h / 2), px(5), toU32(it->color, alpha));
+        d->AddText(nullptr, 0, ImVec2(p0.x + px(34), p0.y + px(12)), toU32(t.text, alpha), it->text.c_str(), nullptr,
+                   w - px(44));
+        // Clicking a notification dismisses it.
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && ImGui::IsMouseHoveringRect(p0, p1, false)) it->shown = {};
+        y -= h + px(8);
+    }
+    ImGui::PopFont();
+}
+
+void App::drawModals() {
+    const Theme& t = theme();
+    if (resignConfirm_) {
+        ImGui::OpenPopup("Resign?");
+        resignConfirm_ = false;
+    }
+    if (openShortcuts_) {
+        ImGui::OpenPopup("Keyboard Shortcuts");
+        openShortcuts_ = false;
+    }
+    if (openAbout_) {
+        ImGui::OpenPopup("About");
+        openAbout_ = false;
+    }
+    const ImGuiViewport* vp = ImGui::GetMainViewport();
+    const ImVec2 center(vp->WorkPos.x + vp->WorkSize.x / 2, vp->WorkPos.y + vp->WorkSize.y / 2);
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(20), px(16)));
+    if (ImGui::BeginPopupModal("Resign?", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        ImGui::PushFont(nullptr, 16.0f);
+        ImGui::TextUnformatted("Resign this game?");
+        ImGui::PopFont();
+        ImGui::TextColored(t.textMuted, "%s wins, and the game ends.",
+                           playerName(sides_[0].human() != sides_[1].human()
+                                          ? (sides_[0].human() ? Color::Black : Color::White)
+                                          : opposite(game_.board().sideToMove()))
+                               .c_str());
+        ImGui::Spacing();
+        ImGui::PushStyleColor(ImGuiCol_Button, t.danger);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, withAlpha(t.danger, 0.85f));
+        ImGui::PushStyleColor(ImGuiCol_Text, t.buttonText);
+        if (ImGui::Button("Resign", ImVec2(px(100), 0))) {
+            resign();
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::PopStyleColor(3);
+        ImGui::SameLine();
+        if (ImGui::Button("Keep playing", ImVec2(px(110), 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal("Keyboard Shortcuts", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        const std::pair<std::string, std::string> rows[] = {
+            {"Command palette", keys(true, true, "P")}, {"New game", keys(true, false, "N")},
+            {"Open / Save", keys(true, false, "O") + " / " + keys(true, false, "S")},
+            {"Take back", keys(true, false, "Z")}, {"Flip board", "F"},
+            {"Step through moves", "\xe2\x86\x90 \xe2\x86\x92"}, {"Start / latest", "Home / End"},
+            {"Evaluation bar", keys(true, false, "E")}, {"Side bar / panel", keys(true, false, "B") + " / " + keys(true, false, "J")},
+            {"Copy FEN / paste FEN or PGN", keys(true, true, "C") + " / " + keys(true, true, "V")},
+            {"Zoom", keys(true, false, "=") + " " + keys(true, false, "-") + " " + keys(true, false, "0")},
+            {"Draw an arrow", "Right-drag on the board"}, {"Clear arrows, selection and pre-move", "Esc"},
+        };
+        if (ImGui::BeginTable("##keys", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_PadOuterX)) {
+            for (const auto& [what, key] : rows) {
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::TextUnformatted(what.c_str());
+                ImGui::TableNextColumn();
+                ImGui::TextColored(t.textMuted, "%s", key.c_str());
+            }
+            ImGui::EndTable();
+        }
+        ImGui::Spacing();
+        if (ImGui::Button("Close", ImVec2(px(90), 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    if (ImGui::BeginPopupModal("About", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::PushFont(nullptr, 18.0f);
+        ImGui::TextUnformatted("Chess from Scratch");
+        ImGui::PopFont();
+        ImGui::TextColored(t.textMuted, "Rules, engine and bots written from scratch in C++.");
+        ImGui::TextColored(t.textMuted, "Drawn with SDL3, SDL3_image and Dear ImGui.");
+        ImGui::Spacing();
+        ImGui::TextUnformatted("Piece sets");
+        for (const PieceSet& set : pieceSets_) {
+            if (!set.bundled || set.kind == PieceSetKind::BuiltIn) continue;
+            ImGui::TextColored(t.textMuted, "%s by %s (%s)", set.name.c_str(), set.author.c_str(), set.license.c_str());
+        }
+        ImGui::TextColored(t.textMuted, "Each set's license is in its folder under assets/pieces.");
+        ImGui::Spacing();
+        if (ImGui::Button("Close", ImVec2(px(90), 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
+    ImGui::PopStyleVar();
+}

@@ -2,11 +2,19 @@
 
 _The planned pull requests for this project, in the order they should land. Written 2026-11-23._
 
-**Where things stand:** Milestones 0 and 1 are done except #17-#20 (SAN, PGN, magic bitboards and pin masks),
-and the core of Milestone 5 is in place: evaluation (#41), search with move ordering and a transposition table
-(#42-#44, plus part of #45), and six bots with difficulty levels and personalities (#49, see [BOTS.md](BOTS.md)).
-Not started: graphics, the engine testing harness (#48) and running the engine on its own thread (#47). The CLI
-version has been scrapped, so the game will be graphical.
+**Where things stand (updated 2026-12-06):** Milestones 0 and 1 are done except #17-#20 (SAN, PGN, magic bitboards
+and pin masks), and the core of Milestone 5 is in place: evaluation v1 and v2 (#41, #46: threats, king danger, pawn
+structure with a pawn hash table, outposts, endgame scaling), search with move ordering and a transposition table
+(#42-#45), and six bots with difficulty levels and personalities (#49, see [BOTS.md](BOTS.md)). Engine changes are
+measured in self-play matches at fixed nodes and fixed time (a scratch harness for now; #48 makes it part of the
+repo). Milestone 2 has a first working version: an SDL3 + Dear ImGui app (`gui/`) with click and drag moves,
+promotion, game-over card, move list, clocks, animation, PGN/FEN open, save and paste, autosave, background bot
+thinking (#47), game review, an optional evaluation bar (#51), synthesized sound effects (#27) and pre-moves (part of
+#61). Milestone 3 is done up to the picker (#28-#32): image, sprite-sheet and chess-font sets, four bundled sets,
+and a picker in Settings (see [PIECE_SETS.md](PIECE_SETS.md)). It also covers
+much of Milestone 4: GitHub and VS Code themes (#35), persistent settings (#39) and a UI scale (#40). The search
+added static-exchange pruning and internal iterative reduction. Not started: the piece-set creator and font export
+(#33, #34), theme files and the theme editor (#36-#38). The CLI version has been scrapped, so the game is graphical.
 
 **How to read this:**
 - PRs are numbered in a workable order. "Needs" lists the PRs that must land first.
@@ -18,7 +26,7 @@ version has been scrapped, so the game will be graphical.
 
 | Decision | Needed by | Recommendation |
 |---|---|---|
-| Graphics library | #22 | **SFML 3** for drawing, PNG loading and TrueType text (FreeType is built in), plus **Dear ImGui** (via ImGui-SFML) for menus, settings and the theme editor. Both fit the spec's "graphics libraries" allowance and install through CMake `FetchContent`. Alternatives: raylib (simpler, C API) or SDL3 (needs separate image and font add-ons). |
+| Graphics library | #22 | **Decided: SDL3 + Dear ImGui** (SDL renderer backend, ImGui fetched by CMake). Original recommendation: **SFML 3** for drawing, PNG loading and TrueType text (FreeType is built in), plus **Dear ImGui** (via ImGui-SFML) for menus, settings and the theme editor. Both fit the spec's "graphics libraries" allowance and install through CMake `FetchContent`. Alternatives: raylib (simpler, C API) or SDL3 (needs separate image and font add-ons). |
 | Theme and manifest file format | #33, #39 | Use a JSON library such as nlohmann/json, which the spec allows as a non-chess library, or a hand-written `key = value` parser. JSON handles nested data such as glyph maps better. |
 | License | #5 | MIT unless you have a reason otherwise. Bundled fonts and images each need a license that permits redistribution. |
 | Opening book | #50 | Defer. See #50 for how it interacts with the spec's rules. |

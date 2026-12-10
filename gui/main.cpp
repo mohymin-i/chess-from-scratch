@@ -1,0 +1,211 @@
+// Entry point for the graphical app: an SDL3 window drawn with Dear ImGui's SDL renderer backend.
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+
+#include <cstdio>
+#include <algorithm>
+#include <cstdlib>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "app.h"
+#include "imgui.h"
+#include "imgui_impl_sdl3.h"
+#include "imgui_impl_sdlrenderer3.h"
+#include "savegame.h"
+#include "settings.h"
+
+namespace {
+
+// A mouse drag for the CHESS_GUI_DRAGS dev hook: press on `from` on frame `frame`, let go over `to` a few frames later.
+struct ScriptedDrag {
+    int frame = 0;
+    Square from = NO_SQUARE;
+    Square to = NO_SQUARE;
+};
+
+std::vector<ScriptedDrag> parseScriptedDrags(const std::string& text) {
+    std::vector<ScriptedDrag> drags;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        const std::size_t end = std::min(text.find(';', start), text.size());
+        const std::string item = text.substr(start, end - start);
+        start = end + 1;
+        const std::size_t colon = item.find(':');
+        const auto square = [](const std::string& s) {
+            return s.size() == 2 && s[0] >= 'a' && s[0] <= 'h' && s[1] >= '1' && s[1] <= '8'
+                       ? makeSquare(s[0] - 'a', s[1] - '1')
+                       : NO_SQUARE;
+        };
+        ScriptedDrag d;
+        if (colon != std::string::npos && item.size() == colon + 5) {
+            d.frame = std::atoi(item.substr(0, colon).c_str());
+            d.from = square(item.substr(colon + 1, 2));
+            d.to = square(item.substr(colon + 3, 2));
+        }
+        if (d.from == NO_SQUARE || d.to == NO_SQUARE) std::fprintf(stderr, "Bad drag \"%s\"\n", item.c_str());
+        else drags.push_back(d);
+    }
+    return drags;
+}
+
+void pushScriptedDrags(const App& app, SDL_Window* window, const std::vector<ScriptedDrag>& drags, int frame) {
+    constexpr int DRAG_FRAMES = 4;
+    const SDL_WindowID id = SDL_GetWindowID(window);
+    const auto mouse = [&](Square sq, Uint32 type) {
+        const std::optional<ImVec2> at = app.squareCenter(sq);
+        if (!at) return;
+        SDL_Event e{};
+        e.type = type;
+        if (type == SDL_EVENT_MOUSE_MOTION) {
+            e.motion.windowID = id;
+            e.motion.x = at->x;
+            e.motion.y = at->y;
+        } else {
+            e.button.windowID = id;
+            e.button.button = SDL_BUTTON_LEFT;
+            e.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+            e.button.clicks = 1;
+            e.button.x = at->x;
+            e.button.y = at->y;
+        }
+        SDL_PushEvent(&e);
+    };
+    for (const ScriptedDrag& d : drags) {
+        if (frame == d.frame) {
+            mouse(d.from, SDL_EVENT_MOUSE_MOTION);
+        } else if (frame == d.frame + 1) {
+            mouse(d.from, SDL_EVENT_MOUSE_BUTTON_DOWN);
+        } else if (frame == d.frame + DRAG_FRAMES) {
+            mouse(d.to, SDL_EVENT_MOUSE_MOTION);
+        } else if (frame == d.frame + DRAG_FRAMES + 1) {
+            mouse(d.to, SDL_EVENT_MOUSE_BUTTON_UP);
+        }
+    }
+}
+
+} // namespace
+
+int main(int, char**) {
+    SDL_SetAppMetadata("Chess from Scratch", "1.0", "io.github.mohymin-i.chess-from-scratch");
+    if (!SDL_Init(SDL_INIT_VIDEO)) {
+        std::fprintf(stderr, "Couldn't start SDL: %s\n", SDL_GetError());
+        return 1;
+    }
+
+    AppSettings settings;
+    if (const std::filesystem::path path = settingsPath(); !path.empty()) {
+        if (const std::optional<std::string> text = readWholeFile(path)) settings = parseSettings(*text);
+    }
+
+    const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
+    SDL_Window* window = SDL_CreateWindow("Chess from Scratch", settings.windowWidth, settings.windowHeight, flags);
+    if (!window) {
+        std::fprintf(stderr, "Couldn't open a window: %s\n", SDL_GetError());
+        SDL_Quit();
+        return 1;
+    }
+    SDL_SetWindowMinimumSize(window, 760, 560);
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
+    if (!renderer) {
+        std::fprintf(stderr, "Couldn't create a renderer: %s\n", SDL_GetError());
+        SDL_DestroyWindow(window);
+        SDL_Quit();
+        return 1;
+    }
+    SDL_SetRenderVSync(renderer, 1);
+    SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    SDL_ShowWindow(window);
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    // No keyboard navigation: the arrow keys step through the game instead.
+    io.IniFilename = nullptr; // the app keeps its own settings; ImGui's window layout isn't needed
+    ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
+    ImGui_ImplSDLRenderer3_Init(renderer);
+
+    // SDL window coordinates are already in points on macOS; elsewhere the content scale says how big a point is.
+#ifdef __APPLE__
+    const float uiScale = 1.0f;
+#else
+    const float displayScale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+    const float uiScale = displayScale > 0 ? displayScale : 1.0f;
+#endif
+    // For development and documentation screenshots:
+    //   CHESS_GUI_SCREENSHOT=file.bmp   save the window to the file after CHESS_GUI_FRAMES frames (default 45), then quit
+    //   CHESS_GUI_COMMAND="name;name"  run command-palette commands at startup, e.g. "Game: Review Game"
+    //   CHESS_GUI_DRAGS="20:e2e4;40:g1f3"  drag a piece with the mouse, starting on the given frame
+    const char* screenshotPath = std::getenv("CHESS_GUI_SCREENSHOT");
+    const char* framesText = std::getenv("CHESS_GUI_FRAMES");
+    const int screenshotFrame = framesText ? std::max(2, std::atoi(framesText)) : 45;
+    int frameCount = 0;
+    {
+        App app(window, settings, uiScale);
+        if (const char* commands = std::getenv("CHESS_GUI_COMMAND")) {
+            std::string list = commands;
+            for (std::size_t start = 0; start <= list.size();) {
+                const std::size_t end = std::min(list.find(';', start), list.size());
+                const std::string name = list.substr(start, end - start);
+                if (!name.empty() && !app.runCommand(name)) std::fprintf(stderr, "No command named \"%s\"\n", name.c_str());
+                start = end + 1;
+            }
+        }
+        std::vector<ScriptedDrag> drags;
+        if (const char* text = std::getenv("CHESS_GUI_DRAGS")) drags = parseScriptedDrags(text);
+        bool running = true;
+        int busyFrames = 0; // ImGui needs a few frames after any input to settle hover and click states
+        while (running) {
+            SDL_Event event;
+            const int wait = app.idleWaitMs();
+            if (wait > 0 && busyFrames <= 0 && !screenshotPath) SDL_WaitEventTimeout(nullptr, wait);
+            --busyFrames;
+            pushScriptedDrags(app, window, drags, frameCount);
+            while (SDL_PollEvent(&event)) {
+                busyFrames = 3;
+                ImGui_ImplSDL3_ProcessEvent(&event);
+                if (event.type == SDL_EVENT_QUIT) running = false;
+                if (event.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && event.window.windowID == SDL_GetWindowID(window)) {
+                    running = false;
+                }
+                app.handleEvent(event);
+            }
+            if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
+                SDL_Delay(20);
+                continue;
+            }
+            if (app.needsStyleRebuild()) app.rebuildStyle();
+
+            ImGui_ImplSDLRenderer3_NewFrame();
+            ImGui_ImplSDL3_NewFrame();
+            ImGui::NewFrame();
+            app.frame();
+            ImGui::Render();
+
+            SDL_SetRenderScale(renderer, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
+            SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+            SDL_RenderClear(renderer);
+            ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+            ++frameCount;
+            if (screenshotPath && frameCount == screenshotFrame) {
+                if (SDL_Surface* shot = SDL_RenderReadPixels(renderer, nullptr)) {
+                    if (!SDL_SaveBMP(shot, screenshotPath)) std::fprintf(stderr, "Screenshot failed: %s\n", SDL_GetError());
+                    SDL_DestroySurface(shot);
+                }
+                running = false;
+            }
+            SDL_RenderPresent(renderer);
+            if (app.quitRequested()) running = false;
+        }
+        app.shutdown();
+    }
+
+    ImGui_ImplSDLRenderer3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+}

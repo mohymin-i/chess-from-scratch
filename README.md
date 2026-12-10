@@ -6,22 +6,64 @@ Built entirely by Mohymin Islam, computer science student at the University of M
 
 ## Progress
 
-The chess engine is in place; the graphical game comes next.
+The chess engine is in place, and the first version of the graphical app is playable.
 
 - **Rules:** bitboard board representation, FEN import/export, legal move generation (verified with perft against
   published counts), make/unmake, Zobrist hashing, and every way a game can end (checkmate, stalemate, the 50-move
   rule, threefold repetition, insufficient material).
-- **Engine:** alpha-beta search with quiescence, a transposition table, move ordering and pruning, and a hand-tuned
-  evaluation.
+- **Engine:** alpha-beta search with quiescence, a transposition table, move ordering, and pruning and reductions
+  (null move, late moves, futility, static exchange, internal iterative reduction), and a hand-tuned
+  tapered evaluation: material and piece-square tables, mobility, threats and hanging pieces, king safety (attack
+  units, safe checks, pawn shelter and storms), pawn structure (passed, connected, backward, isolated and doubled
+  pawns, cached by pawn hash), outposts, rook files and endgame scaling.
 - **Bots:** six difficulty levels with different playing styles, from a beginner-friendly but still tricky level 1
-  to full strength. See [docs/BOTS.md](docs/BOTS.md).
+  to full strength, about 400 Elo apart, with ratings measured in bot-vs-bot matches. See [docs/BOTS.md](docs/BOTS.md).
 - **Saved games and review:** SAN and PGN (with per-move think times), and a post-game review with accuracy scores,
   move labels from "best" to "blunder", and your mistakes turned into practice positions.
 
 - **Export for analysis:** games, positions and comparison tables in the formats other chess software reads (see
   below).
 
+- **Desktop app:** a board in a VS Code style workbench, with GitHub and VS Code themes, light and dark (see
+  below).
+
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the full plan.
+
+## Running the app
+
+The app needs [SDL3](https://libsdl.org), and [SDL3_image](https://github.com/libsdl-org/SDL_image) for the image
+piece sets; CMake downloads [Dear ImGui](https://github.com/ocornut/imgui) itself.
+
+```sh
+brew install sdl3 sdl3_image   # macOS; on Linux, use your package manager or build them from source
+cmake -S . -B build-gui -DCMAKE_BUILD_TYPE=Release
+cmake --build build-gui
+open "build-gui/Chess from Scratch.app"   # Linux and Windows: run build-gui/"Chess from Scratch"
+```
+
+Without SDL3 the app is skipped and everything else still builds (turn it off outright with `-DCHESS_GUI=OFF`).
+Without SDL3_image the app still builds, with only the Classic pieces and the font sets.
+
+The window is laid out like a code editor: an activity bar on the left picks the side bar's view (saved games, a
+new game, game review, settings), the board sits in the editor area with the moves beside it, and the bottom panel
+shows the review's problems, the engine's line and the PGN. The status bar shows whose move it is and what's
+running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
+
+- Click or drag to move; right-drag draws arrows. Arrow keys step through the game. While a bot thinks you can
+  pre-move: the move shows in red and is played the moment the bot has moved, if it's legal then (right-click or
+  Escape cancels it; it can be turned off in Settings).
+- Play any of the six bots or a friend, with or without a clock, then review the game: accuracy, mistakes in the
+  Problems panel, and the engine's choice for each.
+- The game in progress is saved after every move and comes back when the app reopens. Games save as PGN in the
+  app's data folder and show in the Explorer view; PGN and FEN files can also be opened, dropped on the window or
+  pasted.
+- Themes: GitHub Dark (the default), GitHub Light, VS Code Dark+ and VS Code Light+, with a choice of board colors
+  and an interface size setting. The evaluation bar is off by default so it never spoils a game.
+- Five piece sets: Classic (drawn in code), Celtic and Chessnut (SVG), and the DejaVu and Noto chess fonts. You can
+  add your own as images, a sprite sheet or a chess font; see [docs/PIECE_SETS.md](docs/PIECE_SETS.md), which also
+  lists the bundled sets' authors and licenses.
+- Sound effects for moves, captures, castling, checks and the end of a game, with a volume setting. They're
+  synthesized when the app starts (`gui/sound_synth.cpp`), so there are no audio files to ship.
 
 ## Export formats
 
@@ -79,3 +121,9 @@ must leave it alone, which makes it a quick check that an optimization didn't ch
 Every push and pull request runs the tests on macOS and Linux, with and without sanitizers, through GitHub Actions,
 plus a Linux Release build where the benchmarks enforce their floors and print their results.
 
+## Bot ratings
+
+`chess_ratings` plays the bots against each other and against reference players (the engine without randomness at
+fixed depths and node counts) and fits Elo ratings with 95% intervals. Use a Release build: Zenith thinks for a fixed
+time, so a slow build makes it weaker. It takes a few hours on a laptop, so it isn't part of `ctest`.
+[docs/BOTS.md](docs/BOTS.md) has the results and the commands.

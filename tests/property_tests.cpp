@@ -186,6 +186,22 @@ TEST(property_static_exchange_is_bounded) {
     });
 }
 
+TEST(property_static_exchange_threshold_matches_full) {
+    // The early-exit version must give exactly the full evaluation's answer, at every threshold, for every move.
+    forEachPosition(17, 4 * SCALE, [](const Board& board) {
+        MoveList moves;
+        generateLegal(board, moves);
+        for (const Move m : moves) {
+            const int full = search::staticExchange(board, m);
+            for (const int t : {-1100, -500, -330, -101, -100, -99, -1, 0, 1, 99, 100, 101, 230, 320, 500, 950}) {
+                CHECK_EQ(search::staticExchangeAtLeast(board, m, t), full >= t);
+            }
+            CHECK(search::staticExchangeAtLeast(board, m, full));
+            CHECK(!search::staticExchangeAtLeast(board, m, full + 1));
+        }
+    });
+}
+
 TEST(property_search_returns_legal_moves_and_lines) {
     std::mt19937_64 rng(8);
     Searcher searcher(4);
