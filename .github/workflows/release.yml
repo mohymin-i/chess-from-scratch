@@ -1,0 +1,79 @@
+name: Release
+
+# Builds the app as a self-contained package for macOS (a disk image with a universal app) and Linux (a .tar.gz).
+# Pushing a tag like v0.1.0 also creates a draft GitHub release with both attached, to check and publish by hand.
+# Pull requests that change the build only build the packages, so a packaging break shows up before a release; the
+# packages are kept as the run's artifacts for a week.
+on:
+  push:
+    tags: ['v*']
+  pull_request:
+    paths:
+      - CMakeLists.txt
+      - cmake/**
+      - .github/workflows/release.yml
+      - scripts/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    name: ${{ matrix.name }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: macOS
+            os: macos-latest
+            script: scripts/package-macos.sh
+          - name: Linux
+            os: ubuntu-24.04
+            script: scripts/package-linux.sh
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check the tag matches the version in CMakeLists.txt
+        if: startsWith(github.ref, 'refs/tags/')
+        run: |
+          version=$(sed -n 's/^project(chess_from_scratch VERSION \([0-9.]*\).*/\1/p' CMakeLists.txt)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "The tag is $GITHUB_REF_NAME but CMakeLists.txt says version $version"
+            exit 1
+          fi
+
+      - name: Install SDL's build dependencies
+        if: runner.os == 'Linux'
+        run: scripts/install-sdl-build-deps.sh
+
+      - name: Build, check and package
+        run: ${{ matrix.script }} build-release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: build-release/packages/*
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    name: Draft the release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: package
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Create a draft release with the packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag
+          --title "Chess from Scratch ${GITHUB_REF_NAME#v}" --generate-notes

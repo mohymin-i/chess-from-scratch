@@ -97,6 +97,29 @@ TEST(pieces_image_set_prefers_svg_and_takes_explicit_files) {
     CHECK_EQ(set.files[6].filename().string(), std::string("king-black.webp"));
 }
 
+// The scale is read the same way in every locale and on every macOS version (no floating-point from_chars).
+TEST(pieces_scale_reads_decimals_and_rejects_the_rest) {
+    TempDir dir;
+    int sets = 0;
+    const auto scaleOf = [&](const std::string& text) {
+        const fs::path f = dir.path() / ("set" + std::to_string(++sets));
+        writeImageSet(f, ".png");
+        write(f / "pieces.ini", "scale = " + text + "\n");
+        return loadPieceSet(f, false);
+    };
+    CHECK_EQ(scaleOf("0.85").scale, 0.85f);
+    CHECK_EQ(scaleOf(".75").scale, 0.75f);
+    CHECK_EQ(scaleOf("1").scale, 1.0f);
+    CHECK_EQ(scaleOf("1.").scale, 1.0f);
+    CHECK_EQ(scaleOf("9").scale, 1.5f);  // clamped
+    CHECK_EQ(scaleOf("-1").scale, 0.5f); // clamped
+    for (const char* bad : {"1,2", "1.2.3", ".", "-", "1e0", "nan", "inf", "+1", "0x1"}) {
+        const PieceSet set = scaleOf(bad);
+        CHECK_EQ(set.scale, 1.0f);
+        CHECK(!set.problems.empty());
+    }
+}
+
 TEST(pieces_problems_name_the_fault) {
     TempDir dir;
     // Two files missing.

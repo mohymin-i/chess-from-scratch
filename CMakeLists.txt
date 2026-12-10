@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.20)
-project(chess_from_scratch CXX)
+# The version of the app: a release is tagged v<VERSION> (see "Releases" in the README).
+project(chess_from_scratch VERSION 0.1.0 LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 20) # C++20 for <bit> (std::popcount, std::countr_zero)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -106,10 +107,17 @@ target_sources(chess_tests PRIVATE tests/gui_logic_tests.cpp tests/piece_set_tes
 target_compile_definitions(chess_tests PRIVATE CHESS_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
 
 option(CHESS_GUI "Build the graphical app if SDL3 is available" ON)
+# For a self-contained app (the release packages): download SDL3 and SDL3_image and link them in statically.
+option(CHESS_BUNDLE_SDL "Build SDL3 and SDL3_image from source and link them into the app" OFF)
 if (CHESS_GUI)
-    find_package(SDL3 CONFIG QUIET)
+    include(FetchContent)
+    if (CHESS_BUNDLE_SDL)
+        include(cmake/BundleSDL.cmake)
+    else()
+        find_package(SDL3 CONFIG QUIET)
+        find_package(SDL3_image CONFIG QUIET)
+    endif()
     if (SDL3_FOUND)
-        include(FetchContent)
         FetchContent_Declare(imgui
                 URL https://github.com/ocornut/imgui/archive/refs/tags/v1.92.9.tar.gz
                 DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
@@ -139,13 +147,23 @@ if (CHESS_GUI)
                 gui/workers.cpp)
         # A private copy of ImGui's stb_truetype, to check fonts before ImGui loads them: third-party code.
         set_source_files_properties(gui/font_check.cpp PROPERTIES COMPILE_OPTIONS "-w")
-        set_target_properties(chess_gui PROPERTIES OUTPUT_NAME "Chess from Scratch"
+        # "Chess from Scratch.app" on macOS; a plain lowercase program name elsewhere.
+        if (APPLE)
+            set_target_properties(chess_gui PROPERTIES OUTPUT_NAME "Chess from Scratch")
+        else()
+            set_target_properties(chess_gui PROPERTIES OUTPUT_NAME "chess-from-scratch")
+        endif()
+        set_target_properties(chess_gui PROPERTIES
+                MACOSX_BUNDLE_INFO_PLIST ${CMAKE_SOURCE_DIR}/cmake/Info.plist.in
                 MACOSX_BUNDLE_BUNDLE_NAME "Chess from Scratch"
-                MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.mohymin-i.chess-from-scratch")
+                MACOSX_BUNDLE_GUI_IDENTIFIER "io.github.mohymin-i.chess-from-scratch"
+                MACOSX_BUNDLE_SHORT_VERSION_STRING ${PROJECT_VERSION}
+                MACOSX_BUNDLE_BUNDLE_VERSION ${PROJECT_VERSION}
+                MACOSX_BUNDLE_COPYRIGHT "Copyright (c) 2026 Mohymin Islam. MIT License.")
+        target_compile_definitions(chess_gui PRIVATE CHESS_VERSION="${PROJECT_VERSION}")
         target_link_libraries(chess_gui PRIVATE chess_ui imgui)
         # SDL3_image reads piece sets made of image files (SVG, PNG and more). Without it the app still builds, with
         # the built-in and font piece sets only.
-        find_package(SDL3_image CONFIG QUIET)
         if (SDL3_image_FOUND)
             target_link_libraries(chess_gui PRIVATE SDL3_image::SDL3_image)
             target_compile_definitions(chess_gui PRIVATE CHESS_HAS_SDL_IMAGE)
@@ -162,7 +180,47 @@ if (CHESS_GUI)
         add_custom_command(TARGET chess_gui POST_BUILD
                 COMMAND ${CMAKE_COMMAND} -E copy_directory ${CMAKE_SOURCE_DIR}/assets ${CHESS_ASSETS_DEST}
                 COMMENT "Copying the bundled piece sets")
+        # Copying the piece sets in changes the bundle after the linker signed the program, so sign the whole bundle
+        # again, ad hoc (no developer certificate). Otherwise the signature doesn't verify ("code has no resources but
+        # signature indicates they must be present"), and macOS calls a downloaded copy damaged.
+        find_program(CHESS_CODESIGN codesign)
+        if (APPLE AND CHESS_CODESIGN)
+            add_custom_command(TARGET chess_gui POST_BUILD
+                    COMMAND ${CHESS_CODESIGN} --force --sign - $<TARGET_BUNDLE_DIR:chess_gui>
+                    COMMENT "Signing the app bundle (ad hoc)")
+        endif()
         target_compile_definitions(chess_gui PRIVATE CHESS_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
+
+        # `cpack` (roadmap #54): the app, its piece sets and the licenses of everything in it, as the "app" install
+        # component (libwebp has install rules of its own, which the packages leave out). cpack makes a disk image on
+        # macOS and a .tar.gz on Linux; see "Releases" in the README.
+        if (APPLE)
+            install(TARGETS chess_gui BUNDLE DESTINATION . COMPONENT app) # the piece sets are inside the bundle
+        else()
+            install(TARGETS chess_gui RUNTIME DESTINATION . COMPONENT app)
+            install(DIRECTORY assets DESTINATION . COMPONENT app) # next to the program, where the app looks
+        endif()
+        install(FILES LICENSE DESTINATION . RENAME LICENSE.txt COMPONENT app)
+        install(FILES ${imgui_SOURCE_DIR}/LICENSE.txt DESTINATION third-party-licenses RENAME "Dear ImGui.txt"
+                COMPONENT app)
+        while (CHESS_BUNDLED_LICENSES)
+            list(POP_FRONT CHESS_BUNDLED_LICENSES file name)
+            install(FILES ${file} DESTINATION third-party-licenses RENAME ${name} COMPONENT app)
+        endwhile()
+        set(CPACK_INSTALL_CMAKE_PROJECTS "${CMAKE_BINARY_DIR};${PROJECT_NAME};app;/")
+        set(CPACK_PACKAGE_NAME "Chess from Scratch")
+        set(CPACK_PACKAGE_VENDOR "Mohymin Islam")
+        set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "A chess game with six bots, game review and custom piece sets")
+        set(CPACK_PACKAGE_CHECKSUM SHA256) # a .sha256 file next to each package
+        if (APPLE)
+            set(CPACK_GENERATOR DragNDrop)
+            set(CPACK_PACKAGE_FILE_NAME "chess-from-scratch-${PROJECT_VERSION}-macos")
+        else()
+            set(CPACK_GENERATOR TGZ)
+            string(TOLOWER "chess-from-scratch-${PROJECT_VERSION}-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}"
+                    CPACK_PACKAGE_FILE_NAME)
+        endif()
+        include(CPack)
     else()
         message(STATUS "SDL3 not found: skipping the graphical app (install SDL3 to build it)")
     endif()
