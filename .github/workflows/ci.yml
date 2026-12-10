@@ -40,19 +40,30 @@ jobs:
         if: matrix.build == 'Release'
         run: ./build/chess_bench
 
-  # The desktop app needs SDL3, which the test jobs don't install, so it gets a job of its own. Its window-free logic
-  # (chess_ui) is already built and tested above; this checks the rest compiles without warnings.
+  # The desktop app needs SDL3, which the test jobs don't install, so it gets jobs of its own. Its window-free logic
+  # (chess_ui) is already built and tested above; these check the rest compiles without warnings, with Clang against
+  # Homebrew's SDL3 (as in the README) and with GCC against SDL3 built from source (CHESS_BUNDLE_SDL, as in releases).
   app:
-    name: macos-latest app
-    runs-on: macos-latest
+    name: ${{ matrix.os }} app
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            setup: brew install sdl3 sdl3_image
+            configure: ''
+          - os: ubuntu-latest
+            setup: scripts/install-sdl-build-deps.sh
+            configure: -DCHESS_BUNDLE_SDL=ON
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install SDL3
-        run: brew install sdl3 sdl3_image
+      - name: Install SDL3 or what it needs to build
+        run: ${{ matrix.setup }}
 
       - name: Configure
-        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-Werror
+        run: cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_CXX_FLAGS=-Werror ${{ matrix.configure }}
 
       - name: Build
         run: cmake --build build --parallel --target chess_gui

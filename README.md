@@ -29,7 +29,20 @@ The chess engine is in place, and the first version of the graphical app is play
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the full plan.
 
+## Download
+
+Ready-made builds are on the [Releases page](https://github.com/mohymin-i/chess-from-scratch/releases): a disk image
+for macOS 11 or later (one app for Apple silicon and Intel Macs) and a `.tar.gz` for 64-bit Linux. Neither needs
+anything else installed.
+
+- **macOS:** open the disk image and drag the app to Applications. The app isn't notarized by Apple (that takes a paid
+  developer account), so the first time, macOS won't open it: go to System Settings, then Privacy & Security, and
+  click **Open Anyway** near the bottom.
+- **Linux:** unpack it and run `./chess-from-scratch` in the folder. It needs X11 or Wayland, glibc 2.38 and the C++
+  library from GCC 13 or newer: Ubuntu 24.04, Debian 13, Fedora 39 or later.
+
 ## Running the app
+
 
 The app needs [SDL3](https://libsdl.org), and [SDL3_image](https://github.com/libsdl-org/SDL_image) for the image
 piece sets; CMake downloads [Dear ImGui](https://github.com/ocornut/imgui) itself.
@@ -38,7 +51,7 @@ piece sets; CMake downloads [Dear ImGui](https://github.com/ocornut/imgui) itsel
 brew install sdl3 sdl3_image   # macOS; on Linux, use your package manager or build them from source
 cmake -S . -B build-gui -DCMAKE_BUILD_TYPE=Release
 cmake --build build-gui
-open "build-gui/Chess from Scratch.app"   # Linux and Windows: run build-gui/"Chess from Scratch"
+open "build-gui/Chess from Scratch.app"   # Linux: ./build-gui/chess-from-scratch
 ```
 
 Without SDL3 the app is skipped and everything else still builds (turn it off outright with `-DCHESS_GUI=OFF`).
@@ -128,6 +141,23 @@ macOS build of the app.
 fixed depths and node counts) and fits Elo ratings with 95% intervals. Use a Release build: Zenith thinks for a fixed
 time, so a slow build makes it weaker. It takes a few hours on a laptop, so it isn't part of `ctest`.
 [docs/BOTS.md](docs/BOTS.md) has the results and the commands.
+
+## Releases
+
+1. Set the new version in `project(chess_from_scratch VERSION ...)` in `CMakeLists.txt`, and merge that.
+2. Tag the merge commit with that version and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
+3. The Release workflow (`.github/workflows/release.yml`) builds both packages and creates a draft release with them
+   attached, plus a SHA-256 file for each. Check it, edit the notes and publish it.
+
+The same workflow builds the packages on any pull request that changes the build, without releasing them. To build
+them yourself, run `scripts/package-macos.sh` or `scripts/package-linux.sh` (on Ubuntu, run
+`scripts/install-sdl-build-deps.sh` first for SDL's build dependencies). The packages end up in
+`build-release/packages`.
+
+Both build with `-DCHESS_BUNDLE_SDL=ON`, which downloads SDL3, SDL3_image and libwebp at fixed versions, checks them
+against their SHA-256 and links them into the app, so it runs without them installed (it needs CMake 3.24 or newer).
+The macOS script builds the app once for Apple silicon and once for Intel and joins the two with `lipo`, since
+libwebp can't be built for both in one go.
 
 ## License
 
