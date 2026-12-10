@@ -2,8 +2,9 @@
 //
 // Knights, kings and pawns ("leapers") always attack the same squares from a given square, so those are
 // precomputed tables. Rooks, bishops and queens ("sliders") stop at the first piece in each direction, so their
-// attacks depend on the occupancy. They use precomputed rays: take the full ray in a direction, find the
-// nearest blocker on it with a single bit scan, and cut the ray off behind that blocker.
+// attacks depend on the occupancy. They use kindergarten bitboards: for each line through the square, a small table
+// indexed by which squares on that line are occupied (below). A simpler version that walks each ray to its first
+// blocker stays as the reference the tests check the tables against.
 //
 // Everything here is computed at compile time and has no state.
 #ifndef CHESS_FROM_SCRATCH_ATTACKS_H

@@ -2,19 +2,29 @@
 
 _The planned pull requests for this project, in the order they should land. Written 2026-11-23._
 
-**Where things stand (updated 2026-12-06):** Milestones 0 and 1 are done except #17-#20 (SAN, PGN, magic bitboards
-and pin masks), and the core of Milestone 5 is in place: evaluation v1 and v2 (#41, #46: threats, king danger, pawn
-structure with a pawn hash table, outposts, endgame scaling), search with move ordering and a transposition table
-(#42-#45), and six bots with difficulty levels and personalities (#49, see [BOTS.md](BOTS.md)). Engine changes are
-measured in self-play matches at fixed nodes and fixed time (a scratch harness for now; #48 makes it part of the
-repo). Milestone 2 has a first working version: an SDL3 + Dear ImGui app (`gui/`) with click and drag moves,
-promotion, game-over card, move list, clocks, animation, PGN/FEN open, save and paste, autosave, background bot
-thinking (#47), game review, an optional evaluation bar (#51), synthesized sound effects (#27) and pre-moves (part of
-#61). Milestone 3 is done up to the picker (#28-#32): image, sprite-sheet and chess-font sets, four bundled sets,
-and a picker in Settings (see [PIECE_SETS.md](PIECE_SETS.md)). It also covers
-much of Milestone 4: GitHub and VS Code themes (#35), persistent settings (#39) and a UI scale (#40). The search
-added static-exchange pruning and internal iterative reduction. Not started: the piece-set creator and font export
-(#33, #34), theme files and the theme editor (#36-#38). The CLI version has been scrapped, so the game is graphical.
+**Where things stand (updated 2026-12-10):**
+- **Done:** Milestones 0 and 2, and Milestone 1 apart from the rest of #20. #19 was done another way: sliders use
+  kindergarten bitboards (8 KB of compile-time tables, no magic numbers to search for), which give the speed it was
+  after. #20 is done in part: pinned pieces are found once per position, so most moves skip the legality test, but
+  generation is still pseudo-legal plus that test. Milestone 2 is an SDL3 + Dear ImGui app (`gui/`) with click and drag
+  moves, promotion, a game-over card, move list, clocks, animation, synthesized sound, PGN/FEN open, save and paste, and
+  autosave.
+- **Milestone 3:** #28-#32: image, sprite-sheet and chess-font sets, four bundled sets and a picker in Settings (see
+  [PIECE_SETS.md](PIECE_SETS.md)).
+- **Milestone 4:** #35 (GitHub and VS Code themes with a choice of board colors), #39 (persistent settings) and the
+  UI scale from #40.
+- **Milestone 5:** #41-#49: evaluation v1 and v2, search with move ordering, a transposition table, pruning and
+  reductions, background thinking, six bots (see [BOTS.md](BOTS.md)), and the testing harness (`chess_bench` for
+  speed and a bench signature, `chess_ratings` for matches with error margins). #51 except the hint button.
+- **Tooling:** CI on macOS and Linux (#5); property tests that feed damaged FEN and PGN to the parsers (#52 without
+  libFuzzer); benchmarks with performance floors (#53 without a coverage report).
+- **Milestone 6:** #55-#57 (review, accuracy, human-like weak bots, practice positions), #59 (autosave), #60
+  (measured bot ratings) and part of #61 (pre-moves, takebacks, choosing your color, arrows and circles).
+- **Not started:** #33 and #34 (piece-set creator, font export), #36-#38 (theme files, image boards, theme editor),
+  the rest of #40 (color-blind presets, contrast warnings), #54 (packaging and releases), #58 (tutor mode), and the
+  rest of #61 (move confirmation, hints). #50 (opening book) and #62 (UCI) wait on decisions.
+
+The CLI version has been scrapped, so the game is graphical.
 
 **How to read this:**
 - PRs are numbered in a workable order. "Needs" lists the PRs that must land first.
