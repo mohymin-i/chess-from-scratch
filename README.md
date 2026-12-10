@@ -38,8 +38,8 @@ anything else installed.
 - **macOS:** open the disk image and drag the app to Applications. The app isn't notarized by Apple (that takes a paid
   developer account), so the first time, macOS won't open it: go to System Settings, then Privacy & Security, and
   click **Open Anyway** near the bottom.
-- **Linux:** unpack it and run `./chess-from-scratch` in the folder. It needs X11 or Wayland and a recent glibc (the
-  build is made on Ubuntu 24.04).
+- **Linux:** unpack it and run `./chess-from-scratch` in the folder. It needs X11 or Wayland, glibc 2.38 and the C++
+  library from GCC 13 or newer: Ubuntu 24.04, Debian 13, Fedora 39 or later.
 
 ## Running the app
 
