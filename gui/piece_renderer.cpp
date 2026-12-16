@@ -39,10 +39,6 @@ std::string hexCodePoint(unsigned c) {
     return buffer;
 }
 
-ImU32 colorWithAlpha(const ImVec4& color, float alpha) {
-    return ImGui::ColorConvertFloat4ToU32(ImVec4(color.x, color.y, color.z, color.w * alpha));
-}
-
 } // namespace
 
 PieceRenderer::PieceRenderer(SDL_Renderer* renderer) : renderer_(renderer) {}
@@ -383,12 +379,12 @@ void PieceRenderer::draw(const PieceSet& set, ImDrawList* draw, Piece piece, ImV
         const ImVec2 pos(at.x + size / 2 - k * loaded.fontCenterX[index], at.y + size / 2 - k * loaded.fontCenterY);
         const bool white = piece.color == Color::White;
         if (!set.fills[index].empty()) {
-            draw->AddText(loaded.font, fontSize, pos, colorWithAlpha(white ? theme.whitePiece : theme.blackPiece, alpha),
+            draw->AddText(loaded.font, fontSize, pos, toU32(white ? theme.whitePiece : theme.blackPiece, alpha),
                           set.fills[index].c_str());
         }
         if (!set.glyphs[index].empty()) {
             draw->AddText(loaded.font, fontSize, pos,
-                          colorWithAlpha(white ? theme.whitePieceLine : theme.blackPieceLine, alpha),
+                          toU32(white ? theme.whitePieceLine : theme.blackPieceLine, alpha),
                           set.glyphs[index].c_str());
         }
         return;

@@ -196,3 +196,52 @@ TEST(game_mating_material_for_time_forfeits) {
     game.timeout(Color::Black);
     CHECK(game.status() == (GameStatus{GameResult::WhiteWins, GameEndReason::Timeout}));
 }
+
+TEST(game_repetition_resets_after_irreversible_move) {
+    Game game;
+    playAll(game, {"g1f3", "g8f6", "f3g1", "f6g8"}); // start position seen twice
+    CHECK_EQ(game.repetitionCount(), 2);
+    // Playing a pawn move resets the halfmove clock, so returning to the same knight placement can't count the
+    // earlier occurrences.
+    playAll(game, {"e2e3", "e7e6", "g1f3", "g8f6", "f3g1", "f6g8"});
+    CHECK_EQ(game.repetitionCount(), 2);
+    CHECK(!game.status().isOver());
+    playAll(game, {"g1f3", "g8f6", "f3g1", "f6g8"});
+    CHECK_EQ(game.repetitionCount(), 3);
+    CHECK(game.status() == (GameStatus{GameResult::Draw, GameEndReason::ThreefoldRepetition}));
+
+    // Undoing the third occurrence reopens the game and restores the count.
+    CHECK(game.undo());
+    CHECK(!game.status().isOver());
+    CHECK_EQ(game.repetitionCount(), 2);
+    CHECK(game.redo());
+    CHECK_EQ(game.repetitionCount(), 3);
+    CHECK(game.status().reason == GameEndReason::ThreefoldRepetition);
+}
+
+TEST(game_starts_already_over_from_fen) {
+    const Game mated = fromFen("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3");
+    CHECK(mated.status() == (GameStatus{GameResult::BlackWins, GameEndReason::Checkmate}));
+    CHECK(mated.legalMoves().empty());
+
+    const Game stalemated = fromFen("7k/5Q2/6K1/8/8/8/8/8 b - - 0 1");
+    CHECK(stalemated.status() == (GameStatus{GameResult::Draw, GameEndReason::Stalemate}));
+    CHECK(stalemated.legalMoves().empty());
+}
+
+TEST(game_mating_material_additional_cases_and_timeouts) {
+    const auto mating = [](const char* fen, Color side) { return hasMatingMaterial(Board::fromFen(fen), side); };
+    CHECK(!mating("4k3/8/8/8/8/8/3B4/B3K3 w - - 0 1", Color::White)); // a1 and d2 are both dark squares
+    CHECK(mating("4k3/8/8/8/8/8/8/B3KB2 w - - 0 1", Color::White));  // a1 dark, f1 light: can mate
+    CHECK(mating("4k3/8/8/8/8/8/8/R3K3 w - - 0 1", Color::White));
+    CHECK(mating("4k3/8/8/8/8/8/8/Q3K3 w - - 0 1", Color::White));
+    CHECK(mating("4k1n1/8/8/8/8/8/8/2N1K3 w - - 0 1", Color::White)); // K+N v K+N
+    CHECK(mating("4k1b1/8/8/8/8/8/8/2N1K3 w - - 0 1", Color::White)); // K+N v K+B
+    CHECK(mating("4k1n1/8/8/8/8/8/8/2B1K3 w - - 0 1", Color::White)); // K+B v K+N
+
+    // Resignation / agreed draw at ply 0 cannot be undone because there are no moves.
+    Game r;
+    r.resign(Color::White);
+    CHECK(!r.undo());
+    CHECK(r.status() == (GameStatus{GameResult::BlackWins, GameEndReason::Resignation}));
+}

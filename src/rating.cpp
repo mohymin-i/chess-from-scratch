@@ -30,6 +30,16 @@ std::vector<double> fitStrengths(int players, const std::vector<GameRecord>& gam
         }
     }
 
+    std::vector<bool> active(n, false);
+    for (std::size_t i = 0; i < n; ++i) {
+        for (std::size_t j = 0; j < n; ++j) {
+            if (met[i][j] > 0) {
+                active[i] = true;
+                break;
+            }
+        }
+    }
+
     // Minorization-maximization: each step provably increases the likelihood, and it converges to the maximum.
     std::vector<double> gamma(n, 1.0);
     std::vector<double> next(n);
@@ -44,7 +54,7 @@ std::vector<double> fitStrengths(int players, const std::vector<GameRecord>& gam
         const double scale = next[static_cast<std::size_t>(options.anchor)];
         double change = 0;
         for (std::size_t i = 0; i < n; ++i) {
-            next[i] /= scale;
+            next[i] = active[i] ? next[i] / scale : 1.0;
             change = std::max(change, std::abs(std::log(next[i] / gamma[i])));
         }
         gamma.swap(next);

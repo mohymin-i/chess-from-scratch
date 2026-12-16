@@ -482,3 +482,92 @@ TEST(bot_weak_levels_mate_a_bare_king) {
         }
     }
 }
+
+TEST(eval_positional_terms_and_weights) {
+    // Bishop pair beats bishop + knight in open positions with equal pawns/rooks.
+    CHECK(evaluate(fen("4k3/ppp2ppp/8/8/8/8/PPP2PPP/2B1KB2 w - - 0 1")) >
+          evaluate(fen("4k3/ppp2ppp/8/8/8/8/PPP2PPP/2B1KN2 w - - 0 1")));
+    // Rook on an open file beats rook behind its own pawn.
+    CHECK(evaluate(fen("4k3/1ppppppp/8/8/8/8/1PPPPPPP/R3K3 w - - 0 1")) >
+          evaluate(fen("4k3/pppppppp/8/8/8/8/PPPPPPPP/R3K3 w - - 0 1")));
+    // Connected passed pawns beat doubled isolated pawns.
+    CHECK(evaluate(fen("4k3/8/8/3PP3/8/8/8/4K3 w - - 0 1")) >
+          evaluate(fen("4k3/8/8/3P4/3P4/8/8/4K3 w - - 0 1")));
+    // Unstoppable passed pawn scores way above a pawn caught by the enemy king.
+    CHECK(evaluate(fen("7k/8/8/P7/8/8/8/4K3 w - - 0 1")) >
+          evaluate(fen("8/8/2k5/P7/8/8/8/4K3 w - - 0 1")) + 300);
+    // Opposite-colored bishops (c2 light, g1 dark) with extra pawns are scaled down vs same-colored (c2, h1).
+    const int oppositeColor = evaluate(fen("4k3/8/8/8/4PP2/8/2B5/4K1b1 w - - 0 1"));
+    const int sameColor = evaluate(fen("4k3/8/8/8/4PP2/8/2B5/4K2b w - - 0 1"));
+    CHECK(oppositeColor < sameColor);
+    // Zeroing all EvalWeights leaves only the constant tempo bonus.
+    EvalWeights zero;
+    zero.material = 0;
+    zero.pieceSquare = 0;
+    zero.mobility = 0;
+    zero.kingSafety = 0;
+    zero.pawnStructure = 0;
+    zero.passedPawns = 0;
+    CHECK_EQ(evaluate(Board(), zero), evaluate(fen("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 1"), zero));
+}
+
+TEST(search_see_special_moves_and_tt_controls) {
+    // En passant SEE: exd6ep wins a pawn when d6 is undefended, loses when d6 is defended by c7.
+    const Board epFree = fen("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1");
+    const Move epMove = *moveFromUci(epFree, "e5d6");
+    CHECK_EQ(search::staticExchange(epFree, epMove), 100);
+    CHECK(search::staticExchangeAtLeast(epFree, epMove, 100));
+    CHECK(!search::staticExchangeAtLeast(epFree, epMove, 101));
+
+    const Board epDefended = fen("4k3/2p5/8/3pP3/8/8/8/4K3 w - d6 0 1");
+    CHECK_EQ(search::staticExchange(epDefended, *moveFromUci(epDefended, "e5d6")), 0);
+
+    // Promotion capture SEE: b7xc8=Q wins rook + queen - pawn = 500 + 950 - 100 = 1350 when undefended.
+    const Board promo = fen("2r1k3/1P6/8/8/8/8/8/4K3 w - - 0 1");
+    CHECK_EQ(search::staticExchange(promo, *moveFromUci(promo, "b7c8q")), 1350);
+
+    // Discovered x-ray attacker behind the capturing piece: Qd2 captures d5 with Rd1 behind it.
+    const Board qBattery = fen("4k3/3r4/8/3p4/8/8/3Q4/3RK3 w - - 0 1");
+    // Qd2xd5 -> Rxd5, Rxd5 (white loses Q 950, gains p 100 + R 500 = -350, vs defended R).
+    CHECK_EQ(search::staticExchange(qBattery, *moveFromUci(qBattery, "d2d5")), -350);
+
+    // Searcher::setHashSize and clear, plus mateInMoves negative values and candidateMoves with 1 legal move.
+    CHECK_EQ(search::mateInMoves(search::MATE - 3), 2);
+    CHECK_EQ(search::mateInMoves(-(search::MATE - 4)), -2);
+
+    Searcher searcher(1);
+    searcher.setHashSize(2);
+    searcher.clear();
+    const Board forced = fen("Rk6/8/1K6/8/8/8/8/8 b - - 0 1");
+    const auto one = searcher.candidateMoves(forced, {}, 3, 50, SearchLimits{});
+    CHECK_EQ(static_cast<int>(one.size()), 1);
+    CHECK_EQ(toUci(one[0].move), std::string("b8a8"));
+}
+
+TEST(bot_new_game_clock_and_naturalness_edges) {
+    Bot bot(quick(2), 123);
+    CHECK_EQ(bot.settings().level, 2);
+    Game game;
+    const Move m = bot.chooseMove(game, 5'000, 100);
+    CHECK(game.legalMoves().contains(m));
+    CHECK(!bot.lastSearch().bestMove.isNull());
+    CHECK(bot.lastSearch().depth >= 1);
+    bot.newGame();
+    game.play(m);
+    const Move reply = bot.chooseMove(game);
+    CHECK(game.legalMoves().contains(reply));
+
+    // Checking moves get a naturalness boost, and moving the same piece twice in the opening gets penalized.
+    const Board checkBoard = fen("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2");
+    Game gCheck(checkBoard);
+    gCheck.playUci("f1b5");
+    gCheck.playUci("a7a6");
+    // Moving the bishop again (b5a4) vs developing a fresh piece (g1f3).
+    CHECK(moveNaturalness(gCheck, *moveFromUci(gCheck.board(), "g1f3")) >
+          moveNaturalness(gCheck, *moveFromUci(gCheck.board(), "b5a4")));
+
+    // Check bonus: Bb5+ scores higher than Be2.
+    Game checkPos(fen("rnbqkbnr/ppp2ppp/8/3pp3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 3"));
+    CHECK(moveNaturalness(checkPos, *moveFromUci(checkPos.board(), "f1b5")) >
+          moveNaturalness(checkPos, *moveFromUci(checkPos.board(), "f1e2")));
+}

@@ -1,4 +1,5 @@
 // Piece sets: reading manifests, finding sets, and the messages for broken ones. No window needed.
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -241,4 +242,56 @@ TEST(pieces_bundled_sets_are_complete) {
             CHECK(hasLicenseFile);
         }
     }
+}
+
+TEST(pieces_builtin_extensions_and_path_validation) {
+    const PieceSet builtin = builtInPieceSet();
+    CHECK(builtin.usable());
+    CHECK(builtin.kind == PieceSetKind::BuiltIn);
+    CHECK_EQ(builtin.id, std::string("builtin"));
+    CHECK(builtin.bundled);
+
+    CHECK(isPieceImageExtension(".svg"));
+    CHECK(isPieceImageExtension(".SVG"));
+    CHECK(isPieceImageExtension(".Png"));
+    CHECK(isPieceImageExtension(".webp"));
+    CHECK(isPieceImageExtension(".jpg"));
+    CHECK(isPieceImageExtension(".jpeg"));
+    CHECK(isPieceImageExtension(".bmp"));
+    CHECK(!isPieceImageExtension(".gif"));
+    CHECK(!isPieceImageExtension("png"));
+    CHECK(!isPieceImageExtension(""));
+
+    CHECK(!userPieceSetFolder().empty() || std::getenv("HOME") == nullptr);
+
+    TempDir dir;
+    // Empty pieces.ini falls back to default image discovery.
+    const fs::path emptyIni = dir.path() / "plain";
+    writeImageSet(emptyIni, ".webp");
+    write(emptyIni / "pieces.ini", "# only a comment\n\n");
+    const PieceSet webp = loadPieceSet(emptyIni, false);
+    CHECK(webp.usable());
+    CHECK_EQ(webp.files[0].extension().string(), std::string(".webp"));
+
+    // Sprite columns without spaces and "type = image" singular alias, plus .otf font.
+    const fs::path spriteDir = dir.path() / "compact_sprite";
+    write(spriteDir / "sheet.png", "x");
+    write(spriteDir / "pieces.ini", "type = sprite\nfile = sheet.png\ncolumns = PNBRQK\nwhite = top\n");
+    const PieceSet sprite = loadPieceSet(spriteDir, false);
+    CHECK(sprite.usable());
+    CHECK(sprite.whiteOnTop);
+    CHECK(sprite.columns[0] == PieceType::Pawn);
+
+    const fs::path fontDir = dir.path() / "otf_font";
+    write(fontDir / "pieces.otf", "x");
+    write(fontDir / "pieces.ini", "type = font\nfile = pieces.otf\n");
+    CHECK(loadPieceSet(fontDir, false).usable());
+
+    // Subfolder or absolute path in file.wK is rejected.
+    const fs::path badPath = dir.path() / "badpath";
+    writeImageSet(badPath, ".png");
+    fs::create_directories(badPath / "sub");
+    write(badPath / "sub" / "wK.png", "x");
+    write(badPath / "pieces.ini", "type = image\nfile.wK = sub/wK.png\n");
+    CHECK(mentions(loadPieceSet(badPath, false), "should be a file name in the set's folder"));
 }

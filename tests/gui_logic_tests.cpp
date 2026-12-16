@@ -1,4 +1,6 @@
 // The graphical app's window-free logic: board geometry and turning clicks and drags into moves.
+#include <cstdlib>
+
 #include "board_view.h"
 #include "settings.h"
 #include "sound_synth.h"
@@ -244,4 +246,75 @@ TEST(gui_premove_input) {
     CHECK(in.press(after, legalMoves(after), F6, true) == MoveInput::Outcome::Move);
     CHECK(!in.premoving());
     CHECK_EQ(in.move().from(), G8);
+}
+
+TEST(gui_geometry_and_input_edge_cases) {
+    // Zero and negative board sizes never return a square.
+    const BoardGeometry empty{10, 20, 0, false};
+    CHECK_EQ(empty.squareAt(10, 20), NO_SQUARE);
+    const BoardGeometry neg{0, 0, -80, true};
+    CHECK_EQ(neg.squareAt(0, 0), NO_SQUARE);
+
+    // Click-to-move promotion, and pressPremove ignored while promotion is pending.
+    const Board promoBoard = fen("8/4P1k1/8/8/8/8/8/4K3 w - - 0 1");
+    const MoveList promoLegal = legalMoves(promoBoard);
+    MoveInput in;
+    CHECK(in.press(promoBoard, promoLegal, E7, true) == MoveInput::Outcome::None);
+    CHECK(in.release(promoLegal, E7) == MoveInput::Outcome::None);
+    CHECK(in.press(promoBoard, promoLegal, E8, true) == MoveInput::Outcome::NeedsPromotion);
+    CHECK_EQ(in.promotionFrom(), E7);
+    CHECK(in.pressPremove(promoBoard, Color::Black, G7) == MoveInput::Outcome::None);
+    CHECK(in.promotionPending());
+    in.reset();
+    CHECK(!in.promotionPending());
+    CHECK_EQ(in.selected(), NO_SQUARE);
+
+    // Pre-move targets for knight, bishop, queen, and king without rights.
+    const Board b = fen("4k3/8/8/3q4/2B5/5N2/8/4K3 w - - 0 1");
+    CHECK_EQ(popCount(premoveTargets(b, F3)), 8);
+    CHECK_EQ(popCount(premoveTargets(b, C4)), 11);
+    CHECK_EQ(popCount(premoveTargets(b, D5)), 27);
+    CHECK_EQ(popCount(premoveTargets(b, E1)), 5);
+
+    // En passant and queenside castling pre-move resolution.
+    const Board epBoard = fen("4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 1");
+    const std::optional<Move> ep = resolvePremove(legalMoves(epBoard), E5, D6);
+    CHECK(ep.has_value() && ep->isEnPassant());
+    const Board castleBoard = fen("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1");
+    const std::optional<Move> qCastle = resolvePremove(legalMoves(castleBoard), E1, C1);
+    CHECK(qCastle.has_value() && qCastle->flag() == MoveFlag::QueenCastle);
+
+    // Premove input: clicking same piece twice deselects, dropping off-board keeps selection, switching piece works.
+    const Board switchBoard = fen("r3k2r/3p4/8/8/8/8/8/R3K2R w KQkq - 0 1");
+    CHECK(in.pressPremove(switchBoard, Color::Black, A8) == MoveInput::Outcome::None);
+    CHECK(in.release(legalMoves(switchBoard), NO_SQUARE) == MoveInput::Outcome::None);
+    CHECK_EQ(in.selected(), A8);
+    CHECK(in.pressPremove(switchBoard, Color::Black, D7) == MoveInput::Outcome::None); // not in A8's premoveTargets
+    CHECK(in.release(legalMoves(switchBoard), D7) == MoveInput::Outcome::None);
+    CHECK_EQ(in.selected(), D7);
+    CHECK(in.pressPremove(switchBoard, Color::Black, D7) == MoveInput::Outcome::None);
+    CHECK(in.release(legalMoves(switchBoard), D7) == MoveInput::Outcome::None);
+    CHECK_EQ(in.selected(), NO_SQUARE);
+}
+
+TEST(gui_settings_bool_variants_and_bounds) {
+    const AppSettings on = parseSettings("coordinates = yes\nlegal_moves = 1\nlast_move = on\n"
+                                         "animate = true\npieces = \nui_scale = 10\n"
+                                         "window_width = 50\nwindow_height = 50000\npanel_height = 10\n");
+    CHECK(on.showCoordinates);
+    CHECK(on.showLegalMoves);
+    CHECK(on.highlightLastMove);
+    CHECK(on.animateMoves);
+    CHECK_EQ(on.pieceSet, std::string("builtin")); // empty pieces value ignored
+    CHECK_EQ(on.uiScale, 0.75f);                   // clamped from 10% to 75%
+    CHECK_EQ(on.windowWidth, 640);
+    CHECK_EQ(on.windowHeight, 10000);
+    CHECK_EQ(on.panelHeight, 80);
+
+    const AppSettings off = parseSettings("coordinates = no\nlegal_moves = 0\nlast_move = off\nanimate = false\n");
+    CHECK(!off.showCoordinates);
+    CHECK(!off.showLegalMoves);
+    CHECK(!off.highlightLastMove);
+    CHECK(!off.animateMoves);
+    CHECK(!settingsPath().empty() || std::getenv("HOME") == nullptr);
 }

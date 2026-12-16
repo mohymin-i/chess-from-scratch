@@ -177,6 +177,12 @@ TEST(fen_rejects_positions_the_engine_cannot_handle) {
         "4k3/8/8/8/4P3/8/4N3/4K3 b - e3 0 1",         // e2 occupied, so the pawn didn't come from there
         "4k3/8/8/4p3/8/8/8/4K3 w - e5 0 1",           // en passant square on the wrong rank
         "4k3/8/8/8/8/8/8/4K3 w - a1 0 1",
+        "r2k3r/8/8/8/8/8/8/4K3 w q - 0 1",            // 'q' but black king not on e8
+        "4k3/8/8/8/8/8/8/4K3 w q - 0 1",              // 'q' but no rook on a8
+        "4k2R/8/8/8/8/8/8/4K3 w k - 0 1",             // 'k' but white rook on h8
+        "4k3/8/8/8/8/8/8/4K3 w - e6 0 1",             // e6 with white to move, no black pawn on e5
+        "4k3/8/4N3/4p3/8/8/8/4K3 w - e6 0 1",         // e6 occupied
+        "4k3/4n3/8/4p3/8/8/8/4K3 w - e6 0 1",         // e7 occupied
     };
     for (const char* fen : bad) {
         CHECK_THROWS(Board::fromFen(fen), FenError);

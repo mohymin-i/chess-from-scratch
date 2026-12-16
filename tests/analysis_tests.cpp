@@ -270,3 +270,43 @@ TEST(analysis_on_several_threads) {
     CHECK(cancelled.moves.size() < 7);
     for (std::size_t i = 0; i < cancelled.moves.size(); ++i) CHECK(cancelled.moves[i].played == game.moves()[i]);
 }
+
+TEST(analysis_boundaries_strings_and_node_limit) {
+    // Exact classification boundaries and all toString() labels.
+    CHECK(analysis::classify(0.0, false) == MoveQuality::Excellent);
+    CHECK(analysis::classify(1.999, false) == MoveQuality::Excellent);
+    CHECK(analysis::classify(2.0, false) == MoveQuality::Good);
+    CHECK(analysis::classify(4.999, false) == MoveQuality::Good);
+    CHECK(analysis::classify(5.0, false) == MoveQuality::Inaccuracy);
+    CHECK(analysis::classify(9.999, false) == MoveQuality::Inaccuracy);
+    CHECK(analysis::classify(10.0, false) == MoveQuality::Mistake);
+    CHECK(analysis::classify(17.999, false) == MoveQuality::Mistake);
+    CHECK(analysis::classify(18.0, false) == MoveQuality::Blunder);
+    CHECK(analysis::classify(100.0, true) == MoveQuality::Best);
+
+    CHECK_EQ(std::string(toString(MoveQuality::Forced)), std::string("forced"));
+    CHECK_EQ(std::string(toString(MoveQuality::Best)), std::string("best"));
+    CHECK_EQ(std::string(toString(MoveQuality::Excellent)), std::string("excellent"));
+    CHECK_EQ(std::string(toString(MoveQuality::Good)), std::string("good"));
+    CHECK_EQ(std::string(toString(MoveQuality::Inaccuracy)), std::string("inaccuracy"));
+    CHECK_EQ(std::string(toString(MoveQuality::Mistake)), std::string("mistake"));
+    CHECK_EQ(std::string(toString(MoveQuality::Blunder)), std::string("blunder"));
+
+    // Node-limited analysis and player() accessor.
+    const Game game = scholarsMate();
+    AnalysisSettings limited = shallow(12);
+    limited.nodesPerPosition = 500;
+    const GameAnalysis review = analyzeGame(game, limited);
+    CHECK_EQ(static_cast<int>(review.moves.size()), 7);
+    CHECK(&review.player(Color::White) == &review.white);
+    CHECK(&review.player(Color::Black) == &review.black);
+
+    // mistakesToPractice excludes Inaccuracy/Good/Best and includes Mistake/Blunder.
+    GameAnalysis custom = review;
+    custom.moves[0].quality = MoveQuality::Inaccuracy;
+    custom.moves[2].quality = MoveQuality::Mistake;
+    custom.moves[2].best = *moveFromUci(Board(), "e2e4"); // non-null and != played (d1h5)
+    const auto whitePractice = mistakesToPractice(game, custom, Color::White);
+    CHECK_EQ(static_cast<int>(whitePractice.size()), 1);
+    CHECK_EQ(whitePractice[0].moveIndex, 2);
+}

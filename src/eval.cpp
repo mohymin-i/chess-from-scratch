@@ -639,7 +639,7 @@ int evaluate(const Board& board, const EvalWeights& w) {
     if (whiteTotal != blackTotal) {
         const int s = whiteTotal > blackTotal ? 0 : 1;
         const Color strong = static_cast<Color>(s);
-        const bool white = strong == Color::White;
+        const bool strongIsWhite = strong == Color::White;
         const int strongMaterial = nonPawn[s];
         const int weakMaterial = nonPawn[1 - s];
         const int strongPawns = pawns[s];
@@ -668,7 +668,7 @@ int evaluate(const Board& board, const EvalWeights& w) {
             const bool pawnless = strongPawns == 0;
             const int bonus = (pawnless ? 20 : 10) * centerDistance(weakKing) +
                               (pawnless ? 16 : 4) * (7 - chebyshev(strongKing, weakKing));
-            score += white ? bonus : -bonus;
+            score += strongIsWhite ? bonus : -bonus;
         }
     }
 
