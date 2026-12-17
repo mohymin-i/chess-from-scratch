@@ -345,3 +345,33 @@ TEST(movegen_noisy_and_quiet_split_all_moves) {
         }
     }
 }
+
+TEST(movegen_legality_shortcut_and_move_list) {
+    // An ep capture on rank 5 must never be marked "certainly legal" by the shortcut (horizontal pin check).
+    const Board epPinned = fen("7k/8/8/KPp4r/8/8/8/8 w - c6 0 1");
+    const LegalityShortcut epShortcut(epPinned, false);
+    CHECK(!epShortcut.certainlyLegal(Move(A5, A6))); // king move always tested
+    CHECK(!epShortcut.certainlyLegal(Move(B5, C6, MoveFlag::EnPassant)));
+    CHECK(epShortcut.certainlyLegal(Move(B5, B6))); // non-ep pawn push is safe
+
+    // Pinned rook on e2 (against Ke1 from Re8) moving along its pin line IS certainly legal; off it is not.
+    const Board pinnedRook = fen("4r2k/8/8/8/8/8/4R3/4K3 w - - 0 1");
+    const LegalityShortcut rookShortcut(pinnedRook, false);
+    CHECK(rookShortcut.certainlyLegal(Move(E2, E5)));
+    CHECK(!rookShortcut.certainlyLegal(Move(E2, D2)));
+    // In check: shortcut conservatively returns false for everything.
+    const Board checked = fen("4r2k/8/8/8/8/8/8/4K2N w - - 0 1");
+    const LegalityShortcut checkShortcut(checked, true);
+    CHECK(!checkShortcut.certainlyLegal(Move(H1, F2)));
+
+    // MoveList helpers and perftDivide(depth = 0).
+    MoveList list;
+    CHECK(list.empty());
+    list.push(Move(E2, E4));
+    CHECK(!list.empty());
+    CHECK_EQ(list.size(), 1);
+    list.clear();
+    CHECK(list.empty());
+    Board start;
+    CHECK(perftDivide(start, 0).empty());
+}

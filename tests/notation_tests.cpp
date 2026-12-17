@@ -329,3 +329,56 @@ TEST(pgn_reads_common_hand_written_forms) {
     // A null move is still an error rather than being skipped (that would put the wrong side to move).
     CHECK_THROWS(parsePgn("1. e4 -- 2. d4 *"), PgnError);
 }
+
+TEST(san_additional_disambiguation_and_lenient_forms) {
+    // Two rooks where one is pinned along the e-file: only the free rook can move to a2, so no disambiguation.
+    CHECK_EQ(san("4r2k/8/8/8/8/8/4R3/R3K3 w - - 0 1", "a1a2"), std::string("Ra2"));
+    // Underpromotions in lenient SAN.
+    const char* promo = "4k3/1P6/8/8/8/8/8/4K3 w - - 0 1";
+    CHECK_EQ(parsed(promo, "b8=R"), std::string("b7b8r"));
+    CHECK_EQ(parsed(promo, "b8b"), std::string("b7b8b"));
+    CHECK_EQ(parsed(promo, "Pb8=N"), std::string("b7b8n"));
+    // Explicit pawn letter, colon capture separator, queenside zero castling, trailing spaces.
+    const char* start = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+    CHECK_EQ(parsed(start, "Pe4 "), std::string("e2e4"));
+    CHECK_EQ(parsed(start, "Ng1:f3?!"), std::string("g1f3"));
+    CHECK_EQ(parsed("r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", "0-0-0"), std::string("e1c1"));
+    // Reject illegal castling, invalid promotion piece, and missing promotion.
+    CHECK_EQ(parsed("r3k2r/8/8/8/1b6/8/8/R3K2R w KQkq - 0 1", "O-O"), std::string("none"));
+    CHECK_EQ(parsed(promo, "b8=P"), std::string("none"));
+}
+
+TEST(pgn_additional_parsing_and_tag_helpers) {
+    // findTag returns the first matching tag or nullptr.
+    const PgnTags tags = {{"White", "A"}, {"White", "B"}};
+    CHECK(findTag(tags, "White") && *findTag(tags, "White") == "A");
+    CHECK(findTag(tags, "Event") == nullptr);
+
+    // resultToken covers every GameResult.
+    CHECK_EQ(resultToken({GameResult::Ongoing, GameEndReason::None}), std::string("*"));
+    CHECK_EQ(resultToken({GameResult::WhiteWins, GameEndReason::Checkmate}), std::string("1-0"));
+    CHECK_EQ(resultToken({GameResult::BlackWins, GameEndReason::Resignation}), std::string("0-1"));
+    CHECK_EQ(resultToken({GameResult::Draw, GameEndReason::Stalemate}), std::string("1/2-1/2"));
+
+    // TimeControl "0+5" is rejected; "300+0" normalizes to "300".
+    CHECK(!TimeControl::fromPgnTag("0+5").has_value());
+    CHECK_EQ(TimeControl::fromPgnTag("300+0")->toPgnTag(), std::string("300"));
+
+    // Unknown/malformed embedded commands like [%clkx] or unclosed [%clk] don't corrupt move times.
+    const PgnGame g = parsePgn("[TimeControl \"60+0\"]\n"
+                               "1. e4 { [%clkx 0:00:10] [%clk 0:00:55] } e5 { [%clk bad] } "
+                               "(1... c5 { comment in variation } ; line comment in variation\n 2. Nf3)\n"
+                               "2. Nf3 { [%clk 0:00:50 } *\n")
+                          .at(0);
+    CHECK(g.clocks[0] == std::optional<int>(55'000));
+    CHECK(!g.clocks[1].has_value());
+    CHECK(!g.clocks[2].has_value());
+    CHECK(g.tag("Missing").empty());
+
+    // Two games back to back where the first omits its result token and the next starts with a tag.
+    const std::vector<PgnGame> two = parsePgn("[Event \"One\"]\n1. e4 e5\n[Event \"Two\"]\n1. d4 1-0\n");
+    CHECK_EQ(static_cast<int>(two.size()), 2);
+    CHECK_EQ(two[0].result, std::string("*"));
+    CHECK_EQ(two[1].tag("Event"), std::string("Two"));
+    CHECK_EQ(static_cast<int>(two[1].game.moves().size()), 1);
+}

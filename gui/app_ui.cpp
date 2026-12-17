@@ -1729,6 +1729,7 @@ void App::drawModals() {
         ImGui::PushFont(nullptr, 18.0f);
         ImGui::TextUnformatted("Chess from Scratch");
         ImGui::PopFont();
+        ImGui::TextColored(t.textMuted, "Version %s", CHESS_VERSION);
         ImGui::TextColored(t.textMuted, "Rules, engine and bots written from scratch in C++.");
         ImGui::TextColored(t.textMuted, "Drawn with SDL3, SDL3_image and Dear ImGui.");
         ImGui::Spacing();

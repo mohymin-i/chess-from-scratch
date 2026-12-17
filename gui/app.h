@@ -116,6 +116,8 @@ private:
     void rematch();
     void loadGame(const Game& game, const PgnTags& tags, const std::string& source);
     void playMove(Move move, std::optional<int> thinkMs, bool animate);
+    void startMoveAnimation(const Board& before, Move move, int ply, Clock::time_point now);
+    void cancelPendingPlay();
     void afterGameChanged(); // rebuild caches, restart engines, autosave
     void takeback();
     void resign();

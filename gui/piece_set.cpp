@@ -4,6 +4,7 @@
 #include <cctype>
 #include <charconv>
 #include <map>
+#include <optional>
 #include <system_error>
 
 #include "savegame.h"
@@ -22,6 +23,28 @@ std::string_view trim(std::string_view s) {
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.remove_prefix(1);
     while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.remove_suffix(1);
     return s;
+}
+
+// A decimal number such as "1.2", ".85" or "-1". Not std::from_chars, whose floating-point version Apple's library
+// only has from macOS 26 on (the release app runs on macOS 11), and not strtof, which reads "1,2" in some locales.
+std::optional<float> parseDecimal(std::string_view s) {
+    const bool negative = !s.empty() && s.front() == '-';
+    if (negative) s.remove_prefix(1);
+    double digits = 0, divisor = 1;
+    bool any = false, point = false;
+    for (const char c : s) {
+        if (c == '.' && !point) {
+            point = true;
+        } else if (c >= '0' && c <= '9') {
+            digits = digits * 10 + (c - '0');
+            if (point) divisor *= 10;
+            any = true;
+        } else {
+            return std::nullopt;
+        }
+    }
+    if (!any) return std::nullopt;
+    return static_cast<float>((negative ? -digits : digits) / divisor);
 }
 
 std::string lower(std::string_view s) {
@@ -193,10 +216,8 @@ PieceSet loadPieceSet(const fs::path& folder, bool bundled) {
     if (auto v = take("license")) set.license = *v;
     if (auto v = take("source")) set.source = *v;
     if (auto v = take("scale")) {
-        float s = 0;
-        const auto [ptr, ec] = std::from_chars(v->data(), v->data() + v->size(), s);
-        if (ec != std::errc() || ptr != v->data() + v->size()) set.problems.push_back("scale \"" + *v + "\" isn't a number");
-        else set.scale = std::clamp(s, 0.5f, 1.5f);
+        if (const std::optional<float> s = parseDecimal(*v)) set.scale = std::clamp(*s, 0.5f, 1.5f);
+        else set.problems.push_back("scale \"" + *v + "\" isn't a number");
     }
     if (auto v = take("type")) {
         const std::string t = lower(*v);

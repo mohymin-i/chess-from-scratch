@@ -143,13 +143,34 @@ std::uint64_t App::gameKey() const {
            game_.startingBoard().hash();
 }
 
-void App::newGame(int opponent, int color, std::optional<TimeControl> timeControl) {
+void App::cancelPendingPlay() {
     botWorker_.cancel();
-    reviewWorker_.cancel();
     pendingReply_.reset();
     ++ticket_;
     premove_.reset();
     input_.reset();
+}
+
+void App::startMoveAnimation(const Board& before, Move move, int ply, Clock::time_point now) {
+    Animation a;
+    a.from = move.from();
+    a.to = move.to();
+    a.piece = *before.pieceAt(move.from());
+    if (move.isPromotion()) a.piece.type = move.promotionType();
+    if (move.isCastle()) {
+        const bool kingSide = fileOf(move.to()) > fileOf(move.from());
+        const int rank = rankOf(move.from());
+        a.rookFrom = makeSquare(kingSide ? 7 : 0, rank);
+        a.rookTo = makeSquare(kingSide ? 5 : 3, rank);
+    }
+    a.start = now;
+    a.ply = ply;
+    animation_ = a;
+}
+
+void App::newGame(int opponent, int color, std::optional<TimeControl> timeControl) {
+    cancelPendingPlay();
+    reviewWorker_.cancel();
     game_ = Game();
     names_ = {};
     event_ = "Casual game";
@@ -196,12 +217,8 @@ void App::rematch() {
 }
 
 void App::loadGame(const Game& game, const PgnTags& tags, const std::string& source) {
-    botWorker_.cancel();
+    cancelPendingPlay();
     reviewWorker_.cancel();
-    pendingReply_.reset();
-    ++ticket_;
-    premove_.reset();
-    input_.reset();
     game_ = game;
     names_ = {};
     for (Side& s : sides_) {
@@ -290,20 +307,7 @@ void App::playMove(Move move, std::optional<int> thinkMs, bool animate) {
     viewPly_ = follow ? static_cast<int>(game_.moves().size()) : viewPly_;
     animation_.reset();
     if (animate && settings_.animateMoves && follow) {
-        Animation a;
-        a.from = move.from();
-        a.to = move.to();
-        a.piece = *before.pieceAt(move.from());
-        if (move.isPromotion()) a.piece.type = move.promotionType();
-        if (move.isCastle()) {
-            const bool kingSide = fileOf(move.to()) > fileOf(move.from());
-            const int rank = rankOf(move.from());
-            a.rookFrom = makeSquare(kingSide ? 7 : 0, rank);
-            a.rookTo = makeSquare(kingSide ? 5 : 3, rank);
-        }
-        a.start = now;
-        a.ply = static_cast<int>(game_.moves().size());
-        animation_ = a;
+        startMoveAnimation(before, move, static_cast<int>(game_.moves().size()), now);
     }
     afterGameChanged();
     playMoveSound(static_cast<int>(game_.moves().size()) - 1);
@@ -359,20 +363,7 @@ void App::setView(int ply, bool animate) {
     ply = std::clamp(ply, 0, last);
     animation_.reset();
     if (animate && settings_.animateMoves && ply == viewPly_ + 1) {
-        const Move m = game_.moves()[viewPly_];
-        Animation a;
-        a.from = m.from();
-        a.to = m.to();
-        a.piece = *positions_[viewPly_].pieceAt(m.from());
-        if (m.isPromotion()) a.piece.type = m.promotionType();
-        if (m.isCastle()) {
-            const bool kingSide = fileOf(m.to()) > fileOf(m.from());
-            a.rookFrom = makeSquare(kingSide ? 7 : 0, rankOf(m.from()));
-            a.rookTo = makeSquare(kingSide ? 5 : 3, rankOf(m.from()));
-        }
-        a.start = Clock::now();
-        a.ply = ply;
-        animation_ = a;
+        startMoveAnimation(positions_[viewPly_], game_.moves()[viewPly_], ply, Clock::now());
     }
     const bool stepForward = ply == viewPly_ + 1;
     viewPly_ = ply;
@@ -383,11 +374,7 @@ void App::setView(int ply, bool animate) {
 
 void App::takeback() {
     if (game_.moves().empty()) return;
-    botWorker_.cancel();
-    pendingReply_.reset();
-    ++ticket_;
-    premove_.reset();
-    input_.reset();
+    cancelPendingPlay();
     const bool vsBot = !sides_[0].human() || !sides_[1].human();
     game_.undo();
     // Against a bot, take back its reply too, so it's the player's turn again.
@@ -403,11 +390,7 @@ void App::takeback() {
 
 void App::resign() {
     if (game_.status().isOver()) return;
-    botWorker_.cancel();
-    pendingReply_.reset();
-    ++ticket_;
-    premove_.reset();
-    input_.reset();
+    cancelPendingPlay();
     Color loser = game_.board().sideToMove();
     if (sides_[0].human() != sides_[1].human()) loser = sides_[0].human() ? Color::White : Color::Black;
     game_.resign(loser);
@@ -435,11 +418,7 @@ void App::updateClocks() {
     if (!clockRunning()) return;
     const Color toMove = game_.board().sideToMove();
     if (clockRemaining(toMove) > 0) return;
-    botWorker_.cancel();
-    pendingReply_.reset();
-    ++ticket_;
-    premove_.reset();
-    input_.reset();
+    cancelPendingPlay();
     remaining_[static_cast<int>(toMove)] = 0;
     game_.timeout(toMove);
     gameOverDismissed_ = false;
@@ -481,7 +460,6 @@ void App::playPremoveIfReady() {
     premove_.reset();
     input_.reset();
     if (const std::optional<Move> m = resolvePremove(game_.legalMoves(), p.from, p.to)) {
-        if (input_.premoving()) input_.reset(); // the pre-move replaces whatever was being picked up
         playMove(*m, std::nullopt, true);
     }
 }

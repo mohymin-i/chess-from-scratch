@@ -196,3 +196,20 @@ TEST(savegame_tags_from_a_loaded_save_are_safe_to_reuse) {
     const std::optional<SavedGame> freshBack = loadSavedGame(file);
     CHECK(freshBack && freshBack->game.startingBoard() == Board() && freshBack->game.moves() == fresh.moves());
 }
+
+TEST(savegame_binary_read_and_null_error_pointers) {
+    TempDir dir;
+    CHECK(!readWholeFile(dir.path() / "does-not-exist").has_value());
+
+    const fs::path bin = dir.path() / "binary.dat";
+    const std::string payload("ab\0cd\n\xff", 7);
+    CHECK(writeFileAtomically(bin, payload));
+    const std::optional<std::string> readBack = readWholeFile(bin);
+    CHECK(readBack.has_value());
+    CHECK_EQ(*readBack, payload);
+
+    // Passing nullptr for `error` on failure paths must not crash.
+    CHECK(!writeFileAtomically("", "data", nullptr));
+    CHECK(!loadSavedGame(dir.path() / "missing.pgn", nullptr).has_value());
+    CHECK(!saveGame(Game(), {}, dir.path(), nullptr));
+}

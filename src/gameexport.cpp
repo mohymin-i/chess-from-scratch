@@ -175,8 +175,8 @@ std::string exportPositionsEpd(const Game& game, const EpdExportOptions& options
                 ops.emplace_back("bm", toSan(board, m->best));
                 if (mistake) ops.emplace_back("am", toSan(board, m->played));
                 if (std::abs(m->evalBefore) >= MATE_CP_FLOOR) {
-                    const int moves = (MATE_CP - std::abs(m->evalBefore) + 1) / 2;
-                    ops.emplace_back("dm", std::to_string(m->evalBefore > 0 ? moves : -moves));
+                    const int mateMoves = (MATE_CP - std::abs(m->evalBefore) + 1) / 2;
+                    ops.emplace_back("dm", std::to_string(m->evalBefore > 0 ? mateMoves : -mateMoves));
                 } else {
                     ops.emplace_back("ce", std::to_string(m->evalBefore)); // side to move's point of view
                 }

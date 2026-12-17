@@ -362,3 +362,61 @@ TEST(export_timeout_wording_from_other_programs) {
                             "[Termination \"time forfeit\"]\n\n0-1\n";
     CHECK(parsePgn(odd).at(0).game.status().result == GameResult::BlackWins);
 }
+
+TEST(export_all_termination_texts_and_eval_bounds) {
+    CHECK_EQ(terminationText({GameResult::Ongoing, GameEndReason::None}), std::string(""));
+    CHECK_EQ(terminationText({GameResult::WhiteWins, GameEndReason::Checkmate}), std::string("checkmate"));
+    CHECK_EQ(terminationText({GameResult::Draw, GameEndReason::Stalemate}), std::string("stalemate"));
+    CHECK_EQ(terminationText({GameResult::Draw, GameEndReason::FiftyMoveRule}), std::string("fifty-move rule"));
+    CHECK_EQ(terminationText({GameResult::Draw, GameEndReason::ThreefoldRepetition}),
+             std::string("threefold repetition"));
+    CHECK_EQ(terminationText({GameResult::Draw, GameEndReason::InsufficientMaterial}),
+             std::string("insufficient material"));
+    CHECK_EQ(terminationText({GameResult::BlackWins, GameEndReason::Resignation}), std::string("resignation"));
+    CHECK_EQ(terminationText({GameResult::Draw, GameEndReason::DrawAgreed}), std::string("draw agreed"));
+    CHECK_EQ(terminationText({GameResult::WhiteWins, GameEndReason::Timeout}), std::string("time forfeit"));
+
+    CHECK_EQ(formatEval(analysis::mateToCentipawns(-(search::MATE - 1))), std::string("#-1"));
+    CHECK_EQ(formatEval(-10000), std::string(""));
+    CHECK_EQ(formatEval(9999), std::string("#1"));
+}
+
+TEST(export_inaccuracy_mistake_variation_fallback_and_epd_edges) {
+    Game game;
+    for (const char* m : {"e2e4", "e7e5", "d1h5", "b8c6", "f1c4", "g8f6", "h5f7"}) CHECK(game.playUci(m));
+    GameAnalysis fakeReview;
+    fakeReview.moves.resize(2);
+    fakeReview.moves[0].played = game.moves()[0];
+    fakeReview.moves[0].best = *moveFromUci(Board(), "d2d4");
+    fakeReview.moves[0].quality = MoveQuality::Inaccuracy;
+    fakeReview.moves[0].evalBefore = 30;
+    fakeReview.moves[0].evalAfter = -20;
+    // Empty bestLine with variationPlies = 0 falls back to {m.best}.
+    Board afterE4 = Board();
+    afterE4.makeMove(game.moves()[0]);
+    fakeReview.moves[1].played = game.moves()[1];
+    fakeReview.moves[1].best = *moveFromUci(afterE4, "c7c5");
+    fakeReview.moves[1].quality = MoveQuality::Mistake;
+    fakeReview.moves[1].evalBefore = -(10000 - 4); // mate against mover -> negative dm
+    fakeReview.moves[1].evalAfter = 100;
+
+    GameExportOptions opts;
+    opts.analysis = &fakeReview;
+    opts.variationPlies = 0;
+    const std::string pgn = flat(exportGamePgn(game, opts));
+    CHECK(has(pgn, "1. e4 $6 { [%eval -0.20] } { Inaccuracy. d4 was best. } (1. d4)"));
+    CHECK(has(pgn, "e5 $2 { [%eval -1.00] } { Mistake. c5 was best. } (1... c5)"));
+
+    // EPD with onlyMistakes and no analysis outputs nothing.
+    EpdExportOptions epdNoAnalysis;
+    epdNoAnalysis.onlyMistakes = true;
+    CHECK(exportPositionsEpd(game, epdNoAnalysis).empty());
+
+    EpdExportOptions epdMistakes;
+    epdMistakes.analysis = &fakeReview;
+    epdMistakes.onlyMistakes = true;
+    epdMistakes.player = Color::Black;
+    const std::string epd = exportPositionsEpd(game, epdMistakes);
+    CHECK(has(epd, "dm -2;"));
+    CHECK(has(epd, "bm c5; am e5;"));
+}

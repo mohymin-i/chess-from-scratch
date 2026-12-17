@@ -84,3 +84,38 @@ TEST(rating_intervals_shrink_with_more_games) {
     CHECK(many < few * 0.6);
     CHECK(many > 0);
 }
+
+TEST(rating_edge_cases_and_disconnected_players) {
+    CHECK_EQ(rating::eloDifference(0.5), 0.0);
+    CHECK(near(rating::eloDifference(0.8) + rating::eloDifference(0.2), 0.0, 1e-9));
+
+    // Zero players returns empty vectors.
+    const RatingFit zero = fitRatings(0, {});
+    CHECK(zero.ratings.empty());
+    CHECK(zero.low.empty());
+    CHECK(zero.high.empty());
+
+    // No games leaves every player at anchorRating with zero-width intervals.
+    RatingFitOptions opts;
+    opts.anchor = 1;
+    opts.anchorRating = 1500;
+    const RatingFit empty = fitRatings(3, {}, opts);
+    CHECK_EQ(static_cast<int>(empty.ratings.size()), 3);
+    for (int i = 0; i < 3; ++i) {
+        CHECK_EQ(empty.ratings[i], 1500.0);
+        CHECK_EQ(empty.low[i], 1500.0);
+        CHECK_EQ(empty.high[i], 1500.0);
+    }
+
+    // Player 2 never played anyone, so they keep anchorRating while player 1 moves away from player 0.
+    std::vector<GameRecord> games = {{1, 0, 1.0}, {0, 1, 0.0}, {1, 0, 1.0}, {0, 1, 0.5}};
+    opts.anchor = 0;
+    opts.anchorRating = 1200;
+    opts.resamples = 50;
+    const RatingFit partial = fitRatings(3, games, opts);
+    CHECK_EQ(partial.ratings[0], 1200.0);
+    CHECK(partial.ratings[1] > 1200.0);
+    CHECK_EQ(partial.ratings[2], 1200.0);
+    CHECK_EQ(partial.low[0], 1200.0);
+    CHECK_EQ(partial.high[0], 1200.0);
+}

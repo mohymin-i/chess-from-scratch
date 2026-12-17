@@ -1,4 +1,5 @@
 // Piece sets: reading manifests, finding sets, and the messages for broken ones. No window needed.
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <random>
@@ -95,6 +96,29 @@ TEST(pieces_image_set_prefers_svg_and_takes_explicit_files) {
     CHECK_EQ(set.scale, 1.2f);
     CHECK_EQ(set.files[0].filename().string(), std::string("wK.svg"));
     CHECK_EQ(set.files[6].filename().string(), std::string("king-black.webp"));
+}
+
+// The scale is read the same way in every locale and on every macOS version (no floating-point from_chars).
+TEST(pieces_scale_reads_decimals_and_rejects_the_rest) {
+    TempDir dir;
+    int sets = 0;
+    const auto scaleOf = [&](const std::string& text) {
+        const fs::path f = dir.path() / ("set" + std::to_string(++sets));
+        writeImageSet(f, ".png");
+        write(f / "pieces.ini", "scale = " + text + "\n");
+        return loadPieceSet(f, false);
+    };
+    CHECK_EQ(scaleOf("0.85").scale, 0.85f);
+    CHECK_EQ(scaleOf(".75").scale, 0.75f);
+    CHECK_EQ(scaleOf("1").scale, 1.0f);
+    CHECK_EQ(scaleOf("1.").scale, 1.0f);
+    CHECK_EQ(scaleOf("9").scale, 1.5f);  // clamped
+    CHECK_EQ(scaleOf("-1").scale, 0.5f); // clamped
+    for (const char* bad : {"1,2", "1.2.3", ".", "-", "1e0", "nan", "inf", "+1", "0x1"}) {
+        const PieceSet set = scaleOf(bad);
+        CHECK_EQ(set.scale, 1.0f);
+        CHECK(!set.problems.empty());
+    }
 }
 
 TEST(pieces_problems_name_the_fault) {
@@ -218,4 +242,56 @@ TEST(pieces_bundled_sets_are_complete) {
             CHECK(hasLicenseFile);
         }
     }
+}
+
+TEST(pieces_builtin_extensions_and_path_validation) {
+    const PieceSet builtin = builtInPieceSet();
+    CHECK(builtin.usable());
+    CHECK(builtin.kind == PieceSetKind::BuiltIn);
+    CHECK_EQ(builtin.id, std::string("builtin"));
+    CHECK(builtin.bundled);
+
+    CHECK(isPieceImageExtension(".svg"));
+    CHECK(isPieceImageExtension(".SVG"));
+    CHECK(isPieceImageExtension(".Png"));
+    CHECK(isPieceImageExtension(".webp"));
+    CHECK(isPieceImageExtension(".jpg"));
+    CHECK(isPieceImageExtension(".jpeg"));
+    CHECK(isPieceImageExtension(".bmp"));
+    CHECK(!isPieceImageExtension(".gif"));
+    CHECK(!isPieceImageExtension("png"));
+    CHECK(!isPieceImageExtension(""));
+
+    CHECK(!userPieceSetFolder().empty() || std::getenv("HOME") == nullptr);
+
+    TempDir dir;
+    // Empty pieces.ini falls back to default image discovery.
+    const fs::path emptyIni = dir.path() / "plain";
+    writeImageSet(emptyIni, ".webp");
+    write(emptyIni / "pieces.ini", "# only a comment\n\n");
+    const PieceSet webp = loadPieceSet(emptyIni, false);
+    CHECK(webp.usable());
+    CHECK_EQ(webp.files[0].extension().string(), std::string(".webp"));
+
+    // Sprite columns without spaces and "type = image" singular alias, plus .otf font.
+    const fs::path spriteDir = dir.path() / "compact_sprite";
+    write(spriteDir / "sheet.png", "x");
+    write(spriteDir / "pieces.ini", "type = sprite\nfile = sheet.png\ncolumns = PNBRQK\nwhite = top\n");
+    const PieceSet sprite = loadPieceSet(spriteDir, false);
+    CHECK(sprite.usable());
+    CHECK(sprite.whiteOnTop);
+    CHECK(sprite.columns[0] == PieceType::Pawn);
+
+    const fs::path fontDir = dir.path() / "otf_font";
+    write(fontDir / "pieces.otf", "x");
+    write(fontDir / "pieces.ini", "type = font\nfile = pieces.otf\n");
+    CHECK(loadPieceSet(fontDir, false).usable());
+
+    // Subfolder or absolute path in file.wK is rejected.
+    const fs::path badPath = dir.path() / "badpath";
+    writeImageSet(badPath, ".png");
+    fs::create_directories(badPath / "sub");
+    write(badPath / "sub" / "wK.png", "x");
+    write(badPath / "pieces.ini", "type = image\nfile.wK = sub/wK.png\n");
+    CHECK(mentions(loadPieceSet(badPath, false), "should be a file name in the set's folder"));
 }
