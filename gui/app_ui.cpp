@@ -114,19 +114,19 @@ void iconNav(ImDrawList* d, ImVec2 c, float s, ImU32 col, Nav which) {
 void iconSeverity(ImDrawList* d, ImVec2 c, float s, MoveQuality q, const Theme& t) {
     const float r = s * 0.42f;
     if (q == MoveQuality::Blunder) {
-        d->AddCircleFilled(c, r, toU32(t.danger), 20);
+        d->AddCircleFilled(c, r, ImGui::GetColorU32(t.danger), 20);
         const float k = r * 0.45f;
-        d->AddLine({c.x - k, c.y - k}, {c.x + k, c.y + k}, toU32(t.editor), s * 0.12f);
-        d->AddLine({c.x - k, c.y + k}, {c.x + k, c.y - k}, toU32(t.editor), s * 0.12f);
+        d->AddLine({c.x - k, c.y - k}, {c.x + k, c.y + k}, ImGui::GetColorU32(t.editor), s * 0.12f);
+        d->AddLine({c.x - k, c.y + k}, {c.x + k, c.y - k}, ImGui::GetColorU32(t.editor), s * 0.12f);
     } else if (q == MoveQuality::Mistake) {
         d->AddTriangleFilled({c.x, c.y - r}, {c.x + r * 1.1f, c.y + r * 0.85f}, {c.x - r * 1.1f, c.y + r * 0.85f},
-                             toU32(t.warning));
-        d->AddLine({c.x, c.y - r * 0.35f}, {c.x, c.y + r * 0.3f}, toU32(t.editor), s * 0.11f);
-        d->AddCircleFilled({c.x, c.y + r * 0.6f}, s * 0.06f, toU32(t.editor));
+                             ImGui::GetColorU32(t.warning));
+        d->AddLine({c.x, c.y - r * 0.35f}, {c.x, c.y + r * 0.3f}, ImGui::GetColorU32(t.editor), s * 0.11f);
+        d->AddCircleFilled({c.x, c.y + r * 0.6f}, s * 0.06f, ImGui::GetColorU32(t.editor));
     } else {
-        d->AddCircleFilled(c, r, toU32(t.info), 20);
-        d->AddLine({c.x, c.y - r * 0.05f}, {c.x, c.y + r * 0.55f}, toU32(t.editor), s * 0.11f);
-        d->AddCircleFilled({c.x, c.y - r * 0.42f}, s * 0.06f, toU32(t.editor));
+        d->AddCircleFilled(c, r, ImGui::GetColorU32(t.info), 20);
+        d->AddLine({c.x, c.y - r * 0.05f}, {c.x, c.y + r * 0.55f}, ImGui::GetColorU32(t.editor), s * 0.11f);
+        d->AddCircleFilled({c.x, c.y - r * 0.42f}, s * 0.06f, ImGui::GetColorU32(t.editor));
     }
 }
 
@@ -991,10 +991,10 @@ void App::drawReviewView() {
                 if (ImGui::Selectable("##moment", viewPly_ == i + 1, 0, ImVec2(0, h))) setView(i + 1, false);
                 ImDrawList* d = ImGui::GetWindowDrawList();
                 iconSeverity(d, ImVec2(p.x + px(10), p.y + h / 2), h * 0.8f, m.quality, t);
-                d->AddText(ImVec2(p.x + px(22), p.y + px(2)), toU32(t.text), label.c_str());
+                d->AddText(ImVec2(p.x + px(22), p.y + px(2)), ImGui::GetColorU32(t.text), label.c_str());
                 const std::string best = toSan(before, m.best) + " was best";
                 d->AddText(ImVec2(p.x + px(22) + ImGui::CalcTextSize(label.c_str()).x + px(10), p.y + px(2)),
-                           toU32(t.textMuted), best.c_str());
+                           ImGui::GetColorU32(t.textMuted), best.c_str());
                 ImGui::PopID();
             }
             if (!any) ImGui::TextColored(t.success, "No mistakes or blunders. Clean game!");
@@ -1858,13 +1858,13 @@ void App::drawCommandPalette() {
             ImGui::SetScrollHereY();
         }
         ImDrawList* d = ImGui::GetWindowDrawList();
-        d->AddText(ImVec2(p.x + px(8), p.y + px(4)), toU32(t.text), c.name.c_str());
+        d->AddText(ImVec2(p.x + px(8), p.y + px(4)), ImGui::GetColorU32(t.text), c.name.c_str());
         if (!c.shortcut.empty()) {
             const float sw = ImGui::CalcTextSize(c.shortcut.c_str()).x;
             const float right = p.x + ImGui::GetContentRegionAvail().x;
             d->AddRect(ImVec2(right - sw - px(14), p.y + px(3)), ImVec2(right - px(4), p.y + rowH - px(3)),
-                       toU32(t.border), px(3));
-            d->AddText(ImVec2(right - sw - px(9), p.y + px(4)), toU32(t.textMuted), c.shortcut.c_str());
+                       ImGui::GetColorU32(t.border), px(3));
+            d->AddText(ImVec2(right - sw - px(9), p.y + px(4)), ImGui::GetColorU32(t.textMuted), c.shortcut.c_str());
         }
         ImGui::PopID();
     }

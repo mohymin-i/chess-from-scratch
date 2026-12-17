@@ -602,10 +602,10 @@ void App::drawGameOverCard(const BoardGeometry& g) {
         if (ImGui::InvisibleButton("##dismiss", ImVec2(s, s))) gameOverDismissed_ = true;
         ImDrawList* d = ImGui::GetWindowDrawList();
         const ImVec2 c(p.x + s / 2, p.y + s / 2);
-        if (ImGui::IsItemHovered()) d->AddRectFilled(p, ImVec2(p.x + s, p.y + s), toU32(t.hover), px(4));
+        if (ImGui::IsItemHovered()) d->AddRectFilled(p, ImVec2(p.x + s, p.y + s), ImGui::GetColorU32(t.hover), px(4));
         const float k = s * 0.2f;
-        d->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), toU32(t.textMuted), px(1.5f));
-        d->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), toU32(t.textMuted), px(1.5f));
+        d->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), ImGui::GetColorU32(t.textMuted), px(1.5f));
+        d->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), ImGui::GetColorU32(t.textMuted), px(1.5f));
     }
     ImGui::TextColored(t.textMuted, "%s \xc2\xb7 %s", statusText().c_str(), resultToken(status).c_str());
     ImGui::Spacing();
