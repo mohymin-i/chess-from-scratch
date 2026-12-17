@@ -311,6 +311,7 @@ private:
     HoldToConfirm resignHold_;
     HoldToConfirm restoreDefaultsHold_;
     std::unordered_map<ImGuiID, CheckMark> checkMarks_; // by the checkbox's ImGui ID
+    std::unordered_map<ImGuiID, Follow> leans_;         // by the primary button's ImGui ID
     bool animatedThisFrame_ = false; // a widget drew a step of its motion, so the next frame comes straight away
 
     bool paletteOpen_ = false;

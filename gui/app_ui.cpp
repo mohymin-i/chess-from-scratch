@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -245,13 +246,37 @@ void App::rebuildStyle() {
 
 bool App::primaryButton(const char* label, ImVec2 size) {
     const Theme& t = theme();
-    ImGui::PushStyleColor(ImGuiCol_Button, t.button);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, t.buttonHover);
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, t.buttonHover);
-    ImGui::PushStyleColor(ImGuiCol_Text, t.buttonText);
-    ImGui::PushStyleColor(ImGuiCol_Border, ImVec4(0, 0, 0, 0));
-    const bool clicked = ImGui::Button(label, size);
-    ImGui::PopStyleColor(5);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    // The button stays put where it's clicked; only its drawing leans a few pixels towards the mouse, on a spring, as
+    // if pulled. Not for touch, where there's no pointer hovering over it.
+    const bool clicked = ImGui::InvisibleButton(label, size);
+    const bool hovered = ImGui::IsItemHovered();
+    const ImVec2 p0 = ImGui::GetItemRectMin();
+    const ImVec2 p1 = ImGui::GetItemRectMax();
+    const ImGuiIO& io = ImGui::GetIO();
+    float pullX = 0;
+    float pullY = 0;
+    if (hovered && motionOn() && io.MouseSource == ImGuiMouseSource_Mouse) {
+        const float halfW = std::max(1.0f, (p1.x - p0.x) / 2);
+        const float halfH = std::max(1.0f, (p1.y - p0.y) / 2);
+        pullX = std::clamp((io.MousePos.x - (p0.x + halfW)) / halfW, -1.0f, 1.0f) * px(5);
+        pullY = std::clamp((io.MousePos.y - (p0.y + halfH)) / halfH, -1.0f, 1.0f) * px(3);
+    }
+    Follow& lean = leans_[ImGui::GetItemID()];
+    lean.update(pullX, pullY, io.DeltaTime);
+    if (!lean.settled()) animatedThisFrame_ = true;
+
+    // Drawn as ImGui::Button would, in the primary colors, moved by the lean. GetColorU32 keeps the disabled fade.
+    const ImVec2 off(std::round(lean.x() * 2) / 2, std::round(lean.y() * 2) / 2);
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    d->AddRectFilled(ImVec2(p0.x + off.x, p0.y + off.y), ImVec2(p1.x + off.x, p1.y + off.y),
+                     ImGui::GetColorU32(hovered ? t.buttonHover : t.button), style.FrameRounding);
+    const char* end = std::strstr(label, "##");
+    const ImVec2 ts = ImGui::CalcTextSize(label, end);
+    const ImVec2 text(std::max(p0.x + style.FramePadding.x, p0.x + (p1.x - p0.x - ts.x) * style.ButtonTextAlign.x),
+                      p0.y + (p1.y - p0.y - ts.y) * style.ButtonTextAlign.y);
+    d->AddText(ImVec2(std::round(text.x + off.x), std::round(text.y + off.y)), ImGui::GetColorU32(t.buttonText), label,
+               end);
     return clicked;
 }
 

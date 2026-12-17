@@ -71,6 +71,35 @@ GlideRect Glide::update(int option, GlideRect target, double now, bool animate) 
 
 bool Glide::moving(double now) const { return placed_ && progress(now) < 1; }
 
+// ---- Follow ----
+
+void Follow::update(float targetX, float targetY, float dt) {
+    tx_ = targetX;
+    ty_ = targetY;
+    // A damped spring (stiffness 400, damping ratio 0.7), stepped in small steps so any frame rate looks the same.
+    constexpr float STIFFNESS = 400;
+    constexpr float DAMPING = 28;
+    constexpr float STEP = 1.0f / 240;
+    float left = std::clamp(dt, 0.0f, 1.0f / 30);
+    while (left > 0) {
+        const float h = std::min(STEP, left);
+        vx_ += (STIFFNESS * (tx_ - x_) - DAMPING * vx_) * h;
+        vy_ += (STIFFNESS * (ty_ - y_) - DAMPING * vy_) * h;
+        x_ += vx_ * h;
+        y_ += vy_ * h;
+        left -= h;
+    }
+    if (settled()) {
+        x_ = tx_;
+        y_ = ty_;
+        vx_ = vy_ = 0;
+    }
+}
+
+bool Follow::settled() const {
+    return std::abs(tx_ - x_) < 0.05f && std::abs(ty_ - y_) < 0.05f && std::abs(vx_) < 0.5f && std::abs(vy_) < 0.5f;
+}
+
 // ---- CheckMark ----
 
 void CheckMark::update(bool checked, double now, bool animate) {

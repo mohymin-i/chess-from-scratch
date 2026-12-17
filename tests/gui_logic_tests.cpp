@@ -442,6 +442,28 @@ TEST(gui_glide_jumps_with_motion_off) {
     CHECK(parseSettings("reduce_motion = yes\n").reduceMotion);
 }
 
+TEST(gui_follow_trails_its_target_and_settles) {
+    Follow lean;
+    CHECK(lean.settled());
+    float peak = 0;
+    for (int i = 0; i < 120; ++i) { // a second at 120 frames a second, pulled 5 across and 3 down
+        lean.update(5, 3, 1.0f / 120);
+        if (i == 0) CHECK(lean.x() > 0 && lean.x() < 1); // trails behind at first
+        peak = std::max(peak, lean.x());
+    }
+    CHECK(peak > 5 && peak < 5.5f); // a slight wobble past it
+    CHECK(lean.settled());
+    CHECK_EQ(lean.x(), 5.0f);
+    CHECK_EQ(lean.y(), 3.0f);
+    // Let go after a long sleep: the frame is cut short, so it starts back rather than jumping or flying off.
+    lean.update(0, 0, 5.0f);
+    CHECK(lean.x() > 0 && lean.x() < 5);
+    CHECK(!lean.settled());
+    for (int i = 0; i < 60; ++i) lean.update(0, 0, 1.0f / 60);
+    CHECK(lean.settled());
+    CHECK_EQ(lean.x(), 0.0f);
+}
+
 TEST(gui_check_mark_springs_in_and_shrinks_away) {
     CheckMark mark;
     mark.update(true, 0.0); // first sight: drawn as it is

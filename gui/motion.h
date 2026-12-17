@@ -113,6 +113,26 @@ private:
     double hintUntil_ = -1e9;
 };
 
+// A point on a spring that follows a target, for something that leans towards the mouse: it trails a little behind
+// and settles with a slight wobble. Step it every frame with the frame's time; a long frame (say after the app slept)
+// is cut short, so it never jumps.
+class Follow {
+public:
+    void update(float targetX, float targetY, float dt);
+    float x() const { return x_; }
+    float y() const { return y_; }
+    // At rest on its target: no need for more frames.
+    bool settled() const;
+
+private:
+    float x_ = 0;
+    float y_ = 0;
+    float vx_ = 0;
+    float vy_ = 0;
+    float tx_ = 0;
+    float ty_ = 0;
+};
+
 // A checkbox's tick and fill: ticking makes the box turn to the accent color and the tick spring in; unticking
 // shrinks it away, quicker. Feed it the value every frame, so a change made elsewhere (say restoring the default
 // settings) animates too. The first value it sees is drawn as it is.
