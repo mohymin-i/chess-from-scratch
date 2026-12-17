@@ -225,6 +225,8 @@ private:
     // A placeholder for a value still loading: a rounded line `w` wide, laid out like a line of text in the current
     // font (or `lineH` tall). With motion on, a soft sheen at screen x `sheen` passes over it.
     void skeletonLine(float w, float sheen, float lineH = 0);
+    // A soft accent ring around the last item while it's being typed in, in place of a hard outline.
+    void focusRing();
     // Dear ImGui's checkbox, except that the tick springs in when ticked. True when it was clicked.
     bool checkbox(const char* label, bool& value);
     // A button for what can't be undone: true once it has been held down for a moment, filling up as it's held.

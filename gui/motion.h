@@ -14,6 +14,7 @@ constexpr float FAST = 0.14f;   // small changes: a piece sliding, a fill emptyi
 constexpr float NORMAL = 0.22f;
 constexpr float SLOW = 0.38f;   // things that travel and settle: a highlight gliding to a new choice
 constexpr float SHIMMER = 1.2f; // one sweep of the sheen across a loading placeholder, over and over
+constexpr float STAGGER = 0.025f; // between one item of a list and the next as they appear one after another
 
 // Easings map progress from 0 to 1 onto how far along the motion looks.
 // Quick start, gentle stop: for things appearing, fading or sliding.

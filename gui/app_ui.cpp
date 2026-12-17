@@ -344,6 +344,23 @@ bool App::chipRow(const char* id, const char* const* labels, int count, int& sel
     return changed;
 }
 
+void App::focusRing() {
+    if (!ImGui::IsItemActive()) return;
+    const Theme& t = theme();
+    const ImVec2 p0 = ImGui::GetItemRectMin();
+    const ImVec2 p1 = ImGui::GetItemRectMax();
+    const float w = px(3);
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    // Just outside the field, so past the window's clipping, which stops half a padding short of its edge.
+    d->PushClipRect(ImGui::GetWindowPos(),
+                    ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowWidth(),
+                           ImGui::GetWindowPos().y + ImGui::GetWindowHeight()),
+                    false);
+    d->AddRect(ImVec2(p0.x - w / 2, p0.y - w / 2), ImVec2(p1.x + w / 2, p1.y + w / 2),
+               ImGui::GetColorU32(withAlpha(t.accent, 0.3f)), ImGui::GetStyle().FrameRounding + w / 2, 0, w);
+    d->PopClipRect();
+}
+
 void App::skeletonLine(float w, float sheen, float lineH) {
     const Theme& t = theme();
     const float textH = ImGui::GetTextLineHeight();
@@ -1830,10 +1847,11 @@ void App::drawCommandPalette() {
         paletteJustOpened_ = false;
     }
     ImGui::SetNextItemWidth(-1);
-    ImGui::PushStyleColor(ImGuiCol_Border, t.accent);
+    ImGui::PushStyleColor(ImGuiCol_Border, mix(t.border, t.accent, 0.7f));
     const bool enter = ImGui::InputTextWithHint("##query", "Type a command", paletteQuery_, sizeof paletteQuery_,
                                                 ImGuiInputTextFlags_EnterReturnsTrue);
     ImGui::PopStyleColor();
+    focusRing();
     if (ImGui::IsItemEdited()) paletteSelection_ = 0;
 
     std::vector<int> matches;
@@ -1848,8 +1866,20 @@ void App::drawCommandPalette() {
     std::function<void()> run;
     const float rowH = ImGui::GetTextLineHeight() + px(8);
     ImGui::BeginChild("##results", ImVec2(0, std::min(count, 12) * rowH + px(4)));
+    const double now = ImGui::GetTime();
+    // Each row is placed from the first, so a risen row doesn't push down the next (and nothing moves the cursor
+    // after the last row, which ImGui would take as stretching the list).
+    const float firstY = ImGui::GetCursorPosY();
+    const float step = rowH + ImGui::GetStyle().ItemSpacing.y;
     for (int k = 0; k < count; ++k) {
         const Command& c = commands_[matches[k]];
+        // As the palette opens, the results rise in one after another. Only then: filtering as you type shows the
+        // new results at once.
+        const motion::Entrance rowIn =
+            motion::entrance(now - paletteOpenedAt_ - motion::STAGGER * std::min(k, 12), motionOn());
+        if (!rowIn.done()) animatedThisFrame_ = true;
+        ImGui::SetCursorPosY(firstY + k * step + rowIn.offset * px(6));
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * rowIn.alpha);
         ImGui::PushID(k);
         const bool selected = k == paletteSelection_;
         const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1867,6 +1897,7 @@ void App::drawCommandPalette() {
             d->AddText(ImVec2(right - sw - px(9), p.y + px(4)), ImGui::GetColorU32(t.textMuted), c.shortcut.c_str());
         }
         ImGui::PopID();
+        ImGui::PopStyleVar(); // Alpha
     }
     if (count == 0) ImGui::TextColored(t.textMuted, "  No matching commands");
     ImGui::EndChild();
