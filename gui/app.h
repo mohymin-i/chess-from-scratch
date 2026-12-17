@@ -39,6 +39,7 @@
 #include "bot.h"
 #include "game.h"
 #include "imgui.h"
+#include "motion.h"
 #include "pgn.h"
 #include "piece_renderer.h"
 #include "piece_set.h"
@@ -210,7 +211,9 @@ private:
     // Small widgets.
     bool primaryButton(const char* label, ImVec2 size = ImVec2(0, 0));
     bool sectionHeader(const char* label, bool defaultOpen = true);
-    bool chip(const char* label, bool selected);
+    // A row of chips with one chosen, like a segmented control: the chosen chip's highlight glides to the one
+    // pressed. Wraps onto more lines when the chips don't fit. True when the choice changed.
+    bool chipRow(const char* id, const char* const* labels, int count, int& selected, Glide& glide);
     void sideBarTitle(const char* title);
 
     // ---- State ----
@@ -278,6 +281,9 @@ private:
     int newGameOpponent_ = 2;
     int newGameColor_ = 0;
     int newGameClock_ = 0;
+    Glide newGameColorGlide_;
+    Glide newGameClockGlide_;
+    bool animatedThisFrame_ = false; // a widget drew a step of its motion, so the next frame comes straight away
 
     bool paletteOpen_ = false;
     bool paletteJustOpened_ = false;

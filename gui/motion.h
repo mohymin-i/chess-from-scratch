@@ -1,0 +1,54 @@
+// Motion shared by the whole interface: durations and easing curves defined once, so every animation feels like part
+// of the same app, plus the timing logic of the widgets that move. Kept free of graphics code so the unit tests cover
+// it on every platform.
+//
+// Motion only decorates a change: what the player chose takes effect at once, and nothing waits for an animation.
+#ifndef CHESS_FROM_SCRATCH_MOTION_H
+#define CHESS_FROM_SCRATCH_MOTION_H
+
+namespace motion {
+
+// Durations in seconds.
+constexpr float FAST = 0.14f;   // small changes: a piece sliding, a fill emptying
+constexpr float NORMAL = 0.22f;
+constexpr float SLOW = 0.38f;   // things that travel and settle: a highlight gliding to a new choice
+
+// Easings map progress from 0 to 1 onto how far along the motion looks.
+// Quick start, gentle stop: for things appearing, fading or sliding.
+float easeOut(float t);
+// Overshoots by about a tenth, then settles: for things that snap into place.
+float spring(float t);
+
+} // namespace motion
+
+struct GlideRect {
+    float x = 0;
+    float y = 0;
+    float w = 0;
+    float h = 0;
+    bool operator==(const GlideRect&) const = default;
+};
+
+// A highlight that glides to the chosen option, as in a segmented control: give it the chosen option's rectangle each
+// frame. The first time, it appears in place. When the choice changes, it springs over from wherever it was drawn
+// (even part-way through an earlier glide). When the same option only moves, say because the side bar was resized, it
+// follows straight away.
+class Glide {
+public:
+    // Where to draw the highlight at time `now` (seconds) for `option`, whose own rectangle is `target`.
+    GlideRect update(int option, GlideRect target, double now);
+    // Still on its way: keep drawing frames.
+    bool moving(double now) const;
+
+private:
+    float progress(double now) const;
+    GlideRect at(double now) const;
+
+    bool placed_ = false;
+    int option_ = -1;
+    GlideRect from_;
+    GlideRect to_;
+    double start_ = 0;
+};
+
+#endif // CHESS_FROM_SCRATCH_MOTION_H

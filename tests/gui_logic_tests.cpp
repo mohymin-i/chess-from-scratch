@@ -1,7 +1,11 @@
-// The graphical app's window-free logic: board geometry and turning clicks and drags into moves.
+// The graphical app's window-free logic: board geometry, turning clicks and drags into moves, and the timing of the
+// widgets that move.
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 #include "board_view.h"
+#include "motion.h"
 #include "settings.h"
 #include "sound_synth.h"
 #include "test_framework.h"
@@ -317,4 +321,55 @@ TEST(gui_settings_bool_variants_and_bounds) {
     CHECK(!off.highlightLastMove);
     CHECK(!off.animateMoves);
     CHECK(!settingsPath().empty() || std::getenv("HOME") == nullptr);
+}
+
+// ---- Motion: easings and the gliding highlight ----
+
+TEST(gui_easings_start_and_end_in_place) {
+    CHECK_EQ(motion::easeOut(0), 0.0f);
+    CHECK_EQ(motion::easeOut(1), 1.0f);
+    CHECK_EQ(motion::spring(0), 0.0f);
+    CHECK(std::abs(motion::spring(1) - 1.0f) < 1e-6f);
+    CHECK(motion::easeOut(0.5f) > 0.5f); // quick start
+    // The spring overshoots a little on the way, then settles.
+    float peak = 0;
+    for (int i = 0; i <= 100; ++i) peak = std::max(peak, motion::spring(i / 100.0f));
+    CHECK(peak > 1.05f && peak < 1.15f);
+    CHECK_EQ(motion::spring(2), motion::spring(1)); // clamped
+}
+
+TEST(gui_glide_appears_in_place_then_springs_to_a_new_choice) {
+    Glide glide;
+    const GlideRect white{0, 0, 50, 20};
+    const GlideRect black{60, 0, 50, 20};
+    CHECK(glide.update(0, white, 10.0) == white); // no flying in from a corner
+    CHECK(!glide.moving(10.0));
+
+    CHECK(glide.update(1, black, 11.0) == white); // the glide starts where it was
+    CHECK(glide.moving(11.0));
+    const GlideRect mid = glide.update(1, black, 11.0 + motion::SLOW / 4);
+    CHECK(mid.x > white.x && mid.x < black.x);
+    // It passes the target a little before settling on it.
+    float furthest = 0;
+    for (int i = 1; i < 40; ++i) furthest = std::max(furthest, glide.update(1, black, 11.0 + motion::SLOW * i / 40).x);
+    CHECK(furthest > black.x);
+    const double done = 11.0 + motion::SLOW + 0.001;
+    CHECK(glide.update(1, black, done) == black);
+    CHECK(!glide.moving(done));
+}
+
+TEST(gui_glide_follows_layout_at_once_and_turns_mid_glide) {
+    Glide glide;
+    glide.update(0, {0, 0, 50, 20}, 0.0);
+    // The same option moved (say the side bar got narrower and the chips wrapped): no glide.
+    const GlideRect wrapped{0, 30, 50, 20};
+    CHECK(glide.update(0, wrapped, 1.0) == wrapped);
+    CHECK(!glide.moving(1.0));
+
+    // A new choice part-way through a glide starts from where the highlight is, not where it was going.
+    glide.update(1, {100, 30, 50, 20}, 2.0);
+    const GlideRect shown = glide.update(1, {100, 30, 50, 20}, 2.0 + motion::SLOW / 3);
+    const GlideRect turned = glide.update(2, {200, 30, 50, 20}, 2.0 + motion::SLOW / 3);
+    CHECK(turned == shown);
+    CHECK(glide.update(2, {200, 30, 50, 20}, 3.0) == (GlideRect{200, 30, 50, 20}));
 }

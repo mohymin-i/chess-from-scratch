@@ -719,8 +719,8 @@ std::string App::statusText() const {
 }
 
 int App::idleWaitMs() const {
-    const bool moving = animation_ || input_.dragging() || botWorker_.busy() || pendingReply_ || premove_ ||
-                        reviewWorker_.busy() || !toasts_.empty() || ImGui::IsAnyItemActive();
+    const bool moving = animation_ || animatedThisFrame_ || input_.dragging() || botWorker_.busy() || pendingReply_ ||
+                        premove_ || reviewWorker_.busy() || !toasts_.empty() || ImGui::IsAnyItemActive();
     if (moving) return 0;
     // The analysis updates its numbers as it deepens, and a running clock shows tenths in its last 20 seconds.
     if (settings_.showEvalBar || clockRunning()) return 100;

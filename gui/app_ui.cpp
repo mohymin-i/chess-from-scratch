@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <vector>
 
 #include "app.h"
 #include "pieces.h"
@@ -36,6 +37,10 @@ constexpr const char* TIME_CONTROL_LABELS[] = {"No clock", "1+0", "3+2", "5+3", 
 constexpr int NUM_CLOCKS = static_cast<int>(std::size(TIME_CONTROL_TAGS));
 
 ImVec2 operator+(ImVec2 a, ImVec2 b) { return {a.x + b.x, a.y + b.y}; }
+
+ImVec4 mix(const ImVec4& a, const ImVec4& b, float t) {
+    return ImVec4(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t, a.w + (b.w - a.w) * t);
+}
 
 bool beginPane(const char* id, ImVec2 pos, ImVec2 size, const ImVec4& bg, ImVec2 padding = {0, 0},
                ImGuiWindowFlags extra = 0) {
@@ -248,20 +253,65 @@ bool App::primaryButton(const char* label, ImVec2 size) {
     return clicked;
 }
 
-bool App::chip(const char* label, bool selected) {
+bool App::chipRow(const char* id, const char* const* labels, int count, int& selected, Glide& glide) {
     const Theme& t = theme();
-    if (selected) {
-        ImGui::PushStyleColor(ImGuiCol_Button, withAlpha(t.accent, 0.22f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, withAlpha(t.accent, 0.30f));
-        ImGui::PushStyleColor(ImGuiCol_Border, t.accent);
-    } else {
-        ImGui::PushStyleColor(ImGuiCol_Button, t.secondaryButton);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, t.secondaryButtonHover);
-        ImGui::PushStyleColor(ImGuiCol_Border, t.border);
+    const ImGuiStyle& style = ImGui::GetStyle();
+    ImGui::PushID(id);
+    const ImVec2 origin = ImGui::GetCursorScreenPos();
+    const float avail = ImGui::GetContentRegionAvail().x;
+
+    // Lay the chips out first; they're drawn afterwards, so the highlight can go between their backgrounds and
+    // their labels.
+    struct Chip {
+        ImVec2 min;
+        ImVec2 max;
+        bool hovered;
+    };
+    std::vector<Chip> chips(count);
+    bool changed = false;
+    float x = 0;
+    for (int i = 0; i < count; ++i) {
+        const ImVec2 size(ImGui::CalcTextSize(labels[i]).x + style.FramePadding.x * 2, ImGui::GetFrameHeight());
+        if (i && x + size.x < avail) ImGui::SameLine();
+        else if (i) x = 0;
+        ImGui::PushID(i);
+        if (ImGui::InvisibleButton("##chip", size) && selected != i) {
+            selected = i;
+            changed = true;
+        }
+        ImGui::PopID();
+        chips[i] = {ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), ImGui::IsItemHovered()};
+        x += size.x + style.ItemSpacing.x;
     }
-    const bool clicked = ImGui::Button(label);
-    ImGui::PopStyleColor(3);
-    return clicked;
+
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const float rounding = style.FrameRounding;
+    const float border = style.FrameBorderSize;
+    for (const Chip& c : chips) {
+        d->AddRectFilled(c.min, c.max, toU32(c.hovered ? t.secondaryButtonHover : t.secondaryButton), rounding);
+        if (border > 0) d->AddRect(c.min, c.max, toU32(t.border), rounding, 0, border);
+    }
+    if (selected >= 0 && selected < count) {
+        // Measured from the row's corner, so scrolling the side bar doesn't count as moving.
+        const Chip& c = chips[selected];
+        const GlideRect target{c.min.x - origin.x, c.min.y - origin.y, c.max.x - c.min.x, c.max.y - c.min.y};
+        const double now = ImGui::GetTime();
+        const GlideRect r = glide.update(selected, target, now);
+        if (glide.moving(now)) animatedThisFrame_ = true;
+        const ImVec2 p0(origin.x + r.x, origin.y + r.y);
+        const ImVec2 p1(p0.x + r.w, p0.y + r.h);
+        // Opaque, so it covers the chips it passes over: the accent tint over the side bar, as a chosen chip had.
+        d->AddRectFilled(p0, p1, toU32(mix(t.sideBar, t.accent, c.hovered ? 0.30f : 0.22f)), rounding);
+        d->AddRect(p0, p1, toU32(t.accent), rounding, 0, std::max(border, 1.0f));
+    }
+    for (int i = 0; i < count; ++i) {
+        const ImVec2 ts = ImGui::CalcTextSize(labels[i]);
+        const ImVec2 at(std::round((chips[i].min.x + chips[i].max.x - ts.x) / 2),
+                        std::round((chips[i].min.y + chips[i].max.y - ts.y) / 2));
+        d->AddText(at, toU32(t.text), labels[i]);
+    }
+    ImGui::PopID();
+    return changed;
 }
 
 bool App::sectionHeader(const char* label, bool defaultOpen) {
@@ -290,6 +340,7 @@ void App::sideBarTitle(const char* title) {
 // ---------- The frame ----------
 
 void App::frame() {
+    animatedThisFrame_ = false;
     // Piece set changes happen here, before anything is drawn, so no texture is freed while a draw list uses it.
     pieces_.beginFrame();
     if (rescanPieceSets_) {
@@ -650,22 +701,11 @@ void App::drawPlayView() {
     }
     if (newGameOpponent_ > 0 && sectionHeader("PLAY AS")) {
         const char* labels[] = {"White", "Black", "Random"};
-        for (int i = 0; i < 3; ++i) {
-            if (i) ImGui::SameLine();
-            if (chip(labels[i], newGameColor_ == i)) newGameColor_ = i;
-        }
+        chipRow("##playAs", labels, 3, newGameColor_, newGameColorGlide_);
         ImGui::Spacing();
     }
     if (sectionHeader("CLOCK")) {
-        const float avail = ImGui::GetContentRegionAvail().x;
-        float x = 0;
-        for (int i = 0; i < NUM_CLOCKS; ++i) {
-            const float w = ImGui::CalcTextSize(TIME_CONTROL_LABELS[i]).x + ImGui::GetStyle().FramePadding.x * 2;
-            if (i && x + w < avail) ImGui::SameLine();
-            else if (i) x = 0;
-            if (chip(TIME_CONTROL_LABELS[i], newGameClock_ == i)) newGameClock_ = i;
-            x += w + ImGui::GetStyle().ItemSpacing.x;
-        }
+        chipRow("##clock", TIME_CONTROL_LABELS, NUM_CLOCKS, newGameClock_, newGameClockGlide_);
         ImGui::Spacing();
     }
     ImGui::Spacing();

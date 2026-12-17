@@ -10,8 +10,6 @@
 
 namespace {
 
-constexpr float ANIMATION_SECONDS = 0.14f;
-
 // "4:59", or "0:12.3" in the last 20 seconds, or "1:02:03" for long clocks.
 std::string formatClockTime(int ms) {
     char buf[32];
@@ -24,8 +22,6 @@ std::string formatClockTime(int ms) {
     }
     return buf;
 }
-
-float easeOut(float t) { return 1 - (1 - t) * (1 - t) * (1 - t); }
 
 ImVec2 lerp(ImVec2 a, ImVec2 b, float t) { return ImVec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t); }
 
@@ -155,7 +151,7 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     std::optional<Animation> anim = animation_;
     float progress = 1;
     if (anim) {
-        progress = std::chrono::duration<float>(Clock::now() - anim->start).count() / ANIMATION_SECONDS;
+        progress = std::chrono::duration<float>(Clock::now() - anim->start).count() / motion::FAST;
         if (progress >= 1 || anim->ply != viewPly_) {
             animation_.reset();
             anim.reset();
@@ -174,7 +170,7 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         pieces_.draw(pieceSet(), draw, *piece, ImVec2(g.squareX(square), g.squareY(square)), sq, t, alpha);
     }
     if (anim) {
-        const float e = easeOut(progress);
+        const float e = motion::easeOut(progress);
         const auto slide = [&](Square from, Square to, Piece piece) {
             const ImVec2 a(g.squareX(from), g.squareY(from));
             const ImVec2 b(g.squareX(to), g.squareY(to));
