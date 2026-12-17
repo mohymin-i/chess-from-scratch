@@ -306,7 +306,7 @@ void App::playMove(Move move, std::optional<int> thinkMs, bool animate) {
     turnStart_ = now;
     viewPly_ = follow ? static_cast<int>(game_.moves().size()) : viewPly_;
     animation_.reset();
-    if (animate && settings_.animateMoves && follow) {
+    if (animate && animateMoves() && follow) {
         startMoveAnimation(before, move, static_cast<int>(game_.moves().size()), now);
     }
     afterGameChanged();
@@ -362,7 +362,7 @@ void App::setView(int ply, bool animate) {
     const int last = static_cast<int>(game_.moves().size());
     ply = std::clamp(ply, 0, last);
     animation_.reset();
-    if (animate && settings_.animateMoves && ply == viewPly_ + 1) {
+    if (animate && animateMoves() && ply == viewPly_ + 1) {
         startMoveAnimation(positions_[viewPly_], game_.moves()[viewPly_], ply, Clock::now());
     }
     const bool stepForward = ply == viewPly_ + 1;
@@ -484,6 +484,7 @@ void App::pollWorkers() {
     if (auto r = reviewWorker_.poll()) {
         if (r->second == gameKey()) {
             review_ = std::move(r->first);
+            reviewShownAt_ = ImGui::GetTime();
             reviewKey_ = r->second;
             int problems = 0;
             for (const MoveAnalysis& m : review_->moves) {
@@ -719,8 +720,8 @@ std::string App::statusText() const {
 }
 
 int App::idleWaitMs() const {
-    const bool moving = animation_ || input_.dragging() || botWorker_.busy() || pendingReply_ || premove_ ||
-                        reviewWorker_.busy() || !toasts_.empty() || ImGui::IsAnyItemActive();
+    const bool moving = animation_ || animatedThisFrame_ || input_.dragging() || botWorker_.busy() || pendingReply_ ||
+                        premove_ || reviewWorker_.busy() || !toasts_.empty() || ImGui::IsAnyItemActive();
     if (moving) return 0;
     // The analysis updates its numbers as it deepens, and a running clock shows tenths in its last 20 seconds.
     if (settings_.showEvalBar || clockRunning()) return 100;

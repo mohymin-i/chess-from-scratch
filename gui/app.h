@@ -32,6 +32,8 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include "analysis.h"
@@ -39,6 +41,7 @@
 #include "bot.h"
 #include "game.h"
 #include "imgui.h"
+#include "motion.h"
 #include "pgn.h"
 #include "piece_renderer.h"
 #include "piece_set.h"
@@ -175,6 +178,9 @@ private:
     ImVec4 lightSquareColor() const;
     ImVec4 darkSquareColor() const;
     float px(float logical) const { return logical * scale_; }
+    // Interface animations, off with the "Reduce motion" setting. Progress meters show either way.
+    bool motionOn() const { return !settings_.reduceMotion; }
+    bool animateMoves() const { return settings_.animateMoves && motionOn(); }
     void notify(std::string text, ImVec4 color);
     void saveSettings();
 
@@ -210,7 +216,22 @@ private:
     // Small widgets.
     bool primaryButton(const char* label, ImVec2 size = ImVec2(0, 0));
     bool sectionHeader(const char* label, bool defaultOpen = true);
-    bool chip(const char* label, bool selected);
+    // Where to draw `glide`'s highlight for `option`, whose own rectangle this frame is [min, max]. Measured from
+    // `origin`, so that scrolling or moving the whole group doesn't count as the highlight moving.
+    std::pair<ImVec2, ImVec2> glideTo(Glide& glide, int option, ImVec2 origin, ImVec2 min, ImVec2 max);
+    // A row of chips with one chosen, like a segmented control: the chosen chip's highlight glides to the one
+    // pressed. Wraps onto more lines when the chips don't fit. True when the choice changed.
+    bool chipRow(const char* id, const char* const* labels, int count, int& selected, Glide& glide);
+    // A placeholder for a value still loading: a rounded line `w` wide, laid out like a line of text in the current
+    // font (or `lineH` tall). With motion on, a soft sheen at screen x `sheen` passes over it.
+    void skeletonLine(float w, float sheen, float lineH = 0);
+    // A soft accent ring around the last item while it's being typed in, in place of a hard outline.
+    void focusRing();
+    // Dear ImGui's checkbox, except that the tick springs in when ticked. True when it was clicked.
+    bool checkbox(const char* label, bool& value);
+    // A button for what can't be undone: true once it has been held down for a moment, filling up as it's held.
+    // Letting go early shows `hint` ("Hold to resign"), which is also its tooltip.
+    bool holdButton(const char* label, const char* hint, HoldToConfirm& hold);
     void sideBarTitle(const char* title);
 
     // ---- State ----
@@ -236,6 +257,10 @@ private:
     int viewPly_ = 0;
     bool flipped_ = false;
     bool gameOverDismissed_ = false;
+    bool gameOverCardShown_ = false; // last frame, so its pop starts when it appears
+    double gameOverShownAt_ = -1e9;  // ImGui time
+    int checkRipplePly_ = -1;        // the position in check whose ripple has been started, or -1
+    double checkRippleAt_ = -1e9;
     bool resignConfirm_ = false;
     bool openShortcuts_ = false; // popups are opened at the root ID scope, not from inside a menu
     bool openAbout_ = false;
@@ -270,6 +295,7 @@ private:
     std::uint64_t analysisKey_ = 0;
     ReviewWorker reviewWorker_;
     std::optional<GameAnalysis> review_;
+    double reviewShownAt_ = -1e9; // ImGui time the latest review arrived, as its results fade up
     std::uint64_t reviewKey_ = 0;
 
     View view_ = View::Play;
@@ -278,9 +304,22 @@ private:
     int newGameOpponent_ = 2;
     int newGameColor_ = 0;
     int newGameClock_ = 0;
+    Glide newGameColorGlide_;
+    Glide newGameClockGlide_;
+    Glide opponentGlide_{Glide::Curve::EaseOut};
+    Glide activityGlide_{Glide::Curve::EaseOut};
+    Glide panelTabGlide_;
+    Glide moveGlide_{Glide::Curve::EaseOut};
+    HoldToConfirm resignHold_;
+    HoldToConfirm restoreDefaultsHold_;
+    std::unordered_map<ImGuiID, CheckMark> checkMarks_; // by the checkbox's ImGui ID
+    std::unordered_map<ImGuiID, Follow> leans_;         // by the primary button's ImGui ID
+    bool animatedThisFrame_ = false; // a widget drew a step of its motion, so the next frame comes straight away
 
     bool paletteOpen_ = false;
     bool paletteJustOpened_ = false;
+    double paletteOpenedAt_ = -1e9; // ImGui time, for its entrance
+    double modalOpenedAt_ = -1e9;
     char paletteQuery_[128] = {};
     int paletteSelection_ = 0;
     std::vector<Command> commands_;

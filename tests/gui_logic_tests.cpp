@@ -1,7 +1,11 @@
-// The graphical app's window-free logic: board geometry and turning clicks and drags into moves.
+// The graphical app's window-free logic: board geometry, turning clicks and drags into moves, and the timing of the
+// widgets that move.
+#include <algorithm>
+#include <cmath>
 #include <cstdlib>
 
 #include "board_view.h"
+#include "motion.h"
 #include "settings.h"
 #include "sound_synth.h"
 #include "test_framework.h"
@@ -129,6 +133,7 @@ TEST(gui_settings_round_trip) {
     s.boardStyle = "Green";
     s.pieceSet = "chessnut";
     s.uiScale = 1.25f;
+    s.reduceMotion = true;
     s.showCoordinates = false;
     s.showEvalBar = true;
     s.sound = false;
@@ -317,4 +322,236 @@ TEST(gui_settings_bool_variants_and_bounds) {
     CHECK(!off.highlightLastMove);
     CHECK(!off.animateMoves);
     CHECK(!settingsPath().empty() || std::getenv("HOME") == nullptr);
+}
+
+// ---- Motion: easings, the gliding highlight and hold to confirm ----
+
+TEST(gui_easings_start_and_end_in_place) {
+    CHECK_EQ(motion::easeOut(0), 0.0f);
+    CHECK_EQ(motion::easeOut(1), 1.0f);
+    CHECK_EQ(motion::spring(0), 0.0f);
+    CHECK(std::abs(motion::spring(1) - 1.0f) < 1e-6f);
+    CHECK(motion::easeOut(0.5f) > 0.5f); // quick start
+    // The spring overshoots a little on the way, then settles.
+    float peak = 0;
+    for (int i = 0; i <= 100; ++i) peak = std::max(peak, motion::spring(i / 100.0f));
+    CHECK(peak > 1.05f && peak < 1.15f);
+    CHECK_EQ(motion::spring(2), motion::spring(1)); // clamped
+}
+
+TEST(gui_entrance_fades_in_and_settles_into_place) {
+    const motion::Entrance start = motion::entrance(0.0);
+    CHECK_EQ(start.alpha, 0.0f);
+    CHECK_EQ(start.offset, 1.0f);
+    const motion::Entrance mid = motion::entrance(motion::FAST);
+    CHECK_EQ(mid.alpha, 1.0f); // seen in full before it has stopped moving
+    CHECK(mid.offset > 0 && mid.offset < 1);
+    CHECK(!mid.done());
+    CHECK(motion::entrance(motion::NORMAL + 0.001).done());
+    CHECK(motion::entrance(1e9).done()); // long since shown
+    // Motion off: it still fades, but appears in place.
+    const motion::Entrance still = motion::entrance(0.0, false);
+    CHECK_EQ(still.offset, 0.0f);
+    CHECK(still.alpha < 1);
+    CHECK(motion::entrance(motion::FAST + 0.001, false).done());
+}
+
+TEST(gui_shimmer_sweeps_across_and_starts_again) {
+    CHECK_EQ(motion::shimmer(0.0), 0.0f);
+    CHECK(std::abs(motion::shimmer(motion::SHIMMER / 2) - 0.5f) < 1e-5f);
+    CHECK(motion::shimmer(motion::SHIMMER * 0.99) > 0.98f);
+    CHECK(motion::shimmer(motion::SHIMMER * 1.01) < 0.02f); // round again
+    CHECK(motion::shimmer(12345.678) >= 0 && motion::shimmer(12345.678) < 1);
+}
+
+TEST(gui_pop_grows_past_full_size_and_settles) {
+    const motion::Pop start = motion::pop(0.0);
+    CHECK_EQ(start.alpha, 0.0f);
+    CHECK(std::abs(start.scale - 0.9f) < 1e-6f);
+    float peak = 0;
+    for (int i = 0; i <= 50; ++i) peak = std::max(peak, motion::pop(motion::SLOW * i / 50).scale);
+    CHECK(peak > 1.0f && peak < 1.02f); // just past full size, not a bounce
+    CHECK(!motion::pop(motion::NORMAL).done());
+    CHECK(motion::pop(motion::SLOW + 0.001).done());
+    const motion::Pop still = motion::pop(0.0, false); // motion off: fades in at full size
+    CHECK_EQ(still.scale, 1.0f);
+    CHECK(motion::pop(motion::FAST + 0.001, false).done());
+}
+
+TEST(gui_glide_appears_in_place_then_springs_to_a_new_choice) {
+    Glide glide;
+    const GlideRect white{0, 0, 50, 20};
+    const GlideRect black{60, 0, 50, 20};
+    CHECK(glide.update(0, white, 10.0) == white); // no flying in from a corner
+    CHECK(!glide.moving(10.0));
+
+    CHECK(glide.update(1, black, 11.0) == white); // the glide starts where it was
+    CHECK(glide.moving(11.0));
+    const GlideRect mid = glide.update(1, black, 11.0 + motion::SLOW / 4);
+    CHECK(mid.x > white.x && mid.x < black.x);
+    // It passes the target a little before settling on it.
+    float furthest = 0;
+    for (int i = 1; i < 40; ++i) furthest = std::max(furthest, glide.update(1, black, 11.0 + motion::SLOW * i / 40).x);
+    CHECK(furthest > black.x);
+    const double done = 11.0 + motion::SLOW + 0.001;
+    CHECK(glide.update(1, black, done) == black);
+    CHECK(!glide.moving(done));
+}
+
+TEST(gui_glide_follows_layout_at_once_and_turns_mid_glide) {
+    Glide glide;
+    glide.update(0, {0, 0, 50, 20}, 0.0);
+    // The same option moved (say the side bar got narrower and the chips wrapped): no glide.
+    const GlideRect wrapped{0, 30, 50, 20};
+    CHECK(glide.update(0, wrapped, 1.0) == wrapped);
+    CHECK(!glide.moving(1.0));
+
+    // A new choice part-way through a glide starts from where the highlight is, not where it was going.
+    glide.update(1, {100, 30, 50, 20}, 2.0);
+    const GlideRect shown = glide.update(1, {100, 30, 50, 20}, 2.0 + motion::SLOW / 3);
+    const GlideRect turned = glide.update(2, {200, 30, 50, 20}, 2.0 + motion::SLOW / 3);
+    CHECK(turned == shown);
+    CHECK(glide.update(2, {200, 30, 50, 20}, 3.0) == (GlideRect{200, 30, 50, 20}));
+}
+
+TEST(gui_glide_ease_out_never_overshoots_and_reset_appears_in_place) {
+    Glide glide(Glide::Curve::EaseOut);
+    glide.update(0, {0, 0, 50, 20}, 0.0);
+    glide.update(5, {0, 400, 50, 20}, 1.0); // far down a list
+    float last = 0;
+    for (int i = 1; i < 40; ++i) {
+        const float y = glide.update(5, {0, 400, 50, 20}, 1.0 + motion::NORMAL * i / 40).y;
+        CHECK(y >= last && y <= 400); // always closer, never past
+        last = y;
+    }
+    CHECK(!glide.moving(1.0 + motion::NORMAL + 0.001));
+    // Hidden for a while (say the side bar was closed), then shown on another option: no flight from the old place.
+    glide.reset();
+    CHECK(glide.update(1, {0, 50, 50, 20}, 5.0) == (GlideRect{0, 50, 50, 20}));
+    CHECK(!glide.moving(5.0));
+}
+
+TEST(gui_glide_jumps_with_motion_off) {
+    Glide glide;
+    glide.update(0, {0, 0, 50, 20}, 0.0);
+    // A new choice part-way through a glide, with motion turned off: straight there.
+    glide.update(1, {100, 0, 50, 20}, 1.0);
+    CHECK(glide.update(2, {200, 0, 50, 20}, 1.05, false) == (GlideRect{200, 0, 50, 20}));
+    CHECK(!glide.moving(1.05));
+    CHECK(!parseSettings("").reduceMotion);
+    CHECK(parseSettings("reduce_motion = yes\n").reduceMotion);
+}
+
+TEST(gui_follow_trails_its_target_and_settles) {
+    Follow lean;
+    CHECK(lean.settled());
+    float peak = 0;
+    for (int i = 0; i < 120; ++i) { // a second at 120 frames a second, pulled 5 across and 3 down
+        lean.update(5, 3, 1.0f / 120);
+        if (i == 0) CHECK(lean.x() > 0 && lean.x() < 1); // trails behind at first
+        peak = std::max(peak, lean.x());
+    }
+    CHECK(peak > 5 && peak < 5.5f); // a slight wobble past it
+    CHECK(lean.settled());
+    CHECK_EQ(lean.x(), 5.0f);
+    CHECK_EQ(lean.y(), 3.0f);
+    // Let go after a long sleep: the frame is cut short, so it starts back rather than jumping or flying off.
+    lean.update(0, 0, 5.0f);
+    CHECK(lean.x() > 0 && lean.x() < 5);
+    CHECK(!lean.settled());
+    for (int i = 0; i < 60; ++i) lean.update(0, 0, 1.0f / 60);
+    CHECK(lean.settled());
+    CHECK_EQ(lean.x(), 0.0f);
+}
+
+TEST(gui_check_mark_springs_in_and_shrinks_away) {
+    CheckMark mark;
+    mark.update(true, 0.0); // first sight: drawn as it is
+    CHECK_EQ(mark.scale(0.0), 1.0f);
+    CHECK_EQ(mark.fill(0.0), 1.0f);
+    CHECK(!mark.animating(0.0));
+
+    mark.update(false, 1.0); // unticked
+    CHECK(mark.scale(1.0) > 0.99f);
+    CHECK(mark.scale(1.0 + motion::FAST / 2) < 1.0f);
+    CHECK_EQ(mark.scale(1.0 + motion::FAST + 0.001), 0.0f);
+    CHECK_EQ(mark.fill(1.0 + motion::FAST + 0.001), 0.0f);
+
+    mark.update(true, 2.0); // ticked again
+    CHECK_EQ(mark.scale(2.0), 0.0f);
+    float peak = 0;
+    for (int i = 0; i <= 50; ++i) peak = std::max(peak, mark.scale(2.0 + motion::NORMAL * i / 50));
+    CHECK(peak > 1.05f); // springs past full size
+    CHECK(std::abs(mark.scale(2.0 + motion::NORMAL + 0.001) - 1.0f) < 1e-6f);
+    CHECK(mark.animating(2.1));
+    CHECK(!mark.animating(2.0 + motion::NORMAL + 0.001));
+    mark.update(true, 2.1); // the same value again changes nothing
+    CHECK(mark.scale(2.1) > 0.5f);
+
+    mark.update(false, 3.0, false); // motion off: straight to the end
+    CHECK_EQ(mark.scale(3.0), 0.0f);
+    CHECK(!mark.animating(3.0));
+}
+
+TEST(gui_hold_to_confirm_acts_once_after_the_full_hold) {
+    HoldToConfirm hold;
+    const double hold_s = HoldToConfirm::HOLD_SECONDS;
+    CHECK(!hold.update(false, 0.0));
+    CHECK_EQ(hold.fill(0.0), 0.0f);
+    double t = 1.0;
+    CHECK(!hold.update(true, t));
+    bool acted = false;
+    int times = 0;
+    for (; t < 1.0 + hold_s + 0.5; t += 0.016) {
+        if (hold.update(true, t)) {
+            acted = true;
+            ++times;
+            CHECK(t >= 1.0 + hold_s);
+        }
+        CHECK(hold.fill(t) <= 1.0f);
+    }
+    CHECK(acted);
+    CHECK_EQ(times, 1); // holding on doesn't act again
+    CHECK_EQ(hold.fill(t), 1.0f);
+    CHECK(!hold.update(false, t));
+    CHECK_EQ(hold.fill(t), 0.0f);  // after acting the fill just clears
+    CHECK(!hold.hintVisible(t));   // and there's nothing to explain
+    CHECK(!hold.animating(t));
+}
+
+TEST(gui_hold_to_confirm_early_release_explains_and_empties) {
+    HoldToConfirm hold;
+    double t = 5.0;
+    hold.update(true, t);
+    for (int i = 0; i < 10; ++i) CHECK(!hold.update(true, t += 0.016));
+    const float before = hold.fill(t);
+    CHECK(before > 0 && before < 1);
+    CHECK(!hold.update(false, t + 0.016)); // let go early: nothing happens
+    CHECK(hold.hintVisible(t + 0.016));
+    CHECK(hold.animating(t + 0.02));
+    CHECK(hold.fill(t + 0.02) < before); // emptying
+    const double emptied = t + 0.016 + motion::FAST + 0.001;
+    CHECK_EQ(hold.fill(emptied), 0.0f);
+    CHECK(!hold.animating(emptied));
+    CHECK(hold.hintVisible(t + 1.5));
+    CHECK(!hold.hintVisible(t + 0.016 + HoldToConfirm::HINT_SECONDS + 0.001));
+    // Pressing again starts a fresh hold and hides the hint.
+    hold.update(false, t + 1.0);
+    CHECK(!hold.update(true, t + 1.1));
+    CHECK(!hold.hintVisible(t + 1.1));
+    CHECK_EQ(hold.fill(t + 1.1), 0.0f);
+}
+
+TEST(gui_hold_to_confirm_forgets_a_press_while_off_screen) {
+    HoldToConfirm hold;
+    hold.update(true, 0.0);
+    hold.update(true, 0.3);
+    // No frames for the button for a while (it was hidden), then it's back and not held: no hint, no fill.
+    CHECK(!hold.update(false, 10.0));
+    CHECK(!hold.hintVisible(10.0));
+    CHECK_EQ(hold.fill(10.0), 0.0f);
+    // A frame gap mid-press doesn't count towards the hold either.
+    hold.update(true, 20.0);
+    CHECK(!hold.update(true, 21.0));
+    CHECK(hold.fill(21.0) < 0.1f);
 }

@@ -57,6 +57,7 @@ std::string serializeSettings(const AppSettings& s) {
     out << "board = " << oneLine(s.boardStyle) << '\n';
     out << "pieces = " << oneLine(s.pieceSet) << '\n';
     out << "ui_scale = " << static_cast<int>(s.uiScale * 100 + 0.5f) << '\n';
+    out << "reduce_motion = " << b(s.reduceMotion) << '\n';
     out << "coordinates = " << b(s.showCoordinates) << '\n';
     out << "legal_moves = " << b(s.showLegalMoves) << '\n';
     out << "last_move = " << b(s.highlightLastMove) << '\n';
@@ -97,6 +98,7 @@ AppSettings parseSettings(std::string_view text) {
         else if (key == "board") s.boardStyle = value;
         else if (key == "pieces" && !value.empty()) s.pieceSet = value;
         else if (key == "ui_scale") parseScale(value, s.uiScale);
+        else if (key == "reduce_motion") parseBool(value, s.reduceMotion);
         else if (key == "coordinates") parseBool(value, s.showCoordinates);
         else if (key == "legal_moves") parseBool(value, s.showLegalMoves);
         else if (key == "last_move") parseBool(value, s.highlightLastMove);

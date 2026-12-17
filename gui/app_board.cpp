@@ -10,8 +10,6 @@
 
 namespace {
 
-constexpr float ANIMATION_SECONDS = 0.14f;
-
 // "4:59", or "0:12.3" in the last 20 seconds, or "1:02:03" for long clocks.
 std::string formatClockTime(int ms) {
     char buf[32];
@@ -24,8 +22,6 @@ std::string formatClockTime(int ms) {
     }
     return buf;
 }
-
-float easeOut(float t) { return 1 - (1 - t) * (1 - t) * (1 - t); }
 
 ImVec2 lerp(ImVec2 a, ImVec2 b, float t) { return ImVec2(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t); }
 
@@ -117,6 +113,20 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         for (int i = 6; i >= 1; --i) {
             draw->AddCircleFilled(c, sq * 0.09f * i, toU32(t.check, 0.18f), 32);
         }
+        // And once, as the check is given (when the piece lands), a ring that ripples out from it and fades.
+        const double now = ImGui::GetTime();
+        if (checkRipplePly_ != viewPly_ && !animation_) {
+            checkRipplePly_ = viewPly_;
+            checkRippleAt_ = now;
+        }
+        const float p = static_cast<float>(now - checkRippleAt_) / motion::SLOW;
+        if (motionOn() && p < 1) {
+            draw->AddCircle(c, sq * (0.45f + 0.5f * motion::easeOut(p)), toU32(t.check, 0.7f * (1 - p)), 48,
+                            std::max(1.5f, sq * 0.05f * (1 - p)));
+            animatedThisFrame_ = true;
+        }
+    } else {
+        checkRipplePly_ = -1;
     }
 
     // Hovered target square while dragging.
@@ -155,7 +165,7 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     std::optional<Animation> anim = animation_;
     float progress = 1;
     if (anim) {
-        progress = std::chrono::duration<float>(Clock::now() - anim->start).count() / ANIMATION_SECONDS;
+        progress = std::chrono::duration<float>(Clock::now() - anim->start).count() / motion::FAST;
         if (progress >= 1 || anim->ply != viewPly_) {
             animation_.reset();
             anim.reset();
@@ -174,7 +184,7 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         pieces_.draw(pieceSet(), draw, *piece, ImVec2(g.squareX(square), g.squareY(square)), sq, t, alpha);
     }
     if (anim) {
-        const float e = easeOut(progress);
+        const float e = motion::easeOut(progress);
         const auto slide = [&](Square from, Square to, Piece piece) {
             const ImVec2 a(g.squareX(from), g.squareY(from));
             const ImVec2 b(g.squareX(to), g.squareY(to));
@@ -506,7 +516,7 @@ void App::drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size) {
         const GameResult r = game_.status().result;
         target = r == GameResult::WhiteWins ? 100.0f : r == GameResult::BlackWins ? 0.0f : 50.0f;
     }
-    shown += (target - shown) * std::min(1.0f, ImGui::GetIO().DeltaTime * 8);
+    shown = motionOn() ? shown + (target - shown) * std::min(1.0f, ImGui::GetIO().DeltaTime * 8) : target;
     const float whiteShare = std::clamp(shown, 2.0f, 98.0f) / 100;
     const float whiteH = size.y * whiteShare;
     const ImVec2 p1(pos.x + size.x, pos.y + size.y);
@@ -542,10 +552,21 @@ void App::drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size) {
 
 void App::drawGameOverCard(const BoardGeometry& g) {
     const GameStatus status = game_.status();
-    if (!status.isOver() || gameOverDismissed_ || !live() || animation_) return;
+    if (!status.isOver() || gameOverDismissed_ || !live() || animation_) {
+        gameOverCardShown_ = false;
+        return;
+    }
     const Theme& t = theme();
+    // It pops up over the board: fading in, growing a little past full size and settling.
+    const double now = ImGui::GetTime();
+    if (!gameOverCardShown_) gameOverShownAt_ = now;
+    gameOverCardShown_ = true;
+    const motion::Pop pop = motion::pop(now - gameOverShownAt_, motionOn());
+    if (!pop.done()) animatedThisFrame_ = true;
+    const ImVec2 center(g.x + g.size / 2, g.y + g.size / 2);
     const float w = std::min(px(300), g.size * 0.8f);
-    ImGui::SetNextWindowPos(ImVec2(g.x + g.size / 2, g.y + g.size / 2), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, pop.alpha);
+    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(w, 0));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyle().Colors[ImGuiCol_PopupBg]);
     ImGui::PushStyleColor(ImGuiCol_Border, t.border);
@@ -581,10 +602,10 @@ void App::drawGameOverCard(const BoardGeometry& g) {
         if (ImGui::InvisibleButton("##dismiss", ImVec2(s, s))) gameOverDismissed_ = true;
         ImDrawList* d = ImGui::GetWindowDrawList();
         const ImVec2 c(p.x + s / 2, p.y + s / 2);
-        if (ImGui::IsItemHovered()) d->AddRectFilled(p, ImVec2(p.x + s, p.y + s), toU32(t.hover), px(4));
+        if (ImGui::IsItemHovered()) d->AddRectFilled(p, ImVec2(p.x + s, p.y + s), ImGui::GetColorU32(t.hover), px(4));
         const float k = s * 0.2f;
-        d->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), toU32(t.textMuted), px(1.5f));
-        d->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), toU32(t.textMuted), px(1.5f));
+        d->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), ImGui::GetColorU32(t.textMuted), px(1.5f));
+        d->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), ImGui::GetColorU32(t.textMuted), px(1.5f));
     }
     ImGui::TextColored(t.textMuted, "%s \xc2\xb7 %s", statusText().c_str(), resultToken(status).c_str());
     ImGui::Spacing();
@@ -601,5 +622,14 @@ void App::drawGameOverCard(const BoardGeometry& g) {
         view_ = View::Play;
         settings_.showSideBar = true;
     }
+    // ImGui can't scale a window, so scale what it drew, about the card's middle. Only the drawing grows: the buttons
+    // answer where they'll settle, which is never more than a few pixels away.
+    ImDrawList* drawn = ImGui::GetWindowDrawList();
     ImGui::End();
+    ImGui::PopStyleVar(); // Alpha
+    if (pop.scale != 1) {
+        for (ImDrawVert& v : drawn->VtxBuffer) {
+            v.pos = ImVec2(center.x + (v.pos.x - center.x) * pop.scale, center.y + (v.pos.y - center.y) * pop.scale);
+        }
+    }
 }
