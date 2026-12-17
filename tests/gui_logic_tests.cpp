@@ -133,6 +133,7 @@ TEST(gui_settings_round_trip) {
     s.boardStyle = "Green";
     s.pieceSet = "chessnut";
     s.uiScale = 1.25f;
+    s.reduceMotion = true;
     s.showCoordinates = false;
     s.showEvalBar = true;
     s.sound = false;
@@ -372,6 +373,17 @@ TEST(gui_glide_follows_layout_at_once_and_turns_mid_glide) {
     const GlideRect turned = glide.update(2, {200, 30, 50, 20}, 2.0 + motion::SLOW / 3);
     CHECK(turned == shown);
     CHECK(glide.update(2, {200, 30, 50, 20}, 3.0) == (GlideRect{200, 30, 50, 20}));
+}
+
+TEST(gui_glide_jumps_with_motion_off) {
+    Glide glide;
+    glide.update(0, {0, 0, 50, 20}, 0.0);
+    // A new choice part-way through a glide, with motion turned off: straight there.
+    glide.update(1, {100, 0, 50, 20}, 1.0);
+    CHECK(glide.update(2, {200, 0, 50, 20}, 1.05, false) == (GlideRect{200, 0, 50, 20}));
+    CHECK(!glide.moving(1.05));
+    CHECK(!parseSettings("").reduceMotion);
+    CHECK(parseSettings("reduce_motion = yes\n").reduceMotion);
 }
 
 TEST(gui_hold_to_confirm_acts_once_after_the_full_hold) {

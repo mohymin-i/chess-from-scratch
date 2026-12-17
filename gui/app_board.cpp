@@ -502,7 +502,7 @@ void App::drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size) {
         const GameResult r = game_.status().result;
         target = r == GameResult::WhiteWins ? 100.0f : r == GameResult::BlackWins ? 0.0f : 50.0f;
     }
-    shown += (target - shown) * std::min(1.0f, ImGui::GetIO().DeltaTime * 8);
+    shown = motionOn() ? shown + (target - shown) * std::min(1.0f, ImGui::GetIO().DeltaTime * 8) : target;
     const float whiteShare = std::clamp(shown, 2.0f, 98.0f) / 100;
     const float whiteH = size.y * whiteShare;
     const ImVec2 p1(pos.x + size.x, pos.y + size.y);

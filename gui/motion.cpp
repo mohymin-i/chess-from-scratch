@@ -35,9 +35,9 @@ GlideRect Glide::at(double now) const {
             std::max(0.0f, mix(from_.h, to_.h))};
 }
 
-GlideRect Glide::update(int option, GlideRect target, double now) {
-    if (!placed_) {
-        // The first frame: appear in place rather than flying in from a corner.
+GlideRect Glide::update(int option, GlideRect target, double now, bool animate) {
+    if (!placed_ || !animate) {
+        // The first frame appears in place rather than flying in from a corner; without motion, every frame does.
         placed_ = true;
         option_ = option;
         from_ = to_ = target;

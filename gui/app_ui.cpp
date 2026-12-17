@@ -296,7 +296,7 @@ bool App::chipRow(const char* id, const char* const* labels, int count, int& sel
         const Chip& c = chips[selected];
         const GlideRect target{c.min.x - origin.x, c.min.y - origin.y, c.max.x - c.min.x, c.max.y - c.min.y};
         const double now = ImGui::GetTime();
-        const GlideRect r = glide.update(selected, target, now);
+        const GlideRect r = glide.update(selected, target, now, motionOn());
         if (glide.moving(now)) animatedThisFrame_ = true;
         const ImVec2 p0(origin.x + r.x, origin.y + r.y);
         const ImVec2 p1(p0.x + r.w, p0.y + r.h);
@@ -882,6 +882,10 @@ void App::drawReviewView() {
 
 void App::drawSettingsView() {
     const Theme& t = theme();
+    const auto toggle = [&](const char* label, bool& value, const char* help = nullptr) {
+        if (ImGui::Checkbox(label, &value)) saveSettings();
+        if (help && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", help);
+    };
     if (sectionHeader("APPEARANCE")) {
         ImGui::TextColored(t.textMuted, "Color theme");
         ImGui::SetNextItemWidth(-1);
@@ -934,17 +938,19 @@ void App::drawSettingsView() {
             styleDirty_ = true;
             saveSettings();
         }
+        toggle("Reduce motion", settings_.reduceMotion,
+               "Highlights jump instead of gliding and pieces don't slide. Progress, such as a button filling while "
+               "it's held, still shows.");
         ImGui::Spacing();
     }
-    const auto toggle = [&](const char* label, bool& value, const char* help = nullptr) {
-        if (ImGui::Checkbox(label, &value)) saveSettings();
-        if (help && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", help);
-    };
     if (sectionHeader("BOARD")) {
         toggle("Coordinates", settings_.showCoordinates);
         toggle("Legal move dots", settings_.showLegalMoves);
         toggle("Highlight the last move", settings_.highlightLastMove);
-        toggle("Animate moves", settings_.animateMoves);
+        ImGui::BeginDisabled(settings_.reduceMotion);
+        toggle("Animate moves", settings_.animateMoves,
+               settings_.reduceMotion ? "Off while Reduce motion is on" : nullptr);
+        ImGui::EndDisabled();
         ImGui::Spacing();
     }
     if (sectionHeader("PLAY")) {

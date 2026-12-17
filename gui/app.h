@@ -176,6 +176,9 @@ private:
     ImVec4 lightSquareColor() const;
     ImVec4 darkSquareColor() const;
     float px(float logical) const { return logical * scale_; }
+    // Interface animations, off with the "Reduce motion" setting. Progress meters show either way.
+    bool motionOn() const { return !settings_.reduceMotion; }
+    bool animateMoves() const { return settings_.animateMoves && motionOn(); }
     void notify(std::string text, ImVec4 color);
     void saveSettings();
 

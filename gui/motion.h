@@ -3,6 +3,7 @@
 // it on every platform.
 //
 // Motion only decorates a change: what the player chose takes effect at once, and nothing waits for an animation.
+// So turning it off (the "Reduce motion" setting) is always safe: every animation can jump straight to its end.
 #ifndef CHESS_FROM_SCRATCH_MOTION_H
 #define CHESS_FROM_SCRATCH_MOTION_H
 
@@ -35,8 +36,9 @@ struct GlideRect {
 // follows straight away.
 class Glide {
 public:
-    // Where to draw the highlight at time `now` (seconds) for `option`, whose own rectangle is `target`.
-    GlideRect update(int option, GlideRect target, double now);
+    // Where to draw the highlight at time `now` (seconds) for `option`, whose own rectangle is `target`. With
+    // `animate` false it jumps there.
+    GlideRect update(int option, GlideRect target, double now, bool animate = true);
     // Still on its way: keep drawing frames.
     bool moving(double now) const;
 
