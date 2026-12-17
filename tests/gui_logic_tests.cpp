@@ -356,6 +356,14 @@ TEST(gui_entrance_fades_in_and_settles_into_place) {
     CHECK(motion::entrance(motion::FAST + 0.001, false).done());
 }
 
+TEST(gui_shimmer_sweeps_across_and_starts_again) {
+    CHECK_EQ(motion::shimmer(0.0), 0.0f);
+    CHECK(std::abs(motion::shimmer(motion::SHIMMER / 2) - 0.5f) < 1e-5f);
+    CHECK(motion::shimmer(motion::SHIMMER * 0.99) > 0.98f);
+    CHECK(motion::shimmer(motion::SHIMMER * 1.01) < 0.02f); // round again
+    CHECK(motion::shimmer(12345.678) >= 0 && motion::shimmer(12345.678) < 1);
+}
+
 TEST(gui_pop_grows_past_full_size_and_settles) {
     const motion::Pop start = motion::pop(0.0);
     CHECK_EQ(start.alpha, 0.0f);

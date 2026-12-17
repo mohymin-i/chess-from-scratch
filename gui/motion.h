@@ -13,6 +13,7 @@ namespace motion {
 constexpr float FAST = 0.14f;   // small changes: a piece sliding, a fill emptying
 constexpr float NORMAL = 0.22f;
 constexpr float SLOW = 0.38f;   // things that travel and settle: a highlight gliding to a new choice
+constexpr float SHIMMER = 1.2f; // one sweep of the sheen across a loading placeholder, over and over
 
 // Easings map progress from 0 to 1 onto how far along the motion looks.
 // Quick start, gentle stop: for things appearing, fading or sliding.
@@ -38,6 +39,9 @@ struct Pop {
     bool done() const { return alpha >= 1 && scale == 1; }
 };
 Pop pop(double age, bool animate = true);
+
+// How far across the loading sheen is at `now`, from 0 to 1, starting again every SHIMMER seconds.
+float shimmer(double now);
 
 } // namespace motion
 

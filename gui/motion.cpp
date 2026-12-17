@@ -1,6 +1,7 @@
 #include "motion.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace motion {
 
@@ -28,6 +29,11 @@ motion::Entrance motion::entrance(double age, bool animate) {
 motion::Pop motion::pop(double age, bool animate) {
     const float a = static_cast<float>(age);
     return {easeOut(a / FAST), animate ? 0.9f + 0.1f * spring(a / SLOW) : 1.0f};
+}
+
+float motion::shimmer(double now) {
+    const double phase = std::fmod(now, static_cast<double>(SHIMMER)) / SHIMMER;
+    return static_cast<float>(phase < 0 ? phase + 1 : phase);
 }
 
 // ---- Glide ----

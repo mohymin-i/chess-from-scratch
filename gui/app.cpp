@@ -484,6 +484,7 @@ void App::pollWorkers() {
     if (auto r = reviewWorker_.poll()) {
         if (r->second == gameKey()) {
             review_ = std::move(r->first);
+            reviewShownAt_ = ImGui::GetTime();
             reviewKey_ = r->second;
             int problems = 0;
             for (const MoveAnalysis& m : review_->moves) {

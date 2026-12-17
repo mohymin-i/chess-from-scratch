@@ -222,6 +222,9 @@ private:
     // A row of chips with one chosen, like a segmented control: the chosen chip's highlight glides to the one
     // pressed. Wraps onto more lines when the chips don't fit. True when the choice changed.
     bool chipRow(const char* id, const char* const* labels, int count, int& selected, Glide& glide);
+    // A placeholder for a value still loading: a rounded line `w` wide, laid out like a line of text in the current
+    // font (or `lineH` tall). With motion on, a soft sheen at screen x `sheen` passes over it.
+    void skeletonLine(float w, float sheen, float lineH = 0);
     // Dear ImGui's checkbox, except that the tick springs in when ticked. True when it was clicked.
     bool checkbox(const char* label, bool& value);
     // A button for what can't be undone: true once it has been held down for a moment, filling up as it's held.
@@ -290,6 +293,7 @@ private:
     std::uint64_t analysisKey_ = 0;
     ReviewWorker reviewWorker_;
     std::optional<GameAnalysis> review_;
+    double reviewShownAt_ = -1e9; // ImGui time the latest review arrived, as its results fade up
     std::uint64_t reviewKey_ = 0;
 
     View view_ = View::Play;

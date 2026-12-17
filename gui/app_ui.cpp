@@ -319,6 +319,29 @@ bool App::chipRow(const char* id, const char* const* labels, int count, int& sel
     return changed;
 }
 
+void App::skeletonLine(float w, float sheen, float lineH) {
+    const Theme& t = theme();
+    const float textH = ImGui::GetTextLineHeight();
+    const float h = lineH > 0 ? lineH : textH;
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    ImGui::Dummy(ImVec2(w, h));
+    // As tall as lowercase letters, in the middle of the line, with ragged widths given by the caller.
+    const float barH = std::round(textH * 0.5f);
+    const ImVec2 p0(pos.x, std::round(pos.y + (h - barH) / 2));
+    const ImVec2 p1(pos.x + w, p0.y + barH);
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    d->AddRectFilled(p0, p1, ImGui::GetColorU32(withAlpha(t.text, t.dark ? 0.09f : 0.08f)), px(3));
+    if (!motionOn()) return;
+    const float band = px(70);
+    if (sheen + band < p0.x || sheen - band > p1.x) return;
+    const ImU32 clear = ImGui::GetColorU32(withAlpha(t.text, 0));
+    const ImU32 lit = ImGui::GetColorU32(withAlpha(t.text, t.dark ? 0.09f : 0.07f));
+    d->PushClipRect(p0, p1, true);
+    d->AddRectFilledMultiColor(ImVec2(sheen - band, p0.y), ImVec2(sheen, p1.y), clear, lit, lit, clear);
+    d->AddRectFilledMultiColor(ImVec2(sheen, p0.y), ImVec2(sheen + band, p1.y), lit, clear, clear, lit);
+    d->PopClipRect();
+}
+
 bool App::checkbox(const char* label, bool& value) {
     const Theme& t = theme();
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -846,19 +869,17 @@ void App::drawPlayView() {
 
 void App::drawReviewView() {
     const Theme& t = theme();
-    if (reviewWorker_.busy()) {
-        const int total = std::max(1, reviewWorker_.total());
-        ImGui::TextUnformatted("Analyzing the game...");
-        ImGui::PushStyleColor(ImGuiCol_PlotHistogram, t.accent);
-        char overlay[64];
-        std::snprintf(overlay, sizeof overlay, "%d / %d moves", reviewWorker_.done(), total);
-        ImGui::ProgressBar(static_cast<float>(reviewWorker_.done()) / total, ImVec2(-1, px(6)), "");
-        ImGui::PopStyleColor();
-        ImGui::TextColored(t.textMuted, "%s", overlay);
-        if (ImGui::Button("Cancel")) reviewWorker_.cancel();
-        return;
-    }
-    if (!review_) {
+    // While a review runs, the results' layout is already there, with what's known filled in (names, row labels) and
+    // a shimmering placeholder for each number still to come, so nothing moves when the numbers arrive. They then
+    // fade up over where the placeholders were.
+    const bool loading = reviewWorker_.busy();
+    const double now = ImGui::GetTime();
+    const float band = px(70);
+    const float sheen = ImGui::GetWindowPos().x - band + (ImGui::GetWindowWidth() + 2 * band) * motion::shimmer(now);
+    const motion::Entrance in = loading ? motion::Entrance{} : motion::entrance(now - reviewShownAt_, motionOn());
+    if (!in.done()) animatedThisFrame_ = true;
+    const float rise = in.offset * px(6);
+    if (!loading && !review_) {
         ImGui::PushTextWrapPos(0);
         ImGui::TextColored(t.textMuted,
                            "A review goes through every move with the engine: what it would have played, how much "
@@ -870,11 +891,15 @@ void App::drawReviewView() {
         if (primaryButton("Review game", ImVec2(-1, px(32)))) startReview();
         ImGui::EndDisabled();
     } else {
+        ImGui::PushStyleVar(ImGuiStyleVar_Alpha, ImGui::GetStyle().Alpha * in.alpha);
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + rise);
+        const PlayerSummary placeholder;
+        const auto summary = [&](Color c) -> const PlayerSummary& { return loading ? placeholder : review_->player(c); };
         // Accuracy cards side by side.
         const float w = (ImGui::GetContentRegionAvail().x - px(8)) / 2;
         for (int c = 0; c < 2; ++c) {
             if (c) ImGui::SameLine(0, px(8));
-            const PlayerSummary& s = review_->player(static_cast<Color>(c));
+            const PlayerSummary& s = summary(static_cast<Color>(c));
             ImGui::PushID(c);
             ImGui::PushStyleColor(ImGuiCol_ChildBg, t.dark ? withAlpha(t.text, 0.04f) : withAlpha(t.text, 0.03f));
             ImGui::PushStyleColor(ImGuiCol_Border, t.border);
@@ -882,7 +907,11 @@ void App::drawReviewView() {
             ImGui::BeginChild("##card", ImVec2(w, px(78)), ImGuiChildFlags_Borders);
             ImGui::TextColored(t.textMuted, "%s", playerName(static_cast<Color>(c)).c_str());
             ImGui::PushFont(nullptr, 26.0f);
-            ImGui::Text("%.1f", s.accuracy);
+            if (loading) {
+                skeletonLine(ImGui::CalcTextSize("00.0").x, sheen);
+            } else {
+                ImGui::Text("%.1f", s.accuracy);
+            }
             ImGui::PopFont();
             ImGui::TextColored(t.textMuted, "accuracy");
             ImGui::EndChild();
@@ -899,20 +928,29 @@ void App::drawReviewView() {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
                 ImGui::TextColored(color, "%s", label);
-                ImGui::TableNextColumn();
-                ImGui::Text("%d", white);
-                ImGui::TableNextColumn();
-                ImGui::Text("%d", black);
+                for (const int n : {white, black}) {
+                    ImGui::TableNextColumn();
+                    if (loading) {
+                        skeletonLine(ImGui::CalcTextSize("00").x, sheen);
+                    } else {
+                        ImGui::Text("%d", n);
+                    }
+                }
             };
-            row("Inaccuracies", review_->white.inaccuracies, review_->black.inaccuracies, t.info);
-            row("Mistakes", review_->white.mistakes, review_->black.mistakes, t.warning);
-            row("Blunders", review_->white.blunders, review_->black.blunders, t.danger);
-            row("Avg. loss (cp)", review_->white.averageCentipawnLoss, review_->black.averageCentipawnLoss,
-                t.textMuted);
+            const PlayerSummary& white = summary(Color::White);
+            const PlayerSummary& black = summary(Color::Black);
+            row("Inaccuracies", white.inaccuracies, black.inaccuracies, t.info);
+            row("Mistakes", white.mistakes, black.mistakes, t.warning);
+            row("Blunders", white.blunders, black.blunders, t.danger);
+            row("Avg. loss (cp)", white.averageCentipawnLoss, black.averageCentipawnLoss, t.textMuted);
             ImGui::EndTable();
         }
         ImGui::Spacing();
-        if (sectionHeader("KEY MOMENTS")) {
+        const bool momentsOpen = sectionHeader("KEY MOMENTS");
+        if (momentsOpen && loading) {
+            const float h = ImGui::GetTextLineHeight() + px(4);
+            for (const float f : {0.72f, 0.55f, 0.64f}) skeletonLine(ImGui::GetContentRegionAvail().x * f, sheen, h);
+        } else if (momentsOpen) {
             bool any = false;
             for (int i = 0; i < static_cast<int>(review_->moves.size()); ++i) {
                 const MoveAnalysis& m = review_->moves[i];
@@ -937,7 +975,18 @@ void App::drawReviewView() {
             if (!any) ImGui::TextColored(t.success, "No mistakes or blunders. Clean game!");
         }
         ImGui::Spacing();
-        if (ImGui::Button("Review again")) startReview();
+        if (loading) {
+            const int total = std::max(1, reviewWorker_.total());
+            ImGui::TextColored(t.textMuted, "Analyzing the game: %d / %d moves", reviewWorker_.done(), total);
+            ImGui::PushStyleColor(ImGuiCol_PlotHistogram, t.accent);
+            ImGui::ProgressBar(static_cast<float>(reviewWorker_.done()) / total, ImVec2(-1, px(6)), "");
+            ImGui::PopStyleColor();
+            if (ImGui::Button("Cancel")) reviewWorker_.cancel();
+        } else if (ImGui::Button("Review again")) {
+            startReview();
+        }
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() - rise);
+        ImGui::PopStyleVar(); // Alpha
     }
     ImGui::Spacing();
     if (sectionHeader("ANALYSIS")) {
