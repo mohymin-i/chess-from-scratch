@@ -214,6 +214,9 @@ private:
     // A row of chips with one chosen, like a segmented control: the chosen chip's highlight glides to the one
     // pressed. Wraps onto more lines when the chips don't fit. True when the choice changed.
     bool chipRow(const char* id, const char* const* labels, int count, int& selected, Glide& glide);
+    // A button for what can't be undone: true once it has been held down for a moment, filling up as it's held.
+    // Letting go early shows `hint` ("Hold to resign"), which is also its tooltip.
+    bool holdButton(const char* label, const char* hint, HoldToConfirm& hold);
     void sideBarTitle(const char* title);
 
     // ---- State ----
@@ -283,6 +286,8 @@ private:
     int newGameClock_ = 0;
     Glide newGameColorGlide_;
     Glide newGameClockGlide_;
+    HoldToConfirm resignHold_;
+    HoldToConfirm restoreDefaultsHold_;
     bool animatedThisFrame_ = false; // a widget drew a step of its motion, so the next frame comes straight away
 
     bool paletteOpen_ = false;

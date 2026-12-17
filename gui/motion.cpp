@@ -54,3 +54,53 @@ GlideRect Glide::update(int option, GlideRect target, double now) {
 }
 
 bool Glide::moving(double now) const { return placed_ && progress(now) < 1; }
+
+// ---- HoldToConfirm ----
+
+bool HoldToConfirm::update(bool held, double now) {
+    // Frames keep coming while a button is held. A long gap means it was off screen (say the game ended under the
+    // player's finger and the button went away), so a press from then is forgotten rather than counted as let go.
+    constexpr double GAP_SECONDS = 0.5;
+    if (pressed_ && now - lastUpdate_ > GAP_SECONDS) pressed_ = false;
+    lastUpdate_ = now;
+
+    if (held) {
+        if (!pressed_) {
+            pressed_ = true;
+            confirmed_ = false;
+            pressStart_ = now;
+            hintUntil_ = -1e9;
+        }
+        heldUntil_ = now;
+        if (!confirmed_ && now - pressStart_ >= HOLD_SECONDS) {
+            confirmed_ = true;
+            return true;
+        }
+        return false;
+    }
+    if (pressed_) {
+        pressed_ = false;
+        if (confirmed_) {
+            releasedFill_ = 0; // it acted: the fill just clears
+        } else {
+            releasedFill_ = std::clamp(static_cast<float>((heldUntil_ - pressStart_) / HOLD_SECONDS), 0.0f, 1.0f);
+            releasedAt_ = now;
+            hintUntil_ = now + HINT_SECONDS;
+        }
+    }
+    return false;
+}
+
+float HoldToConfirm::fill(double now) const {
+    if (pressed_) {
+        if (confirmed_) return 1;
+        return std::clamp(static_cast<float>((now - pressStart_) / HOLD_SECONDS), 0.0f, 1.0f);
+    }
+    const float t = static_cast<float>((now - releasedAt_) / motion::FAST);
+    if (t >= 1) return 0;
+    return releasedFill_ * (1 - motion::easeOut(t));
+}
+
+bool HoldToConfirm::animating(double now) const {
+    return pressed_ ? !confirmed_ : fill(now) > 0;
+}

@@ -323,7 +323,7 @@ TEST(gui_settings_bool_variants_and_bounds) {
     CHECK(!settingsPath().empty() || std::getenv("HOME") == nullptr);
 }
 
-// ---- Motion: easings and the gliding highlight ----
+// ---- Motion: easings, the gliding highlight and hold to confirm ----
 
 TEST(gui_easings_start_and_end_in_place) {
     CHECK_EQ(motion::easeOut(0), 0.0f);
@@ -372,4 +372,67 @@ TEST(gui_glide_follows_layout_at_once_and_turns_mid_glide) {
     const GlideRect turned = glide.update(2, {200, 30, 50, 20}, 2.0 + motion::SLOW / 3);
     CHECK(turned == shown);
     CHECK(glide.update(2, {200, 30, 50, 20}, 3.0) == (GlideRect{200, 30, 50, 20}));
+}
+
+TEST(gui_hold_to_confirm_acts_once_after_the_full_hold) {
+    HoldToConfirm hold;
+    const double hold_s = HoldToConfirm::HOLD_SECONDS;
+    CHECK(!hold.update(false, 0.0));
+    CHECK_EQ(hold.fill(0.0), 0.0f);
+    double t = 1.0;
+    CHECK(!hold.update(true, t));
+    bool acted = false;
+    int times = 0;
+    for (; t < 1.0 + hold_s + 0.5; t += 0.016) {
+        if (hold.update(true, t)) {
+            acted = true;
+            ++times;
+            CHECK(t >= 1.0 + hold_s);
+        }
+        CHECK(hold.fill(t) <= 1.0f);
+    }
+    CHECK(acted);
+    CHECK_EQ(times, 1); // holding on doesn't act again
+    CHECK_EQ(hold.fill(t), 1.0f);
+    CHECK(!hold.update(false, t));
+    CHECK_EQ(hold.fill(t), 0.0f);  // after acting the fill just clears
+    CHECK(!hold.hintVisible(t));   // and there's nothing to explain
+    CHECK(!hold.animating(t));
+}
+
+TEST(gui_hold_to_confirm_early_release_explains_and_empties) {
+    HoldToConfirm hold;
+    double t = 5.0;
+    hold.update(true, t);
+    for (int i = 0; i < 10; ++i) CHECK(!hold.update(true, t += 0.016));
+    const float before = hold.fill(t);
+    CHECK(before > 0 && before < 1);
+    CHECK(!hold.update(false, t + 0.016)); // let go early: nothing happens
+    CHECK(hold.hintVisible(t + 0.016));
+    CHECK(hold.animating(t + 0.02));
+    CHECK(hold.fill(t + 0.02) < before); // emptying
+    const double emptied = t + 0.016 + motion::FAST + 0.001;
+    CHECK_EQ(hold.fill(emptied), 0.0f);
+    CHECK(!hold.animating(emptied));
+    CHECK(hold.hintVisible(t + 1.5));
+    CHECK(!hold.hintVisible(t + 0.016 + HoldToConfirm::HINT_SECONDS + 0.001));
+    // Pressing again starts a fresh hold and hides the hint.
+    hold.update(false, t + 1.0);
+    CHECK(!hold.update(true, t + 1.1));
+    CHECK(!hold.hintVisible(t + 1.1));
+    CHECK_EQ(hold.fill(t + 1.1), 0.0f);
+}
+
+TEST(gui_hold_to_confirm_forgets_a_press_while_off_screen) {
+    HoldToConfirm hold;
+    hold.update(true, 0.0);
+    hold.update(true, 0.3);
+    // No frames for the button for a while (it was hidden), then it's back and not held: no hint, no fill.
+    CHECK(!hold.update(false, 10.0));
+    CHECK(!hold.hintVisible(10.0));
+    CHECK_EQ(hold.fill(10.0), 0.0f);
+    // A frame gap mid-press doesn't count towards the hold either.
+    hold.update(true, 20.0);
+    CHECK(!hold.update(true, 21.0));
+    CHECK(hold.fill(21.0) < 0.1f);
 }

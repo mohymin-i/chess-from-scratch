@@ -314,6 +314,44 @@ bool App::chipRow(const char* id, const char* const* labels, int count, int& sel
     return changed;
 }
 
+bool App::holdButton(const char* label, const char* hint, HoldToConfirm& hold) {
+    const Theme& t = theme();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const ImVec2 ts = ImGui::CalcTextSize(label);
+    ImGui::InvisibleButton(label, ImVec2(ts.x + style.FramePadding.x * 2, ImGui::GetFrameHeight()));
+    const ImVec2 p0 = ImGui::GetItemRectMin();
+    const ImVec2 p1 = ImGui::GetItemRectMax();
+    const bool hovered = ImGui::IsItemHovered();
+    // Sliding off the button lets go of it, as lifting the finger would.
+    const bool held = ImGui::IsItemActive() && hovered;
+    const double now = ImGui::GetTime();
+    const bool confirmed = hold.update(held, now);
+    if (hold.animating(now)) animatedThisFrame_ = true;
+
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const float rounding = style.FrameRounding;
+    const float fill = hold.fill(now);
+    d->AddRectFilled(p0, p1, toU32(hovered ? t.secondaryButtonHover : t.secondaryButton), rounding);
+    if (fill > 0) {
+        // The whole rounded button in the danger color, cut off where the fill has reached, so its corners stay round.
+        d->PushClipRect(p0, ImVec2(p0.x + (p1.x - p0.x) * fill, p1.y), true);
+        d->AddRectFilled(p0, p1, toU32(t.danger, 0.4f), rounding);
+        d->PopClipRect();
+    }
+    if (style.FrameBorderSize > 0) {
+        d->AddRect(p0, p1, toU32(fill > 0 ? t.danger : t.border), rounding, 0, style.FrameBorderSize);
+    }
+    d->AddText(ImVec2(std::round((p0.x + p1.x - ts.x) / 2), std::round((p0.y + p1.y - ts.y) / 2)), toU32(t.text),
+               label);
+
+    // Under the button rather than at the mouse, so it reads as the button's own message.
+    if (hold.hintVisible(now) || (!ImGui::IsItemActive() && ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))) {
+        ImGui::SetNextWindowPos(ImVec2(p0.x, p1.y + px(6)));
+        ImGui::SetTooltip("%s", hint);
+    }
+    return confirmed;
+}
+
 bool App::sectionHeader(const char* label, bool defaultOpen) {
     const Theme& t = theme();
     ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
@@ -726,9 +764,11 @@ void App::drawPlayView() {
         ImGui::SameLine();
         if (s.isOver()) {
             if (ImGui::Button("Rematch")) rematch();
-        } else if (ImGui::Button("Resign")) {
-            if (settings_.confirmResign) resignConfirm_ = true;
-            else resign();
+        } else {
+            // Holding the button takes the place of "Are you sure?" here; the menu and the command palette still ask.
+            const bool resignNow = settings_.confirmResign ? holdButton("Resign", "Hold to resign", resignHold_)
+                                                           : ImGui::Button("Resign");
+            if (resignNow) resign();
         }
         ImGui::SameLine();
         if (ImGui::Button("Flip")) flipped_ = !flipped_;
@@ -919,7 +959,8 @@ void App::drawSettingsView() {
         }
         toggle("Bots move instantly", settings_.instantBotMoves,
                "Otherwise weaker bots pause briefly, as a person would");
-        toggle("Ask before resigning", settings_.confirmResign);
+        toggle("Ask before resigning", settings_.confirmResign,
+               "The side bar's Resign button must be held down; the menu and the command palette ask first");
         bool eval = settings_.showEvalBar;
         if (ImGui::Checkbox("Evaluation bar", &eval)) toggleEvalBar();
         ImGui::Spacing();
@@ -944,7 +985,7 @@ void App::drawSettingsView() {
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
     }
-    if (ImGui::Button("Restore default settings")) {
+    if (holdButton("Restore default settings", "Hold to restore the default settings", restoreDefaultsHold_)) {
         const int w = settings_.windowWidth;
         const int h = settings_.windowHeight;
         settings_ = AppSettings{};

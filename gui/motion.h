@@ -51,4 +51,32 @@ private:
     double start_ = 0;
 };
 
+// Hold to confirm, for actions that can't be undone: the action happens only once the button has been held for
+// HOLD_SECONDS, which a timer decides, not the fill animation. Letting go (or sliding off the button) before then
+// does nothing except empty the fill and show a hint saying the button must be held.
+class HoldToConfirm {
+public:
+    static constexpr double HOLD_SECONDS = 0.8;
+    static constexpr double HINT_SECONDS = 2.0;
+
+    // Call once a frame with whether the button is pressed right now. True on the one frame the hold completes;
+    // holding on afterwards doesn't act again.
+    bool update(bool held, double now);
+    // How full the button is, from 0 to 1: rising steadily while held, emptying quickly after an early release.
+    float fill(double now) const;
+    bool hintVisible(double now) const { return now < hintUntil_; }
+    // The fill is still moving: keep drawing frames.
+    bool animating(double now) const;
+
+private:
+    bool pressed_ = false;
+    bool confirmed_ = false;   // this press already acted
+    double pressStart_ = 0;
+    double heldUntil_ = 0;     // the last frame it was held
+    double lastUpdate_ = -1e9;
+    float releasedFill_ = 0;   // how full it was when let go early
+    double releasedAt_ = -1e9;
+    double hintUntil_ = -1e9;
+};
+
 #endif // CHESS_FROM_SCRATCH_MOTION_H
