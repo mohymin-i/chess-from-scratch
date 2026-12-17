@@ -167,6 +167,19 @@ TEST(gui_settings_survive_bad_files) {
     CHECK_EQ(parseSettings(serializeSettings(sneaky)).theme, AppSettings{}.theme);
 }
 
+TEST(gui_settings_move_the_old_default_theme) {
+    // Before version 2 the default theme was GitHub Dark, and every file stored it. Such a file gets the new default
+    // once; a newer file, or an older one with another theme, keeps what it says.
+    CHECK_EQ(parseSettings("theme = GitHub Dark\nvolume = 40\n").theme, AppSettings{}.theme);
+    CHECK_EQ(parseSettings("theme = GitHub Dark\nvolume = 40\n").volume, 40);
+    CHECK_EQ(parseSettings("version = 2\ntheme = GitHub Dark\n").theme, std::string("GitHub Dark"));
+    CHECK_EQ(parseSettings("theme = VS Code Light+\n").theme, std::string("VS Code Light+"));
+    AppSettings chosen;
+    chosen.theme = "GitHub Dark";
+    CHECK_EQ(parseSettings(serializeSettings(chosen)).theme, std::string("GitHub Dark"));
+    CHECK(AppSettings{}.theme != "GitHub Dark");
+}
+
 TEST(gui_sounds_are_clean) {
     // Every effect has sound in it, stays in range (no clipping), and starts and ends in silence (no clicks).
     for (const int rate : {22050, 44100, 48000}) {

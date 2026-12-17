@@ -8,6 +8,10 @@
 
 namespace {
 
+// Written as "version" in the file; bumped when the meaning of a stored value changes.
+//   2: the default theme became Sea Green (it was GitHub Dark).
+constexpr int SETTINGS_VERSION = 2;
+
 std::string_view trim(std::string_view s) {
     while (!s.empty() && (s.front() == ' ' || s.front() == '\t')) s.remove_prefix(1);
     while (!s.empty() && (s.back() == ' ' || s.back() == '\t' || s.back() == '\r')) s.remove_suffix(1);
@@ -53,6 +57,7 @@ std::string serializeSettings(const AppSettings& s) {
     std::ostringstream out;
     const auto b = [](bool v) { return v ? "true" : "false"; };
     out << "# Chess from Scratch settings. Delete this file to restore the defaults.\n";
+    out << "version = " << SETTINGS_VERSION << '\n';
     out << "theme = " << oneLine(s.theme) << '\n';
     out << "board = " << oneLine(s.boardStyle) << '\n';
     out << "pieces = " << oneLine(s.pieceSet) << '\n';
@@ -83,6 +88,7 @@ std::string serializeSettings(const AppSettings& s) {
 
 AppSettings parseSettings(std::string_view text) {
     AppSettings s;
+    int version = 1; // files from before the key was written
     while (!text.empty()) {
         const std::size_t eol = text.find('\n');
         std::string_view line = text.substr(0, eol);
@@ -94,7 +100,8 @@ AppSettings parseSettings(std::string_view text) {
         const std::string_view key = trim(line.substr(0, eq));
         const std::string_view value = trim(line.substr(eq + 1));
 
-        if (key == "theme") s.theme = value;
+        if (key == "version") parseInt(value, version, 1, SETTINGS_VERSION);
+        else if (key == "theme") s.theme = value;
         else if (key == "board") s.boardStyle = value;
         else if (key == "pieces" && !value.empty()) s.pieceSet = value;
         else if (key == "ui_scale") parseScale(value, s.uiScale);
@@ -120,6 +127,9 @@ AppSettings parseSettings(std::string_view text) {
         else if (key == "window_width") parseInt(value, s.windowWidth, 640, 10000);
         else if (key == "window_height") parseInt(value, s.windowHeight, 480, 10000);
     }
+    // Every save wrote the theme, so an older file says "GitHub Dark" whether it was chosen or only the default
+    // then. Taking it as the default moves everyone to the new one once; a version 2 file keeps GitHub Dark.
+    if (version < 2 && s.theme == "GitHub Dark") s.theme = AppSettings{}.theme;
     return s;
 }
 

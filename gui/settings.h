@@ -10,7 +10,7 @@
 
 struct AppSettings {
     // Look.
-    std::string theme = "GitHub Dark";
+    std::string theme = "Sea Green";
     std::string boardStyle = "Theme"; // "Theme" uses the theme's own board colors
     std::string pieceSet = "builtin"; // a piece set's id: its folder name
     float uiScale = 1.0f;             // on top of the display's own scale, 0.75 to 2

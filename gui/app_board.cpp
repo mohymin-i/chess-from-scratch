@@ -107,11 +107,13 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         tint(premove_->to, withAlpha(t.danger, 0.55f));
     }
     if (inCheck(board)) {
-        // A soft glow under the king in check.
+        // A soft glow under the king in check, or its square filled.
         const Square k = kingSquare(board, board.sideToMove());
         const ImVec2 c(g.squareX(k) + sq / 2, g.squareY(k) + sq / 2);
-        for (int i = 6; i >= 1; --i) {
-            draw->AddCircleFilled(c, sq * 0.09f * i, toU32(t.check, 0.18f), 32);
+        if (t.softCheck) {
+            for (int i = 6; i >= 1; --i) draw->AddCircleFilled(c, sq * 0.09f * i, toU32(t.check, 0.18f), 32);
+        } else {
+            tint(k, t.check);
         }
         // And once, as the check is given (when the piece lands), a ring that ripples out from it and fades.
         const double now = ImGui::GetTime();
@@ -213,16 +215,15 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     }
 
     // Arrows and circles, drawn with the right mouse button.
-    const ImU32 arrowColor = toU32(withAlpha(t.success, 0.75f));
-    for (const Arrow& a : arrows_) drawArrow(draw, g, a, arrowColor);
+    for (const Arrow& a : arrows_) drawArrow(draw, g, a, toU32(t.arrow));
     if (arrowStart_ != NO_SQUARE && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
         const Square over = g.squareAt(mouse.x, mouse.y);
-        if (over != NO_SQUARE) drawArrow(draw, g, {arrowStart_, over}, toU32(withAlpha(t.success, 0.5f)));
+        if (over != NO_SQUARE) drawArrow(draw, g, {arrowStart_, over}, toU32(t.arrow, 0.67f));
     }
-    // The engine's best move as a blue arrow, when the evaluation is on (not on a finished game's final position).
+    // The engine's best move as an arrow, when the evaluation is on (not on a finished game's final position).
     if (settings_.showEvalBar && !(live() && game_.status().isOver())) {
         if (const auto info = analysisWorker_.latest(); info && info->key == analysisKey_ && !info->pv.empty()) {
-            drawArrow(draw, g, {info->pv[0].from(), info->pv[0].to()}, toU32(withAlpha(t.accent, 0.6f)));
+            drawArrow(draw, g, {info->pv[0].from(), info->pv[0].to()}, toU32(t.engineArrow));
         }
     }
 
@@ -480,7 +481,7 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
         ImVec4 bg = withAlpha(t.text, 0.06f);
         ImVec4 fg = t.textMuted;
         if (running) {
-            bg = low ? withAlpha(t.danger, 0.85f) : withAlpha(t.accent, 0.9f);
+            bg = low ? withAlpha(t.danger, 0.85f) : t.accentFill;
             fg = t.buttonText;
         } else if (low && ms > 0) {
             fg = t.danger;

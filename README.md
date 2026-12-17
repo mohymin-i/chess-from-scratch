@@ -24,8 +24,8 @@ The chess engine is in place, and the first version of the graphical app is play
 - **Export for analysis:** games, positions and comparison tables in the formats other chess software reads (see
   below).
 
-- **Desktop app:** a board in a VS Code style workbench, with GitHub and VS Code themes, light and dark (see
-  below).
+- **Desktop app:** a board in a VS Code style workbench, in its own Sea Green theme or GitHub's and VS Code's, light
+  and dark (see below).
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the full plan.
 
@@ -70,8 +70,12 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
 - The game in progress is saved after every move and comes back when the app reopens. Games save as PGN in the
   app's data folder and show in the Explorer view; PGN and FEN files can also be opened, dropped on the window or
   pasted.
-- Themes: GitHub Dark (the default), GitHub Light, VS Code Dark+ and VS Code Light+, with a choice of board colors
-  and an interface size setting. The evaluation bar is off by default so it never spoils a game.
+- Themes: Sea Green (the default), GitHub Dark, GitHub Light, VS Code Dark+ and VS Code Light+, with a choice of
+  board colors and an interface size setting. Sea Green follows the 60-30-10 rule: black backgrounds, sea green for
+  the board, the side bar and selections, and red for accents, with flat, square controls and letter-spaced labels.
+  Settings saved by an older version that still had the old default, GitHub Dark, move to Sea Green once. On Linux
+  the app uses Inter and JetBrains Mono when they're installed (`fonts-inter`, `fonts-jetbrains-mono` on Debian and
+  Ubuntu), and DejaVu otherwise. The evaluation bar is off by default so it never spoils a game.
 - Five piece sets: Classic (drawn in code), Celtic and Chessnut (SVG), and the DejaVu and Noto chess fonts. You can
   add your own as images, a sprite sheet or a chess font; see [docs/PIECE_SETS.md](docs/PIECE_SETS.md), which also
   lists the bundled sets' authors and licenses.

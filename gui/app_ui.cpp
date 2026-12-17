@@ -60,6 +60,30 @@ bool beginPane(const char* id, ImVec2 pos, ImVec2 size, const ImVec4& bg, ImVec2
     return open;
 }
 
+// ---- Labels in tracked capitals ----
+
+// Small capitals set with a little extra space between the letters ("tracking"), as modernist typography sets labels.
+// Dear ImGui has no letter spacing, so each character is drawn on its own, a UTF-8 sequence at a time.
+int utf8Length(const char* s) {
+    int n = 1;
+    while ((static_cast<unsigned char>(s[n]) & 0xC0) == 0x80) ++n;
+    return n;
+}
+
+float trackedWidth(const char* text, float tracking) {
+    float w = 0;
+    for (const char* s = text; *s; s += utf8Length(s)) w += ImGui::CalcTextSize(s, s + utf8Length(s)).x + tracking;
+    return w > 0 ? w - tracking : 0;
+}
+
+void addTracked(ImDrawList* d, ImVec2 at, ImU32 color, const char* text, float tracking) {
+    for (const char* s = text; *s; s += utf8Length(s)) {
+        const int n = utf8Length(s);
+        d->AddText(ImVec2(std::round(at.x), std::round(at.y)), color, s, s + n);
+        at.x += ImGui::CalcTextSize(s, s + n).x + tracking;
+    }
+}
+
 // ---- Icons, drawn as shapes so they need no icon font ----
 
 void iconFiles(ImDrawList* d, ImVec2 c, float s, ImU32 col) {
@@ -201,12 +225,16 @@ void App::rebuildStyle() {
     if (!uiFont_) {
         // System fonts, so nothing has to be bundled: the platform's interface font for text, its code font for
         // moves and PGN, and a symbol font merged into both for arrows and keyboard glyphs.
+        // On Linux, Inter and JetBrains Mono come first where they're installed (Debian and Ubuntu package them as
+        // fonts-inter and fonts-jetbrains-mono), for a cleaner look than DejaVu's.
         const char* uiFonts[] = {"/System/Library/Fonts/SFNS.ttf", "/System/Library/Fonts/Helvetica.ttc",
-                                 "C:\\Windows\\Fonts\\segoeui.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+                                 "C:\\Windows\\Fonts\\segoeui.ttf", "/usr/share/fonts/opentype/inter/Inter-Regular.otf",
+                                 "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
                                  "/usr/share/fonts/TTF/DejaVuSans.ttf",
                                  "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf"};
         const char* monoFonts[] = {"/System/Library/Fonts/SFNSMono.ttf", "/System/Library/Fonts/Menlo.ttc",
                                    "C:\\Windows\\Fonts\\consola.ttf",
+                                   "/usr/share/fonts/truetype/jetbrains-mono/JetBrainsMono-Regular.ttf",
                                    "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
                                    "/usr/share/fonts/TTF/DejaVuSansMono.ttf"};
         const char* symbolFonts[] = {"/System/Library/Fonts/Apple Symbols.ttf", "C:\\Windows\\Fonts\\seguisym.ttf",
@@ -330,15 +358,15 @@ bool App::chipRow(const char* id, const char* const* labels, int count, int& sel
     if (selected >= 0 && selected < count) {
         const Chip& c = chips[selected];
         const auto [p0, p1] = glideTo(glide, selected, origin, c.min, c.max);
-        // Opaque, so it covers the chips it passes over: the accent tint over the side bar, as a chosen chip had.
-        d->AddRectFilled(p0, p1, toU32(mix(t.sideBar, t.accent, c.hovered ? 0.30f : 0.22f)), rounding);
-        d->AddRect(p0, p1, toU32(t.accent), rounding, 0, std::max(border, 1.0f));
+        // Solid, like the chosen segment of a segmented control, so it covers the chips it passes over.
+        d->AddRectFilled(p0, p1, toU32(c.hovered ? mix(t.accentFill, ImVec4(1, 1, 1, 1), 0.1f) : t.accentFill),
+                         rounding);
     }
     for (int i = 0; i < count; ++i) {
         const ImVec2 ts = ImGui::CalcTextSize(labels[i]);
         const ImVec2 at(std::round((chips[i].min.x + chips[i].max.x - ts.x) / 2),
                         std::round((chips[i].min.y + chips[i].max.y - ts.y) / 2));
-        d->AddText(at, toU32(t.text), labels[i]);
+        d->AddText(at, toU32(i == selected ? t.buttonText : t.text), labels[i]);
     }
     ImGui::PopID();
     return changed;
@@ -404,7 +432,7 @@ bool App::checkbox(const char* label, bool& value) {
     // light theme), just a little lighter.
     ImDrawList* d = ImGui::GetWindowDrawList();
     const ImVec4 off = hovered ? mix(t.input, t.text, 0.06f) : t.input;
-    const ImVec4 on = hovered ? mix(t.accent, ImVec4(1, 1, 1, 1), 0.12f) : t.accent;
+    const ImVec4 on = hovered ? mix(t.accentFill, ImVec4(1, 1, 1, 1), 0.12f) : t.accentFill;
     const ImVec2 b1(pos.x + box, pos.y + box);
     d->AddRectFilled(pos, b1, ImGui::GetColorU32(mix(off, on, mark.fill(now))), style.FrameRounding);
     if (style.FrameBorderSize > 0) {
@@ -469,24 +497,44 @@ bool App::holdButton(const char* label, const char* hint, HoldToConfirm& hold) {
 }
 
 bool App::sectionHeader(const char* label, bool defaultOpen) {
+    // A hairline across the column, the label in tracked capitals under it and a thin chevron at the far end: the
+    // sections line up on one left edge, with no tree triangles or boxes.
     const Theme& t = theme();
-    ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0, 0, 0, 0));
-    ImGui::PushStyleColor(ImGuiCol_HeaderHovered, t.hover);
-    ImGui::PushStyleColor(ImGuiCol_HeaderActive, t.hover);
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(4), px(4)));
-    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize, 0.0f); // flat, like VS Code's side bar sections
+    ImGuiStorage* storage = ImGui::GetStateStorage();
+    const ImGuiID id = ImGui::GetID(label);
+    bool open = storage->GetBool(id, defaultOpen);
     ImGui::PushFont(nullptr, 11.0f);
-    const bool open = ImGui::CollapsingHeader(label, defaultOpen ? ImGuiTreeNodeFlags_DefaultOpen : 0);
+    const float lineH = ImGui::GetTextLineHeight();
+    const float h = std::round(lineH + px(16));
+    const ImVec2 p = ImGui::GetCursorScreenPos();
+    const float w = ImGui::GetContentRegionAvail().x;
+    ImGui::PushID(label);
+    if (ImGui::InvisibleButton("##section", ImVec2(w, h))) {
+        open = !open;
+        storage->SetBool(id, open);
+    }
+    ImGui::PopID();
+    const ImU32 color = ImGui::GetColorU32(ImGui::IsItemHovered() ? t.text : t.textMuted);
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    d->AddLine(p, ImVec2(p.x + w, p.y), ImGui::GetColorU32(withAlpha(t.text, 0.08f)));
+    addTracked(d, ImVec2(p.x, p.y + (h - lineH) / 2 + px(1)), color, label, px(1.2f));
+    const ImVec2 c(p.x + w - px(5), p.y + h / 2 + px(1));
+    const float k = px(3);
+    if (open) {
+        const ImVec2 pts[] = {{c.x - k, c.y - k * 0.5f}, {c.x, c.y + k * 0.5f}, {c.x + k, c.y - k * 0.5f}};
+        d->AddPolyline(pts, 3, color, ImDrawFlags_None, px(1.2f));
+    } else {
+        const ImVec2 pts[] = {{c.x - k * 0.5f, c.y - k}, {c.x + k * 0.5f, c.y}, {c.x - k * 0.5f, c.y + k}};
+        d->AddPolyline(pts, 3, color, ImDrawFlags_None, px(1.2f));
+    }
     ImGui::PopFont();
-    ImGui::PopStyleVar(2);
-    ImGui::PopStyleColor(3);
     return open;
 }
 
 void App::sideBarTitle(const char* title) {
-    ImGui::SetCursorPos(ImVec2(px(20), px(11)));
     ImGui::PushFont(nullptr, 11.0f);
-    ImGui::TextColored(theme().textMuted, "%s", title);
+    const ImVec2 at = ImGui::GetWindowPos();
+    addTracked(ImGui::GetWindowDrawList(), ImVec2(at.x + px(12), at.y + px(13)), toU32(theme().text), title, px(1.6f));
     ImGui::PopFont();
     ImGui::SetCursorPosY(px(35));
 }
@@ -772,12 +820,10 @@ void App::drawExplorerView() {
     }
 
     if (sectionHeader("OPEN GAME")) {
-        ImGui::Indent(px(8));
         ImGui::TextUnformatted(gameTitle().c_str());
         ImGui::TextColored(t.textMuted, "%s \xc2\xb7 %d moves", statusText().c_str(),
                            static_cast<int>((game_.moves().size() + 1) / 2));
         if (!openFile_.empty()) ImGui::TextColored(t.textMuted, "%s", openFile_.filename().string().c_str());
-        ImGui::Unindent(px(8));
         ImGui::Spacing();
     }
     if (sectionHeader("SAVED GAMES")) {
@@ -797,7 +843,7 @@ void App::drawExplorerView() {
             const float h = ImGui::GetTextLineHeight() + px(4);
             // A small file glyph, then the name without its extension.
             d->AddRect(ImVec2(p.x + px(6), p.y + h * 0.18f), ImVec2(p.x + px(16), p.y + h * 0.82f),
-                       toU32(t.accent), px(1.5f), 0, px(1.4f));
+                       toU32(current ? t.accent : t.textMuted), px(1.5f), 0, px(1.4f));
             d->AddText(ImVec2(p.x + px(24), p.y + px(2)), toU32(t.text), path.stem().string().c_str());
             ImGui::PopID();
         }
@@ -843,8 +889,9 @@ void App::drawPlayView() {
                 ImGui::PushFont(nullptr, 11.0f);
                 const ImVec2 bs = ImGui::CalcTextSize(badge.c_str());
                 const ImVec2 b0(p.x + px(14) + nameW, p.y + px(5) + (line - bs.y) / 2 - px(1));
-                d->AddRect(b0, ImVec2(b0.x + bs.x + px(12), b0.y + bs.y + px(2)), toU32(t.accent), px(20), 0, px(1));
-                d->AddText(ImVec2(b0.x + px(6), b0.y + px(1)), toU32(t.accent), badge.c_str());
+                d->AddRect(b0, ImVec2(b0.x + bs.x + px(12), b0.y + bs.y + px(2)), toU32(t.textMuted, 0.6f), px(20), 0,
+                           px(1));
+                d->AddText(ImVec2(b0.x + px(6), b0.y + px(1)), toU32(t.textMuted), badge.c_str());
                 const std::string rating = "~" + std::to_string(bots[i - 1].approxRating);
                 const float rw = ImGui::CalcTextSize(rating.c_str()).x;
                 d->AddText(ImVec2(p.x + w - rw - px(6), p.y + px(6)), toU32(t.textMuted), rating.c_str());
@@ -868,6 +915,7 @@ void App::drawPlayView() {
         list->ChannelsSetCurrent(0);
         const auto [h0, h1] = glideTo(opponentGlide_, newGameOpponent_, origin, chosenMin, chosenMax);
         list->AddRectFilled(h0, h1, toU32(t.selection));
+        list->AddRectFilled(h0, ImVec2(h0.x + px(2), h1.y), toU32(t.accent));
         list->ChannelsMerge();
         ImGui::Spacing();
     }
@@ -966,10 +1014,19 @@ void App::drawReviewView() {
             ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, 2.0f);
             ImGui::TableSetupColumn("White", ImGuiTableColumnFlags_WidthStretch, 1.0f);
             ImGui::TableSetupColumn("Black", ImGuiTableColumnFlags_WidthStretch, 1.0f);
-            const auto row = [&](const char* label, int white, int black, const ImVec4& color) {
+            // The severity shows as its icon, as in the key moments below, so the label itself stays in the text
+            // color and reads on any side bar.
+            const auto row = [&](const char* label, int white, int black, std::optional<MoveQuality> quality) {
                 ImGui::TableNextRow();
                 ImGui::TableNextColumn();
-                ImGui::TextColored(color, "%s", label);
+                const float lineH = ImGui::GetTextLineHeight();
+                if (quality) {
+                    const ImVec2 p = ImGui::GetCursorScreenPos();
+                    iconSeverity(ImGui::GetWindowDrawList(), ImVec2(p.x + lineH * 0.45f, p.y + lineH / 2), lineH * 0.8f,
+                                 *quality, t);
+                }
+                ImGui::SetCursorPosX(ImGui::GetCursorPosX() + lineH + px(4));
+                ImGui::TextColored(quality ? t.text : t.textMuted, "%s", label);
                 for (const int n : {white, black}) {
                     ImGui::TableNextColumn();
                     if (loading) {
@@ -981,10 +1038,10 @@ void App::drawReviewView() {
             };
             const PlayerSummary& white = summary(Color::White);
             const PlayerSummary& black = summary(Color::Black);
-            row("Inaccuracies", white.inaccuracies, black.inaccuracies, t.info);
-            row("Mistakes", white.mistakes, black.mistakes, t.warning);
-            row("Blunders", white.blunders, black.blunders, t.danger);
-            row("Avg. loss (cp)", white.averageCentipawnLoss, black.averageCentipawnLoss, t.textMuted);
+            row("Inaccuracies", white.inaccuracies, black.inaccuracies, MoveQuality::Inaccuracy);
+            row("Mistakes", white.mistakes, black.mistakes, MoveQuality::Mistake);
+            row("Blunders", white.blunders, black.blunders, MoveQuality::Blunder);
+            row("Avg. loss (cp)", white.averageCentipawnLoss, black.averageCentipawnLoss, std::nullopt);
             ImGui::EndTable();
         }
         ImGui::Spacing();
@@ -1227,9 +1284,8 @@ void App::drawMovesColumn(ImVec2 pos, ImVec2 size) {
     ImGui::PopStyleColor();
     ImDrawList* d = ImGui::GetWindowDrawList();
     d->AddLine(pos, ImVec2(pos.x, pos.y + size.y), toU32(t.border));
-    ImGui::SetCursorPos(ImVec2(px(14), px(8)));
     ImGui::PushFont(nullptr, 11.0f);
-    ImGui::TextColored(t.textMuted, "MOVES");
+    addTracked(d, ImVec2(pos.x + px(14), pos.y + px(10)), toU32(t.textMuted), "MOVES", px(1.2f));
     ImGui::PopFont();
 
     const float toolbarH = std::round(px(44));
@@ -1238,6 +1294,9 @@ void App::drawMovesColumn(ImVec2 pos, ImVec2 size) {
     ImGui::PushFont(monoFont_, 13.0f);
     const float rowH = ImGui::GetTextLineHeight() + px(6);
     const float gutterW = ImGui::CalcTextSize("000").x + px(14);
+    // A Selectable's rectangle starts half the item spacing above the cursor (ImGui centers its highlight in the
+    // gap between rows); the numbers, drawn from the cursor, move up by the same amount to sit level with the moves.
+    const float selectableTop = std::trunc(ImGui::GetStyle().ItemSpacing.y * 0.5f);
     const float colW = (ImGui::GetContentRegionAvail().x - gutterW) / 2;
     const int n = static_cast<int>(san_.size());
     const bool blackFirst = game_.startingBoard().sideToMove() == Color::Black;
@@ -1262,7 +1321,7 @@ void App::drawMovesColumn(ImVec2 pos, ImVec2 size) {
         const float numW = ImGui::CalcTextSize(number).x;
         const bool rowCurrent = viewPly_ > 0 && (viewPly_ - 1 == i || (viewPly_ - 1 == i + 1));
         d = ImGui::GetWindowDrawList();
-        d->AddText(ImVec2(p.x + gutterW - numW - px(10), p.y + px(3)),
+        d->AddText(ImVec2(p.x + gutterW - numW - px(10), p.y - selectableTop + px(3)),
                    toU32(rowCurrent ? t.text : t.textMuted), number);
         for (int side = 0; side < 2; ++side) {
             const int ply = i;
@@ -1359,7 +1418,8 @@ void App::drawPanel(ImVec2 pos, ImVec2 size) {
     std::pair<ImVec2, ImVec2> underline; // the open tab's, which springs between tabs
     const auto tab = [&](PanelTab which, const char* label, int badge) {
         ImGui::PushFont(nullptr, 11.0f);
-        const ImVec2 ts = ImGui::CalcTextSize(label);
+        const float tracking = px(1.2f);
+        const ImVec2 ts(trackedWidth(label, tracking), ImGui::GetTextLineHeight());
         const std::string count = badge > 0 ? std::to_string(badge) : "";
         const ImVec2 cs = ImGui::CalcTextSize(count.c_str());
         const float w = ts.x + (badge > 0 ? cs.x + px(16) : 0) + px(16);
@@ -1370,10 +1430,10 @@ void App::drawPanel(ImVec2 pos, ImVec2 size) {
         const bool active = panelTab_ == which;
         const bool hovered = ImGui::IsItemHovered();
         const float ty = pos.y + (tabH - ts.y) / 2;
-        d->AddText(ImVec2(x + px(8), ty), toU32(active || hovered ? t.text : t.textMuted), label);
+        addTracked(d, ImVec2(x + px(8), ty), toU32(active || hovered ? t.text : t.textMuted), label, tracking);
         if (badge > 0) {
             const ImVec2 b0(x + px(8) + ts.x + px(6), ty - px(1));
-            d->AddRectFilled(b0, ImVec2(b0.x + cs.x + px(10), b0.y + cs.y + px(2)), toU32(t.accent), px(10));
+            d->AddRectFilled(b0, ImVec2(b0.x + cs.x + px(10), b0.y + cs.y + px(2)), toU32(t.accentFill), px(10));
             d->AddText(ImVec2(b0.x + px(5), b0.y + px(1)), toU32(t.buttonText), count.c_str());
         }
         if (active) {

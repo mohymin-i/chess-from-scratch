@@ -1,5 +1,6 @@
-// Colors for every part of the app (roadmap #35). The default looks like GitHub's dark mode, laid out the way VS
-// Code is: activity bar, side bar, editor tabs, a bottom panel and a status bar.
+// Colors for every part of the app (roadmap #35), laid out the way VS Code is: activity bar, side bar, editor tabs, a
+// bottom panel and a status bar. The default, Sea Green, is the app's own: mostly black, sea green for the board and
+// the large surfaces, and red for accents. GitHub's and VS Code's themes are there too.
 #ifndef CHESS_FROM_SCRATCH_THEME_H
 #define CHESS_FROM_SCRATCH_THEME_H
 
@@ -30,6 +31,8 @@ struct Theme {
     ImVec4 text;
     ImVec4 textMuted;
     ImVec4 accent;        // focus lines, links, the active tab's top edge
+    ImVec4 accentFill;    // the accent behind text or a tick (badges, a running clock): white must read on it
+    ImVec4 popup;         // menus, the command palette, notifications and cards over the board
     ImVec4 selection;     // selected list rows (the current move)
     ImVec4 hover;         // hovered list rows
     ImVec4 input;         // text fields
@@ -43,6 +46,7 @@ struct Theme {
     ImVec4 danger;
     ImVec4 info;
     float rounding = 6;   // GitHub rounds corners more than VS Code
+    float frameBorder = 1; // outline width of buttons, fields and checkboxes; 0 draws them flat
 
     // Board.
     ImVec4 lightSquare;
@@ -51,6 +55,10 @@ struct Theme {
     ImVec4 selectedSquare;
     ImVec4 legalMark;     // dots on empty destinations, rings on captures
     ImVec4 check;
+    bool softCheck = true; // a glow under a king in check; false fills its square instead, which stays clean on a
+                           // board whose colors would turn a red glow brown
+    ImVec4 arrow;          // the player's arrows and circles
+    ImVec4 engineArrow;    // the engine's best move, while analysis is on
     ImVec4 boardBorder;
     ImVec4 whitePiece;
     ImVec4 whitePieceLine;
