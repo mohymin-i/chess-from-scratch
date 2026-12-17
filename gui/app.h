@@ -307,6 +307,8 @@ private:
 
     bool paletteOpen_ = false;
     bool paletteJustOpened_ = false;
+    double paletteOpenedAt_ = -1e9; // ImGui time, for its entrance
+    double modalOpenedAt_ = -1e9;
     char paletteQuery_[128] = {};
     int paletteSelection_ = 0;
     std::vector<Command> commands_;

@@ -20,6 +20,16 @@ float easeOut(float t);
 // Overshoots by about a tenth, then settles: for things that snap into place.
 float spring(float t);
 
+// Something that appeared `age` seconds ago, such as a notification or a dialog: it fades in over FAST, and with
+// motion on it also moves the last few pixels into place over NORMAL. `offset` is how much of that distance is left,
+// from 1 down to 0; the caller picks the distance and the direction.
+struct Entrance {
+    float alpha = 1;
+    float offset = 0;
+    bool done() const { return alpha >= 1 && offset <= 0; }
+};
+Entrance entrance(double age, bool animate = true);
+
 } // namespace motion
 
 struct GlideRect {

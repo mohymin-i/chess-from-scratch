@@ -339,6 +339,23 @@ TEST(gui_easings_start_and_end_in_place) {
     CHECK_EQ(motion::spring(2), motion::spring(1)); // clamped
 }
 
+TEST(gui_entrance_fades_in_and_settles_into_place) {
+    const motion::Entrance start = motion::entrance(0.0);
+    CHECK_EQ(start.alpha, 0.0f);
+    CHECK_EQ(start.offset, 1.0f);
+    const motion::Entrance mid = motion::entrance(motion::FAST);
+    CHECK_EQ(mid.alpha, 1.0f); // seen in full before it has stopped moving
+    CHECK(mid.offset > 0 && mid.offset < 1);
+    CHECK(!mid.done());
+    CHECK(motion::entrance(motion::NORMAL + 0.001).done());
+    CHECK(motion::entrance(1e9).done()); // long since shown
+    // Motion off: it still fades, but appears in place.
+    const motion::Entrance still = motion::entrance(0.0, false);
+    CHECK_EQ(still.offset, 0.0f);
+    CHECK(still.alpha < 1);
+    CHECK(motion::entrance(motion::FAST + 0.001, false).done());
+}
+
 TEST(gui_glide_appears_in_place_then_springs_to_a_new_choice) {
     Glide glide;
     const GlideRect white{0, 0, 50, 20};

@@ -20,6 +20,11 @@ float spring(float t) {
 
 } // namespace motion
 
+motion::Entrance motion::entrance(double age, bool animate) {
+    const float a = static_cast<float>(age);
+    return {easeOut(a / FAST), animate ? 1 - easeOut(a / NORMAL) : 0.0f};
+}
+
 // ---- Glide ----
 
 float Glide::progress(double now) const {

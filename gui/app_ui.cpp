@@ -1732,7 +1732,12 @@ void App::drawCommandPalette() {
     const Theme& t = theme();
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const float w = std::min(px(620), vp->WorkSize.x * 0.8f);
-    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + (vp->WorkSize.x - w) / 2, vp->WorkPos.y + px(8)));
+    // It fades in and drops the last few pixels from the top edge.
+    if (paletteJustOpened_) paletteOpenedAt_ = ImGui::GetTime();
+    const motion::Entrance in = motion::entrance(ImGui::GetTime() - paletteOpenedAt_, motionOn());
+    if (!in.done()) animatedThisFrame_ = true;
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + (vp->WorkSize.x - w) / 2, vp->WorkPos.y + px(8) - in.offset * px(8)));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, in.alpha);
     ImGui::SetNextWindowSize(ImVec2(w, 0));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyle().Colors[ImGuiCol_PopupBg]);
     ImGui::PushStyleColor(ImGuiCol_Border, t.border);
@@ -1795,6 +1800,7 @@ void App::drawCommandPalette() {
     const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape);
     const bool lostFocus = !ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && !paletteJustOpened_;
     ImGui::End();
+    ImGui::PopStyleVar(); // Alpha
     if (run || escape || lostFocus) {
         paletteOpen_ = false;
         paletteQuery_[0] = 0;
@@ -1812,11 +1818,14 @@ void App::drawToasts(ImVec2 bottomRight) {
     ImGui::PushFont(uiFont_, 13.0f);
     for (auto it = toasts_.rbegin(); it != toasts_.rend(); ++it) {
         const float age = std::chrono::duration<float>(now - it->shown).count();
-        const float alpha = std::clamp(std::min(age / 0.15f, (4.5f - age) / 0.4f), 0.0f, 1.0f);
+        // Each fades in as it rises the last few pixels into place, and fades out at the end.
+        const motion::Entrance in = motion::entrance(age, motionOn());
+        const float alpha = std::clamp(std::min(in.alpha, (4.5f - age) / 0.4f), 0.0f, 1.0f);
         const ImVec2 ts = ImGui::CalcTextSize(it->text.c_str(), nullptr, false, w - px(44));
         const float h = ts.y + px(24);
-        const ImVec2 p0(bottomRight.x - w, y - h);
-        const ImVec2 p1(bottomRight.x, y);
+        const float rise = in.offset * px(10);
+        const ImVec2 p0(bottomRight.x - w, y - h + rise);
+        const ImVec2 p1(bottomRight.x, y + rise);
         const ImVec4 bg = ImGui::GetStyle().Colors[ImGuiCol_PopupBg];
         d->AddRectFilled(ImVec2(p0.x + px(2), p0.y + px(3)), ImVec2(p1.x + px(2), p1.y + px(3)),
                          IM_COL32(0, 0, 0, static_cast<int>(60 * alpha)), t.rounding);
@@ -1834,22 +1843,33 @@ void App::drawToasts(ImVec2 bottomRight) {
 
 void App::drawModals() {
     const Theme& t = theme();
-    if (resignConfirm_) {
-        ImGui::OpenPopup("Resign?");
-        resignConfirm_ = false;
-    }
-    if (openShortcuts_) {
-        ImGui::OpenPopup("Keyboard Shortcuts");
-        openShortcuts_ = false;
-    }
-    if (openAbout_) {
-        ImGui::OpenPopup("About");
-        openAbout_ = false;
-    }
+    const double now = ImGui::GetTime();
+    const auto open = [&](bool& requested, const char* name) {
+        if (!requested) return;
+        ImGui::OpenPopup(name);
+        requested = false;
+        modalOpenedAt_ = now;
+    };
+    open(resignConfirm_, "Resign?");
+    open(openShortcuts_, "Keyboard Shortcuts");
+    open(openAbout_, "About");
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     const ImVec2 center(vp->WorkPos.x + vp->WorkSize.x / 2, vp->WorkPos.y + vp->WorkSize.y / 2);
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    // A dialog fades in as it rises the last few pixels to the middle (ImGui fades the dimming behind it). Placed
+    // every frame only while it rises, so one with a title bar can still be dragged away afterwards.
+    const motion::Entrance in = motion::entrance(now - modalOpenedAt_, motionOn());
+    if (!in.done()) animatedThisFrame_ = true;
+    const auto place = [&] {
+        if (in.offset > 0) {
+            ImGui::SetNextWindowPos(ImVec2(center.x, center.y + in.offset * px(12)), ImGuiCond_Always,
+                                    ImVec2(0.5f, 0.5f));
+        } else {
+            ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+        }
+    };
+    place();
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(20), px(16)));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, in.alpha);
     if (ImGui::BeginPopupModal("Resign?", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
         ImGui::PushFont(nullptr, 16.0f);
         ImGui::TextUnformatted("Resign this game?");
@@ -1874,7 +1894,7 @@ void App::drawModals() {
         }
         ImGui::EndPopup();
     }
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    place();
     if (ImGui::BeginPopupModal("Keyboard Shortcuts", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         const std::pair<std::string, std::string> rows[] = {
             {"Command palette", keys(true, true, "P")}, {"New game", keys(true, false, "N")},
@@ -1900,7 +1920,7 @@ void App::drawModals() {
         if (ImGui::Button("Close", ImVec2(px(90), 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
-    ImGui::SetNextWindowPos(center, ImGuiCond_Appearing, ImVec2(0.5f, 0.5f));
+    place();
     if (ImGui::BeginPopupModal("About", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::PushFont(nullptr, 18.0f);
         ImGui::TextUnformatted("Chess from Scratch");
@@ -1919,5 +1939,5 @@ void App::drawModals() {
         if (ImGui::Button("Close", ImVec2(px(90), 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
-    ImGui::PopStyleVar();
+    ImGui::PopStyleVar(2);
 }
