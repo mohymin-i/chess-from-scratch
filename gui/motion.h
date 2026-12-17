@@ -90,4 +90,22 @@ private:
     double hintUntil_ = -1e9;
 };
 
+// A checkbox's tick and fill: ticking makes the box turn to the accent color and the tick spring in; unticking
+// shrinks it away, quicker. Feed it the value every frame, so a change made elsewhere (say restoring the default
+// settings) animates too. The first value it sees is drawn as it is.
+class CheckMark {
+public:
+    void update(bool checked, double now, bool animate = true);
+    // How big the tick is: 0 for none, 1 for full size, a little more while springing past it.
+    float scale(double now) const;
+    // How far the box has turned from its unchecked color to its checked one, 0 to 1.
+    float fill(double now) const;
+    bool animating(double now) const { return now - changedAt_ < motion::NORMAL; }
+
+private:
+    bool seen_ = false;
+    bool checked_ = false;
+    double changedAt_ = -1e9;
+};
+
 #endif // CHESS_FROM_SCRATCH_MOTION_H

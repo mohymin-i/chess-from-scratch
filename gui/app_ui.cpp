@@ -319,6 +319,52 @@ bool App::chipRow(const char* id, const char* const* labels, int count, int& sel
     return changed;
 }
 
+bool App::checkbox(const char* label, bool& value) {
+    const Theme& t = theme();
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const ImVec2 ts = ImGui::CalcTextSize(label);
+    const float box = ImGui::GetFrameHeight();
+    const ImVec2 pos = ImGui::GetCursorScreenPos();
+    // The box and its label are one button, as in ImGui::Checkbox.
+    const bool clicked = ImGui::InvisibleButton(label, ImVec2(box + style.ItemInnerSpacing.x + ts.x, box));
+    if (clicked) value = !value;
+    const bool hovered = ImGui::IsItemHovered();
+    const double now = ImGui::GetTime();
+    CheckMark& mark = checkMarks_[ImGui::GetItemID()];
+    mark.update(value, now, motionOn());
+    if (mark.animating(now)) animatedThisFrame_ = true;
+
+    // GetColorU32 applies the style's alpha, so a checkbox inside BeginDisabled() fades like ImGui's own. A ticked
+    // box keeps the accent color while hovered (ImGui's swaps it for the field color, which hides a white tick on a
+    // light theme), just a little lighter.
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const ImVec4 off = hovered ? mix(t.input, t.text, 0.06f) : t.input;
+    const ImVec4 on = hovered ? mix(t.accent, ImVec4(1, 1, 1, 1), 0.12f) : t.accent;
+    const ImVec2 b1(pos.x + box, pos.y + box);
+    d->AddRectFilled(pos, b1, ImGui::GetColorU32(mix(off, on, mark.fill(now))), style.FrameRounding);
+    if (style.FrameBorderSize > 0) {
+        d->AddRect(pos, b1, ImGui::GetColorU32(ImGuiCol_Border), style.FrameRounding, 0, style.FrameBorderSize);
+    }
+    if (const float scale = mark.scale(now); scale > 0.01f) {
+        // ImGui's check mark (RenderCheckMark), scaled about the middle of the box.
+        const float pad = std::max(1.0f, std::trunc(box / 6.0f));
+        const float sz0 = box - pad * 2;
+        const float thickness = std::max(sz0 / 5.0f, 1.0f);
+        const float sz = sz0 - thickness * 0.5f;
+        const ImVec2 o(pos.x + pad + thickness * 0.25f, pos.y + pad + thickness * 0.25f);
+        const float third = sz / 3;
+        const float bx = o.x + third;
+        const float by = o.y + sz - third * 0.5f;
+        const ImVec2 c(pos.x + box / 2, pos.y + box / 2);
+        const ImVec2 pts[] = {{bx - third, by - third}, {bx, by}, {bx + third * 2, by - third * 2}};
+        for (const ImVec2& p : pts) d->PathLineTo(ImVec2(c.x + (p.x - c.x) * scale, c.y + (p.y - c.y) * scale));
+        d->PathStroke(ImGui::GetColorU32(t.buttonText), ImDrawFlags_None, std::max(1.0f, thickness * std::min(scale, 1.0f)));
+    }
+    d->AddText(ImVec2(b1.x + style.ItemInnerSpacing.x, pos.y + style.FramePadding.y), ImGui::GetColorU32(ImGuiCol_Text),
+               label);
+    return clicked;
+}
+
 bool App::holdButton(const char* label, const char* hint, HoldToConfirm& hold) {
     const Theme& t = theme();
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -896,7 +942,7 @@ void App::drawReviewView() {
     ImGui::Spacing();
     if (sectionHeader("ANALYSIS")) {
         bool on = settings_.showEvalBar;
-        if (ImGui::Checkbox("Evaluation bar and engine line", &on)) toggleEvalBar();
+        if (checkbox("Evaluation bar and engine line", on)) toggleEvalBar();
         ImGui::PushTextWrapPos(0);
         ImGui::TextColored(t.textMuted, "Off by default, so it never spoils a game. It pauses while a bot thinks.");
         ImGui::PopTextWrapPos();
@@ -906,7 +952,7 @@ void App::drawReviewView() {
 void App::drawSettingsView() {
     const Theme& t = theme();
     const auto toggle = [&](const char* label, bool& value, const char* help = nullptr) {
-        if (ImGui::Checkbox(label, &value)) saveSettings();
+        if (checkbox(label, value)) saveSettings();
         if (help && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", help);
     };
     if (sectionHeader("APPEARANCE")) {
@@ -978,7 +1024,7 @@ void App::drawSettingsView() {
     }
     if (sectionHeader("PLAY")) {
         toggle("Always promote to a queen", settings_.autoQueen, "Skip the promotion picker");
-        if (ImGui::Checkbox("Pre-moves", &settings_.premoves)) {
+        if (checkbox("Pre-moves", settings_.premoves)) {
             if (!settings_.premoves) cancelPremove();
             saveSettings();
         }
@@ -991,7 +1037,7 @@ void App::drawSettingsView() {
         toggle("Ask before resigning", settings_.confirmResign,
                "The side bar's Resign button must be held down; the menu and the command palette ask first");
         bool eval = settings_.showEvalBar;
-        if (ImGui::Checkbox("Evaluation bar", &eval)) toggleEvalBar();
+        if (checkbox("Evaluation bar", eval)) toggleEvalBar();
         ImGui::Spacing();
     }
     if (sectionHeader("SOUND")) {

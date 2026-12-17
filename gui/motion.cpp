@@ -55,6 +55,25 @@ GlideRect Glide::update(int option, GlideRect target, double now, bool animate) 
 
 bool Glide::moving(double now) const { return placed_ && progress(now) < 1; }
 
+// ---- CheckMark ----
+
+void CheckMark::update(bool checked, double now, bool animate) {
+    if (seen_ && checked == checked_) return;
+    changedAt_ = seen_ && animate ? now : -1e9;
+    seen_ = true;
+    checked_ = checked;
+}
+
+float CheckMark::scale(double now) const {
+    const float t = static_cast<float>(now - changedAt_);
+    return checked_ ? motion::spring(t / motion::NORMAL) : 1 - motion::easeOut(t / motion::FAST);
+}
+
+float CheckMark::fill(double now) const {
+    const float e = motion::easeOut(static_cast<float>(now - changedAt_) / motion::FAST);
+    return checked_ ? e : 1 - e;
+}
+
 // ---- HoldToConfirm ----
 
 bool HoldToConfirm::update(bool held, double now) {

@@ -403,6 +403,35 @@ TEST(gui_glide_jumps_with_motion_off) {
     CHECK(parseSettings("reduce_motion = yes\n").reduceMotion);
 }
 
+TEST(gui_check_mark_springs_in_and_shrinks_away) {
+    CheckMark mark;
+    mark.update(true, 0.0); // first sight: drawn as it is
+    CHECK_EQ(mark.scale(0.0), 1.0f);
+    CHECK_EQ(mark.fill(0.0), 1.0f);
+    CHECK(!mark.animating(0.0));
+
+    mark.update(false, 1.0); // unticked
+    CHECK(mark.scale(1.0) > 0.99f);
+    CHECK(mark.scale(1.0 + motion::FAST / 2) < 1.0f);
+    CHECK_EQ(mark.scale(1.0 + motion::FAST + 0.001), 0.0f);
+    CHECK_EQ(mark.fill(1.0 + motion::FAST + 0.001), 0.0f);
+
+    mark.update(true, 2.0); // ticked again
+    CHECK_EQ(mark.scale(2.0), 0.0f);
+    float peak = 0;
+    for (int i = 0; i <= 50; ++i) peak = std::max(peak, mark.scale(2.0 + motion::NORMAL * i / 50));
+    CHECK(peak > 1.05f); // springs past full size
+    CHECK(std::abs(mark.scale(2.0 + motion::NORMAL + 0.001) - 1.0f) < 1e-6f);
+    CHECK(mark.animating(2.1));
+    CHECK(!mark.animating(2.0 + motion::NORMAL + 0.001));
+    mark.update(true, 2.1); // the same value again changes nothing
+    CHECK(mark.scale(2.1) > 0.5f);
+
+    mark.update(false, 3.0, false); // motion off: straight to the end
+    CHECK_EQ(mark.scale(3.0), 0.0f);
+    CHECK(!mark.animating(3.0));
+}
+
 TEST(gui_hold_to_confirm_acts_once_after_the_full_hold) {
     HoldToConfirm hold;
     const double hold_s = HoldToConfirm::HOLD_SECONDS;
