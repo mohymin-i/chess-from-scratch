@@ -375,6 +375,23 @@ TEST(gui_glide_follows_layout_at_once_and_turns_mid_glide) {
     CHECK(glide.update(2, {200, 30, 50, 20}, 3.0) == (GlideRect{200, 30, 50, 20}));
 }
 
+TEST(gui_glide_ease_out_never_overshoots_and_reset_appears_in_place) {
+    Glide glide(Glide::Curve::EaseOut);
+    glide.update(0, {0, 0, 50, 20}, 0.0);
+    glide.update(5, {0, 400, 50, 20}, 1.0); // far down a list
+    float last = 0;
+    for (int i = 1; i < 40; ++i) {
+        const float y = glide.update(5, {0, 400, 50, 20}, 1.0 + motion::NORMAL * i / 40).y;
+        CHECK(y >= last && y <= 400); // always closer, never past
+        last = y;
+    }
+    CHECK(!glide.moving(1.0 + motion::NORMAL + 0.001));
+    // Hidden for a while (say the side bar was closed), then shown on another option: no flight from the old place.
+    glide.reset();
+    CHECK(glide.update(1, {0, 50, 50, 20}, 5.0) == (GlideRect{0, 50, 50, 20}));
+    CHECK(!glide.moving(5.0));
+}
+
 TEST(gui_glide_jumps_with_motion_off) {
     Glide glide;
     glide.update(0, {0, 0, 50, 20}, 0.0);

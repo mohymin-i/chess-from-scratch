@@ -32,6 +32,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "analysis.h"
@@ -214,6 +215,9 @@ private:
     // Small widgets.
     bool primaryButton(const char* label, ImVec2 size = ImVec2(0, 0));
     bool sectionHeader(const char* label, bool defaultOpen = true);
+    // Where to draw `glide`'s highlight for `option`, whose own rectangle this frame is [min, max]. Measured from
+    // `origin`, so that scrolling or moving the whole group doesn't count as the highlight moving.
+    std::pair<ImVec2, ImVec2> glideTo(Glide& glide, int option, ImVec2 origin, ImVec2 min, ImVec2 max);
     // A row of chips with one chosen, like a segmented control: the chosen chip's highlight glides to the one
     // pressed. Wraps onto more lines when the chips don't fit. True when the choice changed.
     bool chipRow(const char* id, const char* const* labels, int count, int& selected, Glide& glide);
@@ -289,6 +293,10 @@ private:
     int newGameClock_ = 0;
     Glide newGameColorGlide_;
     Glide newGameClockGlide_;
+    Glide opponentGlide_{Glide::Curve::EaseOut};
+    Glide activityGlide_{Glide::Curve::EaseOut};
+    Glide panelTabGlide_;
+    Glide moveGlide_{Glide::Curve::EaseOut};
     HoldToConfirm resignHold_;
     HoldToConfirm restoreDefaultsHold_;
     bool animatedThisFrame_ = false; // a widget drew a step of its motion, so the next frame comes straight away

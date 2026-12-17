@@ -4,6 +4,8 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <optional>
+#include <utility>
 #include <vector>
 
 #include "app.h"
@@ -253,6 +255,15 @@ bool App::primaryButton(const char* label, ImVec2 size) {
     return clicked;
 }
 
+std::pair<ImVec2, ImVec2> App::glideTo(Glide& glide, int option, ImVec2 origin, ImVec2 min, ImVec2 max) {
+    const double now = ImGui::GetTime();
+    const GlideRect r = glide.update(option, {min.x - origin.x, min.y - origin.y, max.x - min.x, max.y - min.y}, now,
+                                     motionOn());
+    if (glide.moving(now)) animatedThisFrame_ = true;
+    const ImVec2 p0(origin.x + r.x, origin.y + r.y);
+    return {p0, ImVec2(p0.x + r.w, p0.y + r.h)};
+}
+
 bool App::chipRow(const char* id, const char* const* labels, int count, int& selected, Glide& glide) {
     const Theme& t = theme();
     const ImGuiStyle& style = ImGui::GetStyle();
@@ -292,14 +303,8 @@ bool App::chipRow(const char* id, const char* const* labels, int count, int& sel
         if (border > 0) d->AddRect(c.min, c.max, toU32(t.border), rounding, 0, border);
     }
     if (selected >= 0 && selected < count) {
-        // Measured from the row's corner, so scrolling the side bar doesn't count as moving.
         const Chip& c = chips[selected];
-        const GlideRect target{c.min.x - origin.x, c.min.y - origin.y, c.max.x - c.min.x, c.max.y - c.min.y};
-        const double now = ImGui::GetTime();
-        const GlideRect r = glide.update(selected, target, now, motionOn());
-        if (glide.moving(now)) animatedThisFrame_ = true;
-        const ImVec2 p0(origin.x + r.x, origin.y + r.y);
-        const ImVec2 p1(p0.x + r.w, p0.y + r.h);
+        const auto [p0, p1] = glideTo(glide, selected, origin, c.min, c.max);
         // Opaque, so it covers the chips it passes over: the accent tint over the side bar, as a chosen chip had.
         d->AddRectFilled(p0, p1, toU32(mix(t.sideBar, t.accent, c.hovered ? 0.30f : 0.22f)), rounding);
         d->AddRect(p0, p1, toU32(t.accent), rounding, 0, std::max(border, 1.0f));
@@ -573,6 +578,7 @@ void App::drawActivityBar(ImVec2 pos, ImVec2 size) {
     beginPane("##activity", pos, size, t.activityBar);
     ImDrawList* d = ImGui::GetWindowDrawList();
     const float cell = size.x;
+    std::optional<std::pair<ImVec2, ImVec2>> marker; // the open view's edge marker, which glides between icons
     const auto item = [&](int index, View v, const char* tip, bool bottom) {
         const ImVec2 at = bottom ? ImVec2(pos.x, pos.y + size.y - cell * (index + 1)) : ImVec2(pos.x, pos.y + cell * index);
         ImGui::SetCursorScreenPos(at);
@@ -592,7 +598,7 @@ void App::drawActivityBar(ImVec2 pos, ImVec2 size) {
             }
         }
         const ImU32 col = toU32(active || hovered ? t.activityIconActive : t.activityIcon);
-        if (active) d->AddRectFilled(at, ImVec2(at.x + px(2), at.y + cell), toU32(t.accent));
+        if (active) marker = glideTo(activityGlide_, static_cast<int>(v), pos, at, ImVec2(at.x + px(2), at.y + cell));
         const ImVec2 c(at.x + cell * 0.5f, at.y + cell * 0.5f);
         const float s = cell * 0.62f;
         switch (v) {
@@ -606,6 +612,8 @@ void App::drawActivityBar(ImVec2 pos, ImVec2 size) {
     item(1, View::Play, "Play", false);
     item(2, View::Review, "Review", false);
     item(0, View::Settings, "Settings", true);
+    if (marker) d->AddRectFilled(marker->first, marker->second, toU32(t.accent));
+    else activityGlide_.reset(); // the side bar is hidden: appear in place when it's back
     ImGui::End();
 }
 
@@ -696,11 +704,22 @@ void App::drawPlayView() {
     const auto& bots = builtInBots();
     if (sectionHeader("OPPONENT")) {
         const float rowH = ImGui::GetTextLineHeight() * 2 + px(14);
+        // The rows go on top; the chosen row's highlight goes under them once it's known where that row is.
+        ImDrawList* list = ImGui::GetWindowDrawList();
+        list->ChannelsSplit(2);
+        list->ChannelsSetCurrent(1);
+        const ImVec2 origin = ImGui::GetCursorScreenPos();
+        ImVec2 chosenMin;
+        ImVec2 chosenMax;
         for (int i = 0; i <= static_cast<int>(bots.size()); ++i) {
             ImGui::PushID(i);
             const ImVec2 p = ImGui::GetCursorScreenPos();
             const float w = ImGui::GetContentRegionAvail().x;
-            if (ImGui::Selectable("##opponent", newGameOpponent_ == i, 0, ImVec2(0, rowH))) newGameOpponent_ = i;
+            if (ImGui::Selectable("##opponent", false, 0, ImVec2(0, rowH))) newGameOpponent_ = i;
+            if (newGameOpponent_ == i) {
+                chosenMin = ImGui::GetItemRectMin();
+                chosenMax = ImGui::GetItemRectMax();
+            }
             ImDrawList* d = ImGui::GetWindowDrawList();
             const float line = ImGui::GetTextLineHeight();
             const std::string name = i == 0 ? "Two players" : bots[i - 1].name;
@@ -735,6 +754,10 @@ void App::drawPlayView() {
             }
             ImGui::PopID();
         }
+        list->ChannelsSetCurrent(0);
+        const auto [h0, h1] = glideTo(opponentGlide_, newGameOpponent_, origin, chosenMin, chosenMax);
+        list->AddRectFilled(h0, h1, toU32(t.selection));
+        list->ChannelsMerge();
         ImGui::Spacing();
     }
     if (newGameOpponent_ > 0 && sectionHeader("PLAY AS")) {
@@ -1087,6 +1110,13 @@ void App::drawMovesColumn(ImVec2 pos, ImVec2 size) {
         ImGui::SetCursorPosX(gutterW);
         ImGui::TextColored(t.textMuted, "No moves yet");
     }
+    // The current move's highlight glides from move to move: drawn under the moves once its place is known.
+    d = ImGui::GetWindowDrawList();
+    ImDrawList* list = d;
+    list->ChannelsSplit(2);
+    list->ChannelsSetCurrent(1);
+    const ImVec2 listOrigin = ImGui::GetCursorScreenPos(); // scrolls with the moves
+    std::optional<std::pair<ImVec2, ImVec2>> currentCell;
     // Moves laid out like lines of code: the move number in the gutter, then white's and black's moves.
     for (int row = 0, i = 0; i < n; ++row) {
         const ImVec2 p = ImGui::GetCursorScreenPos();
@@ -1108,9 +1138,10 @@ void App::drawMovesColumn(ImVec2 pos, ImVec2 size) {
             }
             const bool current = viewPly_ == ply + 1;
             ImGui::PushID(ply);
-            if (ImGui::Selectable("##move", current, 0, ImVec2(colW - px(4), rowH))) setView(ply + 1, false);
+            if (ImGui::Selectable("##move", false, 0, ImVec2(colW - px(4), rowH))) setView(ply + 1, false);
             ImGui::PopID();
             const ImVec2 cell = ImGui::GetItemRectMin();
+            if (current) currentCell = {cell, ImGui::GetItemRectMax()};
             std::string text = san_[ply];
             ImVec4 color = current ? t.text : withAlpha(t.text, 0.85f);
             if (review_ && ply < static_cast<int>(review_->moves.size())) {
@@ -1135,6 +1166,14 @@ void App::drawMovesColumn(ImVec2 pos, ImVec2 size) {
         ImGui::TextColored(t.warning, "%s", resultToken(game_.status()).c_str());
     }
     if (viewPly_ == 0) lastScrolled = 0;
+    list->ChannelsSetCurrent(0);
+    if (currentCell) {
+        const auto [h0, h1] = glideTo(moveGlide_, viewPly_, listOrigin, currentCell->first, currentCell->second);
+        list->AddRectFilled(h0, h1, toU32(t.selection));
+    } else {
+        moveGlide_.reset(); // at the start: appear in place on the first move rather than fly in from elsewhere
+    }
+    list->ChannelsMerge();
     ImGui::PopFont();
     ImGui::EndChild();
 
@@ -1180,6 +1219,7 @@ void App::drawPanel(ImVec2 pos, ImVec2 size) {
     // Tabs: uppercase labels, the active one underlined, as in VS Code's panel.
     const float tabH = std::round(px(35));
     float x = pos.x + px(12);
+    std::pair<ImVec2, ImVec2> underline; // the open tab's, which springs between tabs
     const auto tab = [&](PanelTab which, const char* label, int badge) {
         ImGui::PushFont(nullptr, 11.0f);
         const ImVec2 ts = ImGui::CalcTextSize(label);
@@ -1199,14 +1239,17 @@ void App::drawPanel(ImVec2 pos, ImVec2 size) {
             d->AddRectFilled(b0, ImVec2(b0.x + cs.x + px(10), b0.y + cs.y + px(2)), toU32(t.accent), px(10));
             d->AddText(ImVec2(b0.x + px(5), b0.y + px(1)), toU32(t.buttonText), count.c_str());
         }
-        if (active) d->AddRectFilled(ImVec2(x + px(8), pos.y + tabH - px(4)), ImVec2(x + w - px(8), pos.y + tabH - px(3)),
-                                     toU32(t.accent));
+        if (active) {
+            underline = glideTo(panelTabGlide_, static_cast<int>(which), pos, ImVec2(x + px(8), pos.y + tabH - px(4)),
+                                ImVec2(x + w - px(8), pos.y + tabH - px(3)));
+        }
         x += w;
         ImGui::PopFont();
     };
     tab(PanelTab::Problems, "PROBLEMS", problems);
     tab(PanelTab::Engine, "ENGINE", 0);
     tab(PanelTab::Pgn, "PGN", 0);
+    d->AddRectFilled(underline.first, underline.second, toU32(t.accent));
     focusPanelTab_ = false;
 
     // Close button on the right, like the panel's "x".

@@ -31,21 +31,30 @@ struct GlideRect {
 };
 
 // A highlight that glides to the chosen option, as in a segmented control: give it the chosen option's rectangle each
-// frame. The first time, it appears in place. When the choice changes, it springs over from wherever it was drawn
+// frame. The first time, it appears in place. When the choice changes, it moves over from wherever it was drawn
 // (even part-way through an earlier glide). When the same option only moves, say because the side bar was resized, it
 // follows straight away.
 class Glide {
 public:
+    // Spring (SLOW) for short hops between neighbours, such as chips and tabs. Ease-out (NORMAL), where the highlight
+    // can travel far, such as down a list: a spring overshoots by a tenth of the distance.
+    enum class Curve { Spring, EaseOut };
+    explicit Glide(Curve curve = Curve::Spring) : curve_(curve) {}
+
     // Where to draw the highlight at time `now` (seconds) for `option`, whose own rectangle is `target`. With
     // `animate` false it jumps there.
     GlideRect update(int option, GlideRect target, double now, bool animate = true);
     // Still on its way: keep drawing frames.
     bool moving(double now) const;
+    // Forget where it was, so it appears in place next time: for while nothing is chosen, or it isn't shown.
+    void reset() { placed_ = false; }
 
 private:
+    float seconds() const { return curve_ == Curve::Spring ? motion::SLOW : motion::NORMAL; }
     float progress(double now) const;
     GlideRect at(double now) const;
 
+    Curve curve_;
     bool placed_ = false;
     int option_ = -1;
     GlideRect from_;

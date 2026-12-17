@@ -23,13 +23,13 @@ float spring(float t) {
 // ---- Glide ----
 
 float Glide::progress(double now) const {
-    return std::clamp(static_cast<float>((now - start_) / motion::SLOW), 0.0f, 1.0f);
+    return std::clamp(static_cast<float>((now - start_) / seconds()), 0.0f, 1.0f);
 }
 
 GlideRect Glide::at(double now) const {
     const float p = progress(now);
     if (p >= 1) return to_;
-    const float e = motion::spring(p);
+    const float e = curve_ == Curve::Spring ? motion::spring(p) : motion::easeOut(p);
     const auto mix = [e](float a, float b) { return a + (b - a) * e; };
     return {mix(from_.x, to_.x), mix(from_.y, to_.y), std::max(0.0f, mix(from_.w, to_.w)),
             std::max(0.0f, mix(from_.h, to_.h))};
@@ -41,7 +41,7 @@ GlideRect Glide::update(int option, GlideRect target, double now, bool animate) 
         placed_ = true;
         option_ = option;
         from_ = to_ = target;
-        start_ = now - motion::SLOW;
+        start_ = now - seconds();
         return target;
     }
     if (option != option_) {
