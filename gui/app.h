@@ -252,6 +252,10 @@ private:
     int viewPly_ = 0;
     bool flipped_ = false;
     bool gameOverDismissed_ = false;
+    bool gameOverCardShown_ = false; // last frame, so its pop starts when it appears
+    double gameOverShownAt_ = -1e9;  // ImGui time
+    int checkRipplePly_ = -1;        // the position in check whose ripple has been started, or -1
+    double checkRippleAt_ = -1e9;
     bool resignConfirm_ = false;
     bool openShortcuts_ = false; // popups are opened at the root ID scope, not from inside a menu
     bool openAbout_ = false;

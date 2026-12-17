@@ -30,6 +30,15 @@ struct Entrance {
 };
 Entrance entrance(double age, bool animate = true);
 
+// Something that pops up to announce itself, such as the card at the end of a game: it fades in over FAST and, with
+// motion on, grows from a little smaller than full size, springing just past it before it settles (SLOW).
+struct Pop {
+    float alpha = 1;
+    float scale = 1;
+    bool done() const { return alpha >= 1 && scale == 1; }
+};
+Pop pop(double age, bool animate = true);
+
 } // namespace motion
 
 struct GlideRect {

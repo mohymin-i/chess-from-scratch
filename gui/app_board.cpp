@@ -113,6 +113,20 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         for (int i = 6; i >= 1; --i) {
             draw->AddCircleFilled(c, sq * 0.09f * i, toU32(t.check, 0.18f), 32);
         }
+        // And once, as the check is given (when the piece lands), a ring that ripples out from it and fades.
+        const double now = ImGui::GetTime();
+        if (checkRipplePly_ != viewPly_ && !animation_) {
+            checkRipplePly_ = viewPly_;
+            checkRippleAt_ = now;
+        }
+        const float p = static_cast<float>(now - checkRippleAt_) / motion::SLOW;
+        if (motionOn() && p < 1) {
+            draw->AddCircle(c, sq * (0.45f + 0.5f * motion::easeOut(p)), toU32(t.check, 0.7f * (1 - p)), 48,
+                            std::max(1.5f, sq * 0.05f * (1 - p)));
+            animatedThisFrame_ = true;
+        }
+    } else {
+        checkRipplePly_ = -1;
     }
 
     // Hovered target square while dragging.
@@ -538,10 +552,21 @@ void App::drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size) {
 
 void App::drawGameOverCard(const BoardGeometry& g) {
     const GameStatus status = game_.status();
-    if (!status.isOver() || gameOverDismissed_ || !live() || animation_) return;
+    if (!status.isOver() || gameOverDismissed_ || !live() || animation_) {
+        gameOverCardShown_ = false;
+        return;
+    }
     const Theme& t = theme();
+    // It pops up over the board: fading in, growing a little past full size and settling.
+    const double now = ImGui::GetTime();
+    if (!gameOverCardShown_) gameOverShownAt_ = now;
+    gameOverCardShown_ = true;
+    const motion::Pop pop = motion::pop(now - gameOverShownAt_, motionOn());
+    if (!pop.done()) animatedThisFrame_ = true;
+    const ImVec2 center(g.x + g.size / 2, g.y + g.size / 2);
     const float w = std::min(px(300), g.size * 0.8f);
-    ImGui::SetNextWindowPos(ImVec2(g.x + g.size / 2, g.y + g.size / 2), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, pop.alpha);
+    ImGui::SetNextWindowPos(center, ImGuiCond_Always, ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(ImVec2(w, 0));
     ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyle().Colors[ImGuiCol_PopupBg]);
     ImGui::PushStyleColor(ImGuiCol_Border, t.border);
@@ -597,5 +622,14 @@ void App::drawGameOverCard(const BoardGeometry& g) {
         view_ = View::Play;
         settings_.showSideBar = true;
     }
+    // ImGui can't scale a window, so scale what it drew, about the card's middle. Only the drawing grows: the buttons
+    // answer where they'll settle, which is never more than a few pixels away.
+    ImDrawList* drawn = ImGui::GetWindowDrawList();
     ImGui::End();
+    ImGui::PopStyleVar(); // Alpha
+    if (pop.scale != 1) {
+        for (ImDrawVert& v : drawn->VtxBuffer) {
+            v.pos = ImVec2(center.x + (v.pos.x - center.x) * pop.scale, center.y + (v.pos.y - center.y) * pop.scale);
+        }
+    }
 }

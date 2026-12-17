@@ -356,6 +356,20 @@ TEST(gui_entrance_fades_in_and_settles_into_place) {
     CHECK(motion::entrance(motion::FAST + 0.001, false).done());
 }
 
+TEST(gui_pop_grows_past_full_size_and_settles) {
+    const motion::Pop start = motion::pop(0.0);
+    CHECK_EQ(start.alpha, 0.0f);
+    CHECK(std::abs(start.scale - 0.9f) < 1e-6f);
+    float peak = 0;
+    for (int i = 0; i <= 50; ++i) peak = std::max(peak, motion::pop(motion::SLOW * i / 50).scale);
+    CHECK(peak > 1.0f && peak < 1.02f); // just past full size, not a bounce
+    CHECK(!motion::pop(motion::NORMAL).done());
+    CHECK(motion::pop(motion::SLOW + 0.001).done());
+    const motion::Pop still = motion::pop(0.0, false); // motion off: fades in at full size
+    CHECK_EQ(still.scale, 1.0f);
+    CHECK(motion::pop(motion::FAST + 0.001, false).done());
+}
+
 TEST(gui_glide_appears_in_place_then_springs_to_a_new_choice) {
     Glide glide;
     const GlideRect white{0, 0, 50, 20};

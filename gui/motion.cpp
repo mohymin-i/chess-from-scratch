@@ -25,6 +25,11 @@ motion::Entrance motion::entrance(double age, bool animate) {
     return {easeOut(a / FAST), animate ? 1 - easeOut(a / NORMAL) : 0.0f};
 }
 
+motion::Pop motion::pop(double age, bool animate) {
+    const float a = static_cast<float>(age);
+    return {easeOut(a / FAST), animate ? 0.9f + 0.1f * spring(a / SLOW) : 1.0f};
+}
+
 // ---- Glide ----
 
 float Glide::progress(double now) const {
