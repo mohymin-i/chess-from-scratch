@@ -157,6 +157,7 @@ void App::playOrPropose(Move move, bool animate) {
         playMove(move, std::nullopt, animate);
         return;
     }
+    stopHint(); // the player has made up their mind
     proposed_ = move;
     proposedBoard_ = game_.board();
     proposedBoard_.makeMove(move);
@@ -223,6 +224,7 @@ void App::newGame(int opponent, int color, std::optional<TimeControl> timeContro
     clockStarted_ = false;
     turnStart_ = Clock::now();
     review_.reset();
+    hints_ = {};
     openFile_.clear();
     gameOverDismissed_ = false;
     viewPly_ = 0;
@@ -292,6 +294,7 @@ void App::loadGame(const Game& game, const PgnTags& tags, const std::string& sou
     clockStarted_ = !game_.moves().empty();
     turnStart_ = Clock::now();
     review_.reset();
+    hints_ = {};
     viewPly_ = static_cast<int>(game_.moves().size());
     gameOverDismissed_ = game_.status().isOver();
     animation_.reset();
@@ -316,6 +319,8 @@ void App::afterGameChanged() {
     if (!input_.premoving()) input_.reset();
     proposed_.reset();
     arrows_.clear();
+    stopHint();
+    for (Hints& h : hints_) h.hide();
     if (review_ && reviewKey_ != gameKey()) review_.reset();
     autosave();
 }
@@ -400,6 +405,7 @@ void App::setView(int ply, bool animate) {
     viewPly_ = ply;
     input_.reset();
     proposed_.reset();
+    if (!live()) stopHint();
     arrows_.clear();
     if (stepForward && animate) playMoveSound(ply - 1);
 }
@@ -726,13 +732,79 @@ void App::toggleEvalBar() {
 }
 
 void App::updateAnalysis() {
-    if (!settings_.showEvalBar || botWorker_.busy() || pendingReply_) return;
+    if (!(settings_.showEvalBar || hintThinking_) || botWorker_.busy() || pendingReply_) return;
     const std::uint64_t key = viewedBoard().hash() ^ (static_cast<std::uint64_t>(viewPly_ + 1) << 48);
     if (key == analysisKey_) return;
     analysisKey_ = key;
     const std::vector<std::uint64_t>& all = game_.positionHistory();
     const std::vector<std::uint64_t> history(all.begin(), all.begin() + std::min<std::size_t>(viewPly_ + 1, all.size()));
     analysisWorker_.analyze(viewedBoard(), history, key);
+}
+
+bool App::canAskHint() const {
+    return humanToMove() && !hintThinking_ && hintStep() != Hints::Step::Move &&
+           hintsToMove().canAsk(game_.board().hash());
+}
+
+void App::askHint() {
+    if (!humanToMove()) {
+        notify(game_.status().isOver() ? "The game is over" : "Hints are for your own turn", theme().info);
+        return;
+    }
+    if (!live()) setView(static_cast<int>(game_.moves().size()), false); // it's about the position being played
+    cancelProposed();
+    input_.reset();
+    Hints& hints = hints_[static_cast<int>(game_.board().sideToMove())];
+    if (hints.ask(game_.board().hash())) {
+        hintShownAt_ = ImGui::GetTime();
+        showHintToast();
+    } else if (hints.left() <= 0) {
+        notify("No hints left in this game", theme().warning);
+    } else if (!hintThinking_) {
+        hintThinking_ = true;
+        hintAsked_ = Clock::now();
+    }
+}
+
+void App::updateHint() {
+    if (!hintThinking_) return;
+    const std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
+    if (!info || info->key != analysisKey_ || info->pv.empty()) return;
+    // Deep enough to trust, or as deep as it gets in about a second.
+    constexpr int DEPTH = 14;
+    constexpr std::chrono::milliseconds PATIENCE{900};
+    if (!info->finished && info->depth < DEPTH && Clock::now() - hintAsked_ < PATIENCE) return;
+    const Move move = info->pv[0];
+    stopHint();
+    hints_[static_cast<int>(game_.board().sideToMove())].give(game_.board().hash(), move);
+    hintShownAt_ = ImGui::GetTime();
+    autosave(); // closing the app doesn't give the hint back
+    showHintToast();
+}
+
+void App::stopHint() {
+    if (!hintThinking_) return;
+    hintThinking_ = false;
+    if (!settings_.showEvalBar) {
+        analysisWorker_.cancel();
+        analysisKey_ = 0;
+    }
+}
+
+void App::showHintToast() {
+    static constexpr const char* NAMES[] = {"pawn", "knight", "bishop", "rook", "queen", "king"};
+    const Board& board = game_.board();
+    const Hints& hints = hintsToMove();
+    const Move move = hints.move(board.hash());
+    if (hintStep() == Hints::Step::Move) {
+        notify("Hint: " + toSan(board, move), theme().info);
+        return;
+    }
+    const char* piece = NAMES[static_cast<int>(board.pieceAt(move.from())->type)];
+    const int left = hints.left();
+    notify(std::string("Hint: look at the ") + piece + " on " + squareToString(move.from()) + ". Press H to see the move. " +
+               (left == 0 ? "No hints" : std::to_string(left) + (left == 1 ? " hint" : " hints")) + " left.",
+           theme().info);
 }
 
 std::string App::statusText() const {
@@ -757,7 +829,7 @@ std::string App::statusText() const {
 
 int App::idleWaitMs() const {
     const bool moving = animation_ || animatedThisFrame_ || input_.dragging() || botWorker_.busy() || pendingReply_ ||
-                        premove_ || reviewWorker_.busy() || !toasts_.empty() || ImGui::IsAnyItemActive();
+                        premove_ || reviewWorker_.busy() || hintThinking_ || !toasts_.empty() || ImGui::IsAnyItemActive();
     if (moving) return 0;
     // The analysis updates its numbers as it deepens, and a running clock shows tenths in its last 20 seconds.
     if (settings_.showEvalBar || clockRunning()) return 100;

@@ -521,6 +521,7 @@ void App::frame() {
     updateClocks();
     startBotIfNeeded();
     updateAnalysis();
+    updateHint();
 
     const std::string title = "Chess from Scratch \xe2\x80\x94 " + gameTitle();
     if (title != windowTitle_) {
@@ -628,6 +629,7 @@ void App::drawMenuBar() {
         if (ImGui::MenuItem("Take Back", keys(true, false, "Z").c_str(), false, !game_.moves().empty() || proposed_)) {
             takeback();
         }
+        if (ImGui::MenuItem("Hint", "H", false, canAskHint())) askHint();
         if (ImGui::MenuItem("Resign", nullptr, false, !over)) {
             if (settings_.confirmResign) resignConfirm_ = true;
             else resign();
@@ -908,6 +910,20 @@ void App::drawPlayView() {
         }
         ImGui::SameLine();
         if (ImGui::Button("Flip")) flipped_ = !flipped_;
+        // Hint, on the same line if the side bar is wide enough.
+        const std::string hint = hintThinking_                          ? "Thinking...###hint"
+                                 : hintStep() == Hints::Step::Piece ? "Show move###hint"
+                                                                    : "Hint (" + std::to_string(hintsToMove().left()) + ")###hint";
+        const float hintW = ImGui::CalcTextSize(hint.c_str(), nullptr, true).x + 2 * ImGui::GetStyle().FramePadding.x;
+        const float right = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + hintW;
+        if (right <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();
+        ImGui::BeginDisabled(!canAskHint());
+        if (ImGui::Button(hint.c_str())) askHint();
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Shows which piece to move, then the move if you ask again (H). %d a game.",
+                              Hints::PER_GAME);
+        }
     }
 }
 
@@ -1554,6 +1570,7 @@ void App::drawStatusBar(ImVec2 pos, ImVec2 size) {
     if (botWorker_.busy() || pendingReply_) {
         item(playerName(game_.board().sideToMove()) + " is thinking", false, nullptr, nullptr, true);
     }
+    if (hintThinking_) item("Finding a hint", false, nullptr, nullptr, true);
     if (reviewWorker_.busy()) {
         item("Reviewing " + std::to_string(reviewWorker_.done()) + "/" + std::to_string(reviewWorker_.total()), false,
              "Game review in progress", [this] { view_ = View::Review; settings_.showSideBar = true; }, true);
@@ -1690,6 +1707,7 @@ void App::buildCommands() {
     });
     add("Game: Rematch", "", [this] { rematch(); });
     add("Game: Take Back", keys(true, false, "Z"), [this] { takeback(); });
+    add("Game: Hint", "H", [this] { askHint(); });
     add("Game: Resign", "", [this] {
         if (settings_.confirmResign) resignConfirm_ = true;
         else resign();
@@ -1820,6 +1838,7 @@ void App::handleShortcuts() {
     if (ImGui::IsKeyPressed(ImGuiKey_Home, false) || ImGui::IsKeyPressed(ImGuiKey_UpArrow, false)) setView(0, false);
     if (ImGui::IsKeyPressed(ImGuiKey_End, false) || ImGui::IsKeyPressed(ImGuiKey_DownArrow, false)) setView(last, false);
     if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !io.KeyCtrl && !io.KeySuper) flipped_ = !flipped_;
+    if (ImGui::IsKeyPressed(ImGuiKey_H, false) && !io.KeyCtrl && !io.KeySuper) askHint();
     if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
         confirmProposed();
     }
@@ -2017,7 +2036,7 @@ void App::drawModals() {
         const std::pair<std::string, std::string> rows[] = {
             {"Command palette", keys(true, true, "P")}, {"New game", keys(true, false, "N")},
             {"Open / Save", keys(true, false, "O") + " / " + keys(true, false, "S")},
-            {"Take back", keys(true, false, "Z")}, {"Flip board", "F"},
+            {"Take back", keys(true, false, "Z")}, {"Hint", "H"}, {"Flip board", "F"},
             {"Step through moves", "\xe2\x86\x90 \xe2\x86\x92"}, {"Start / latest", "Home / End"},
             {"Evaluation bar", keys(true, false, "E")}, {"Side bar / panel", keys(true, false, "B") + " / " + keys(true, false, "J")},
             {"Copy FEN / paste FEN or PGN", keys(true, true, "C") + " / " + keys(true, true, "V")},

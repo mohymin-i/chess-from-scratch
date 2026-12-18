@@ -40,6 +40,7 @@
 #include "board_view.h"
 #include "bot.h"
 #include "game.h"
+#include "hints.h"
 #include "imgui.h"
 #include "motion.h"
 #include "pgn.h"
@@ -177,6 +178,14 @@ private:
     void startReview();
     void updateAnalysis();
     void toggleEvalBar();
+    // A hint for the player to move: the piece first, then the move. The engine thinks for a moment before a new one.
+    void askHint();
+    bool canAskHint() const;
+    void updateHint();
+    void stopHint(); // gives up on the one being worked out, which then costs nothing
+    const Hints& hintsToMove() const { return hints_[static_cast<int>(game_.board().sideToMove())]; }
+    Hints::Step hintStep() const { return hintsToMove().step(game_.board().hash()); }
+    void showHintToast();
 
     // ---- Interface ----
     const Theme& theme() const;
@@ -306,6 +315,10 @@ private:
     std::optional<GameAnalysis> review_;
     double reviewShownAt_ = -1e9; // ImGui time the latest review arrived, as its results fade up
     std::uint64_t reviewKey_ = 0;
+    std::array<Hints, 2> hints_; // each player's
+    bool hintThinking_ = false;
+    Clock::time_point hintAsked_;
+    double hintShownAt_ = -1e9; // ImGui time, for its fade
 
     View view_ = View::Play;
     PanelTab panelTab_ = PanelTab::Problems;
