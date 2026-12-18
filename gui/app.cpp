@@ -785,7 +785,13 @@ void App::askHint() {
 void App::updateHint() {
     if (!hintThinking_) return;
     const std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
-    if (!info || info->key != analysisKey_ || info->pv.empty()) return;
+    if (!info || info->key != analysisKey_) return;
+    if (info->pv.empty()) {
+        if (!info->finished) return;
+        stopHint(); // it ran out of time before finding anything, which costs nothing
+        notify("The engine couldn't find a hint for this position", theme().warning);
+        return;
+    }
     // Deep enough to trust, or as deep as it gets in about a second.
     constexpr int DEPTH = 14;
     constexpr std::chrono::milliseconds PATIENCE{900};

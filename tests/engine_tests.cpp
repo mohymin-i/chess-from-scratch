@@ -231,6 +231,21 @@ TEST(search_limits_are_respected) {
     CHECK(s.depth >= 1);
 }
 
+TEST(search_stops_in_positions_full_of_queens) {
+    // Following every capture from here takes over ten million nodes, all of them in the first iteration.
+    const Board queens = Board::fromFen("qqqqkqqq/q6q/8/8/8/8/Q6Q/QQQQKQQQ w - - 0 1");
+    std::atomic<bool> stop{true};
+    SearchLimits limits;
+    limits.stop = &stop;
+    Searcher searcher(4);
+    const SearchResult r = searcher.search(queens, {}, limits);
+    CHECK(r.nodes < 110'000);
+    CHECK(!r.bestMove.isNull()); // there's still a move to play
+    MoveList legal;
+    generateLegal(queens, legal);
+    CHECK(legal.contains(r.bestMove));
+}
+
 TEST(search_pv_is_a_legal_line) {
     for (const Board& start : randomPositions(15, 31)) {
         Searcher searcher(4);
