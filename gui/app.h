@@ -236,7 +236,11 @@ private:
     void drawConfirmButtons(ImDrawList* draw, const BoardGeometry& g);
     void drawGameOverCard(const BoardGeometry& g);
     void handleBoardInput(const BoardGeometry& g);
-    void drawArrow(ImDrawList* draw, const BoardGeometry& g, const Arrow& a, ImU32 color);
+    // Arrows with different meanings differ in shape, not only in color: the player's are solid, the engine's is
+    // dashed, and a hint's starts at the ring around the piece to move.
+    enum class ArrowStyle { Solid, Dashed, FromRing };
+    void drawArrow(ImDrawList* draw, const BoardGeometry& g, const Arrow& a, ImU32 color,
+                   ArrowStyle style = ArrowStyle::Solid);
     // `text` cut to `maxWidth` with an ellipsis, at a character boundary, in the current font.
     static std::string fitText(const std::string& text, float maxWidth);
 

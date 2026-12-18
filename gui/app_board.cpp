@@ -101,16 +101,24 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         tint(last.from(), t.lastMove);
         tint(last.to(), t.lastMove);
     }
+    // Pre-moves are framed as well as tinted, so it's not the color alone that tells them from moves played.
+    const auto tintPremove = [&](Square s, const ImVec4& c) {
+        tint(s, c);
+        const float width = std::max(2.0f, std::round(sq * 0.05f));
+        const ImVec2 p(g.squareX(s) + width / 2, g.squareY(s) + width / 2);
+        draw->AddRect(p, ImVec2(p.x + sq - width, p.y + sq - width), toU32(withAlpha(c, 0.9f)), 0, 0, width);
+    };
     if (input_.selected() != NO_SQUARE && live()) {
-        tint(input_.selected(), input_.premoving() ? t.premove : t.selectedSquare);
+        if (input_.premoving()) tintPremove(input_.selected(), t.premove);
+        else tint(input_.selected(), t.selectedSquare);
     }
     if (proposed_) {
         tint(proposed_->from(), t.selectedSquare);
         tint(proposed_->to(), t.selectedSquare);
     }
     if (premove_) {
-        tint(premove_->from, t.premove);
-        tint(premove_->to, withAlpha(t.premove, t.premove.w + 0.15f));
+        tintPremove(premove_->from, t.premove);
+        tintPremove(premove_->to, withAlpha(t.premove, t.premove.w + 0.15f));
     }
     if (proposed_) {
         // A move waiting for a yes has answered any check, and hasn't given one yet.
@@ -226,20 +234,25 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         const Square over = g.squareAt(mouse.x, mouse.y);
         if (over != NO_SQUARE) drawArrow(draw, g, {arrowStart_, over}, toU32(t.ownArrow, 2 / 3.0f));
     }
-    // The engine's best move as a blue arrow, when the evaluation is on (not on a finished game's final position).
+    // The engine's best move as a dashed arrow, when the evaluation is on (not on a finished game's final position).
     if (settings_.showEvalBar && !proposed_ && !(live() && game_.status().isOver())) {
         if (const auto info = currentAnalysis(); info && !info->pv.empty()) {
-            drawArrow(draw, g, {info->pv[0].from(), info->pv[0].to()}, toU32(t.engineArrow));
+            drawArrow(draw, g, {info->pv[0].from(), info->pv[0].to()}, toU32(t.engineArrow),
+                      ArrowStyle::Dashed);
         }
     }
 
-    // A hint, in amber: a ring around the piece to move, then an arrow to where it goes.
+    // A hint: a ring around the piece to move, then an arrow from the ring to where it goes.
     if (const Hints::Step step = hintStep(); step != Hints::Step::None && live() && !proposed_) {
         const Move hint = hintsToMove().move(hintKey());
         const motion::Entrance in = motion::entrance(ImGui::GetTime() - hintShownAt_, motionOn());
         if (!in.done()) animatedThisFrame_ = true;
-        drawArrow(draw, g, {hint.from(), step == Hints::Step::Piece ? hint.from() : hint.to()},
-                  toU32(t.hintArrow, in.alpha));
+        // The ring is there already when the arrow comes, so only the new part fades in.
+        const bool withMove = step == Hints::Step::Move;
+        drawArrow(draw, g, {hint.from(), hint.from()}, toU32(t.hintArrow, withMove ? 1.0f : in.alpha));
+        if (withMove) {
+            drawArrow(draw, g, {hint.from(), hint.to()}, toU32(t.hintArrow, in.alpha), ArrowStyle::FromRing);
+        }
     }
 
     // The dragged piece follows the mouse, above everything else on the board.
@@ -251,11 +264,13 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     }
 }
 
-void App::drawArrow(ImDrawList* draw, const BoardGeometry& g, const Arrow& a, ImU32 color) {
+void App::drawArrow(ImDrawList* draw, const BoardGeometry& g, const Arrow& a, ImU32 color, ArrowStyle style) {
     const float sq = g.squareSize();
     const ImVec2 from(g.squareX(a.from) + sq / 2, g.squareY(a.from) + sq / 2);
+    const float ring = sq * 0.45f;
+    const float ringWidth = sq * 0.07f;
     if (a.from == a.to) {
-        draw->AddCircle(from, sq * 0.45f, color, 40, sq * 0.07f);
+        draw->AddCircle(from, ring, color, 40, ringWidth);
         return;
     }
     const ImVec2 to(g.squareX(a.to) + sq / 2, g.squareY(a.to) + sq / 2);
@@ -266,16 +281,26 @@ void App::drawArrow(ImDrawList* draw, const BoardGeometry& g, const Arrow& a, Im
     const ImVec2 normal(-dir.y, dir.x);
     const float head = sq * 0.42f;
     const float width = sq * 0.17f;
-    const ImVec2 start(from.x + dir.x * sq * 0.25f, from.y + dir.y * sq * 0.25f);
+    const float startAt = style == ArrowStyle::FromRing ? ring + ringWidth / 2 : sq * 0.25f;
+    const ImVec2 start(from.x + dir.x * startAt, from.y + dir.y * startAt);
     const ImVec2 base(to.x - dir.x * head, to.y - dir.y * head);
-    // Shaft and head as one convex shape each, so the overlap doesn't double the transparency.
-    const ImVec2 shaft[4] = {
-        ImVec2(start.x + normal.x * width / 2, start.y + normal.y * width / 2),
-        ImVec2(base.x + normal.x * width / 2, base.y + normal.y * width / 2),
-        ImVec2(base.x - normal.x * width / 2, base.y - normal.y * width / 2),
-        ImVec2(start.x - normal.x * width / 2, start.y - normal.y * width / 2),
-    };
-    draw->AddConvexPolyFilled(shaft, 4, color);
+    // The shaft in one piece or in dashes, and the head: convex shapes that meet without overlapping, so the
+    // transparency is even. The dashes stretch to fit; even a move of one square has two.
+    const float shaftLength = len - head - startAt;
+    const bool dashed = style == ArrowStyle::Dashed;
+    const int pieces = dashed ? std::max(2, static_cast<int>(std::lround(shaftLength / (sq * 0.3f)))) : 1;
+    const float filled = dashed ? 0.6f : 1.0f; // of each piece; the rest is the gap after it
+    for (int i = 0; i < pieces; ++i) {
+        const ImVec2 p = lerp(start, base, static_cast<float>(i) / pieces);
+        const ImVec2 q = lerp(start, base, (i + filled) / pieces);
+        const ImVec2 corners[4] = {
+            ImVec2(p.x + normal.x * width / 2, p.y + normal.y * width / 2),
+            ImVec2(q.x + normal.x * width / 2, q.y + normal.y * width / 2),
+            ImVec2(q.x - normal.x * width / 2, q.y - normal.y * width / 2),
+            ImVec2(p.x - normal.x * width / 2, p.y - normal.y * width / 2),
+        };
+        draw->AddConvexPolyFilled(corners, 4, color);
+    }
     draw->AddTriangleFilled(ImVec2(base.x + normal.x * head * 0.55f, base.y + normal.y * head * 0.55f), to,
                             ImVec2(base.x - normal.x * head * 0.55f, base.y - normal.y * head * 0.55f), color);
 }
