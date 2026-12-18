@@ -58,6 +58,9 @@ private:
     std::array<int, 2> tips_{};
 };
 
+// "2 hints", "1 tutor tip" or "2 hints and 1 tutor tip", for a player who had that much help; empty for none.
+std::string helpText(int hints, int tips);
+
 // The top of the offer's card, `height` tall, over the board: along the bottom edge, the top edge or the middle,
 // whichever hides least of the mistake and of the better move's arrow.
 float tutorCardY(const BoardGeometry& g, float height, float margin, const MoveAnalysis& mistake);

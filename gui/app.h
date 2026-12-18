@@ -209,8 +209,8 @@ private:
     void updateTutor();
     void playOn();
     void toggleTutor();
-    // "You used 2 hints", for a game where either player had any; otherwise empty.
-    std::string hintsText() const;
+    // "You used 2 hints and 1 tutor tip", for a game where either player had any help; otherwise empty.
+    std::string assistanceText() const;
 
     // ---- Interface ----
     const Theme& theme() const;

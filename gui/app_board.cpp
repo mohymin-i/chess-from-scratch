@@ -521,7 +521,7 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
                   icons);
     }
 
-    // Name, a badge (a bot's rating, or how many hints a player has used), and a thinking indicator.
+    // Name, a badge (a bot's rating, or how much help a player has had), and a thinking indicator.
     float x = pos.x + avatar + px(10);
     const std::string name = playerName(color);
     const float lineH = ImGui::GetTextLineHeight();
@@ -538,8 +538,9 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
         ImGui::PopFont();
     };
     if (const int used = hints_[static_cast<int>(color)].used(); used > 0) {
-        badge(std::to_string(used) + (used == 1 ? " hint" : " hints"));
+        badge(helpText(used, 0));
     }
+    if (const int tips = tutor_.tips(color); tips > 0) badge(helpText(0, tips));
     if (!side.human()) {
         badge(std::to_string(builtInBots()[side.bot].approxRating));
         if (toMove && (botWorker_.busy() || pendingReply_)) {
@@ -799,9 +800,9 @@ void App::drawGameOverCard(const BoardGeometry& g) {
         d->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), ImGui::GetColorU32(t.textMuted), px(1.5f));
     }
     ImGui::TextColored(t.textMuted, "%s \xc2\xb7 %s", statusText().c_str(), resultToken(status).c_str());
-    if (const std::string hints = hintsText(); !hints.empty()) {
+    if (const std::string help = assistanceText(); !help.empty()) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(t.textMuted, "%s", hints.c_str());
+        ImGui::TextColored(t.textMuted, "%s", help.c_str());
         ImGui::PopTextWrapPos();
     }
     ImGui::Spacing();

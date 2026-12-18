@@ -127,6 +127,14 @@ TEST(tutor_restores_the_count_from_a_save) {
     }
 }
 
+TEST(tutor_help_text) {
+    CHECK_EQ(helpText(0, 0), std::string());
+    CHECK_EQ(helpText(1, 0), std::string("1 hint"));
+    CHECK_EQ(helpText(3, 0), std::string("3 hints"));
+    CHECK_EQ(helpText(0, 1), std::string("1 tutor tip"));
+    CHECK_EQ(helpText(2, 5), std::string("2 hints and 5 tutor tips"));
+}
+
 TEST(tutor_card_keeps_off_the_moves_it_is_about) {
     const MoveAnalysis low = verdict(Move(A2, A3), Move(B1, C3), MoveQuality::Mistake);  // ranks 1 to 3
     const MoveAnalysis high = verdict(Move(A7, A8), Move(B8, C6), MoveQuality::Mistake); // ranks 6 to 8

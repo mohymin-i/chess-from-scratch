@@ -1167,8 +1167,8 @@ void App::drawSettingsView() {
         bool tutor = settings_.tutor;
         if (checkbox("Tutor mode", tutor)) toggleTutor();
         if (ImGui::IsItemHovered()) {
-            ImGui::SetTooltip("Against a bot: after a clear mistake, shows what was better and offers to take the move "
-                              "back. The bot and the clocks wait meanwhile.");
+            ImGui::SetTooltip("After a clear mistake against a bot, shows what was better and offers to take it back. "
+                              "The clocks wait, and the game is marked as assisted.");
         }
         bool eval = settings_.showEvalBar;
         if (checkbox("Evaluation bar", eval)) toggleEvalBar();

@@ -39,6 +39,12 @@ void Tutor::restore(Color player, std::string_view tips) {
     tips_[static_cast<int>(player)] = readable ? n : 0;
 }
 
+std::string helpText(int hints, int tips) {
+    const auto count = [](int n, const char* what) { return std::to_string(n) + " " + what + (n == 1 ? "" : "s"); };
+    if (tips <= 0) return hints > 0 ? count(hints, "hint") : "";
+    return (hints > 0 ? count(hints, "hint") + " and " : "") + count(tips, "tutor tip");
+}
+
 float tutorCardY(const BoardGeometry& g, float height, float margin, const MoveAnalysis& mistake) {
     const auto hidden = [&](float y) {
         float total = 0;
