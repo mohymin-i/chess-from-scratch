@@ -1,5 +1,14 @@
 #include "palette.h"
 
+namespace {
+
+// The least difference (see colorDifference) at which a highlight is still easy to find, judged by eye: lower for a
+// whole tinted square than for a mark that covers only a part of one.
+constexpr float TINT_VISIBLE = 5;
+constexpr float MARK_VISIBLE = 6;
+
+} // namespace
+
 const std::vector<Palette>& palettes() {
     static const std::vector<Palette> all = {
         {
@@ -47,13 +56,13 @@ const std::vector<Palette>& palettes() {
             .info = rgba(0x3794ff),
             .lightSquare = rgba(0xd4dce6),
             .darkSquare = rgba(0x5b7fa6),
-            .lastMove = rgba(0xdcdcaa, 0.42f),
-            .selectedSquare = rgba(0xdcdcaa, 0.62f),
+            .lastMove = rgba(0xffd33d, 0.42f),
+            .selectedSquare = rgba(0xffd33d, 0.62f),
             .legalMark = rgba(0x1e1e1e, 0.30f),
             .premove = rgba(0xf14c4c, 0.40f),
             .check = rgba(0xf14c4c),
             .ownArrow = rgba(0x89d185, 0.75f),
-            .engineArrow = rgba(0x007fd4, 0.60f),
+            .engineArrow = rgba(0x005fb8, 0.70f),
             .hintArrow = rgba(0xcca700, 0.85f),
         },
         {
@@ -93,4 +102,38 @@ const Palette& findPalette(std::string_view theme) {
     for (const Palette& p : palettes())
         if (theme == p.theme) return p;
     return palettes().front();
+}
+
+SquareColors squaresOf(const Palette& palette, const std::string& boardStyle) {
+    for (std::size_t i = 1; i < squareColors().size(); ++i)
+        if (boardStyle == squareColors()[i].name) return squareColors()[i];
+    return {squareColors().front().name, palette.lightSquare, palette.darkSquare};
+}
+
+std::vector<FaintHighlight> faintHighlights(const Palette& p, const SquareColors& squares, Vision vision) {
+    // The check glow is see-through: a little under half covers the square around the king.
+    const Rgba glow = {p.check.r, p.check.g, p.check.b, 0.45f};
+    const struct {
+        Highlight highlight;
+        Rgba color;
+        float visible;
+    } drawn[] = {
+        {Highlight::LastMove, p.lastMove, TINT_VISIBLE},
+        {Highlight::SelectedSquare, p.selectedSquare, TINT_VISIBLE},
+        {Highlight::LegalMoves, p.legalMark, MARK_VISIBLE},
+        {Highlight::Premove, p.premove, TINT_VISIBLE},
+        {Highlight::Check, glow, TINT_VISIBLE},
+        {Highlight::OwnArrow, p.ownArrow, MARK_VISIBLE},
+        {Highlight::EngineArrow, p.engineArrow, MARK_VISIBLE},
+        {Highlight::Hint, p.hintArrow, MARK_VISIBLE},
+    };
+    std::vector<FaintHighlight> faint;
+    for (const auto& d : drawn) {
+        const auto hard = [&](const Rgba& square) {
+            return colorDifference(simulate(blend(d.color, square), vision), simulate(square, vision)) < d.visible;
+        };
+        const FaintHighlight f = {d.highlight, hard(squares.light), hard(squares.dark)};
+        if (f.onLight || f.onDark) faint.push_back(f);
+    }
+    return faint;
 }

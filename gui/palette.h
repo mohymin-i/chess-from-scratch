@@ -42,5 +42,19 @@ const std::vector<Palette>& palettes();
 const std::vector<SquareColors>& squareColors();
 // The theme's palette; the first (the default theme's) when there's no such theme.
 const Palette& findPalette(std::string_view theme);
+// The squares the player sees: the board style's, or the theme's own for "Theme" and for names there's no style for.
+SquareColors squaresOf(const Palette& palette, const std::string& boardStyle);
+
+// Everything that's drawn on the board to tell the player something.
+enum class Highlight { LastMove, SelectedSquare, LegalMoves, Premove, Check, OwnArrow, EngineArrow, Hint };
+
+struct FaintHighlight {
+    Highlight highlight;
+    bool onLight; // hard to see on the light squares
+    bool onDark;
+};
+// The highlights that are hard to see on those squares, for someone with that color vision.
+std::vector<FaintHighlight> faintHighlights(const Palette& palette, const SquareColors& squares,
+                                            Vision vision = Vision::Typical);
 
 #endif // CHESS_FROM_SCRATCH_PALETTE_H

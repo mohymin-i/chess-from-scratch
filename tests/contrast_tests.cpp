@@ -15,6 +15,17 @@ float differenceFor(Vision vision, const Rgba& a, const Rgba& b) {
     return colorDifference(simulate(a, vision), simulate(b, vision));
 }
 
+// Which highlights can't be seen on those squares, for a failed test to show: empty when they all can.
+std::string faintOn(const Palette& p, const std::string& boardStyle, Vision vision = Vision::Typical) {
+    static const char* const names[] = {"last move", "selected square", "legal moves",    "pre-move",
+                                        "check",     "own arrow",       "engine's arrow", "hint"};
+    std::string list;
+    for (const FaintHighlight& f : faintHighlights(p, squaresOf(p, boardStyle), vision)) {
+        list += std::string(list.empty() ? p.theme : ",") + " " + names[static_cast<int>(f.highlight)];
+    }
+    return list;
+}
+
 constexpr Rgba BLACK = rgba(0x000000);
 constexpr Rgba WHITE = rgba(0xffffff);
 } // namespace
@@ -84,4 +95,42 @@ TEST(palette_is_found_by_the_theme_s_name) {
     CHECK(names.count(AppSettings{}.theme) == 1);
     CHECK_EQ(std::string(findPalette("No Such Theme").theme), AppSettings{}.theme);
     CHECK_EQ(std::string(squareColors().front().name), AppSettings{}.boardStyle);
+}
+
+TEST(palette_squares_come_from_the_board_style_or_the_theme) {
+    const Palette& dark = findPalette("GitHub Dark");
+    CHECK_EQ(colorDifference(squaresOf(dark, "Theme").dark, dark.darkSquare), 0.0f);
+    CHECK_EQ(colorDifference(squaresOf(dark, "No Such Style").light, dark.lightSquare), 0.0f);
+    CHECK_EQ(colorDifference(squaresOf(dark, "Brown").light, rgba(0xf0d9b5)), 0.0f);
+}
+
+TEST(every_theme_s_highlights_show_on_its_own_board) {
+    for (const Palette& p : palettes()) {
+        CHECK_EQ(faintOn(p, "Theme"), "");
+    }
+}
+
+TEST(a_highlight_too_like_its_square_is_found) {
+    // Dark dots on dark squares.
+    const Palette& light = findPalette("VS Code Light+");
+    const auto onSlate = faintHighlights(light, squaresOf(light, "Slate"));
+    CHECK_EQ(onSlate.size(), 1u);
+    CHECK(onSlate[0].highlight == Highlight::LegalMoves && onSlate[0].onDark && !onSlate[0].onLight);
+
+    // A highlight the color of the light squares.
+    Palette p = findPalette("GitHub Dark");
+    p.lightSquare = p.lastMove;
+    p.lightSquare.a = 1;
+    const auto faint = faintHighlights(p, squaresOf(p, "Theme"));
+    CHECK(!faint.empty() && faint[0].highlight == Highlight::LastMove && faint[0].onLight && !faint[0].onDark);
+
+    // The red glow of check on green squares, for someone who can't tell the two apart.
+    const Palette& dark = findPalette("GitHub Dark");
+    const auto glowIsFaint = [&](Vision vision) {
+        for (const FaintHighlight& f : faintHighlights(dark, squaresOf(dark, "Green"), vision))
+            if (f.highlight == Highlight::Check) return f.onDark;
+        return false;
+    };
+    CHECK(!glowIsFaint(Vision::Typical));
+    CHECK(glowIsFaint(Vision::Deuteranopia));
 }
