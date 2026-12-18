@@ -297,6 +297,7 @@ void App::loadGame(const Game& game, const PgnTags& tags, const std::string& sou
     clockStarted_ = !game_.moves().empty();
     turnStart_ = Clock::now();
     review_.reset();
+    openFile_.clear(); // openPath() sets it again: anything else, such as a paste, must not be saved over that file
     for (int i = 0; i < 2; ++i) {
         const std::string* used = findTag(tags, HINT_TAGS[i]);
         hints_[i].restore(used ? *used : "");
@@ -629,7 +630,6 @@ void App::openPath(const std::filesystem::path& path) {
     if (path.extension() == ".fen") {
         try {
             loadGame(Game(Board::fromFen(trimmed(*text))), {}, path.filename().string());
-            openFile_.clear();
         } catch (const std::exception& e) {
             notify(std::string("Not a valid position: ") + e.what(), theme().danger);
         }
