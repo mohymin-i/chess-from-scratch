@@ -186,6 +186,8 @@ private:
     const Hints& hintsToMove() const { return hints_[static_cast<int>(game_.board().sideToMove())]; }
     Hints::Step hintStep() const { return hintsToMove().step(game_.board().hash()); }
     void showHintToast();
+    // "You used 2 hints", for a game where either player had any; otherwise empty.
+    std::string hintsText() const;
 
     // ---- Interface ----
     const Theme& theme() const;

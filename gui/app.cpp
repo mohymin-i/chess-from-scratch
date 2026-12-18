@@ -17,6 +17,9 @@ namespace {
 constexpr const char* TIME_CONTROLS[] = {"", "60+0", "180+2", "300+3", "600+5", "900+10", "1800+0"};
 constexpr int NUM_TIME_CONTROLS = static_cast<int>(std::size(TIME_CONTROLS));
 
+// How many hints each player used, in saved games. Not standard PGN tags, which other programs skip or show as they are.
+constexpr const char* HINT_TAGS[] = {"WhiteHints", "BlackHints"};
+
 std::string todayPgnDate() {
     const std::time_t now = std::time(nullptr);
     std::tm local{};
@@ -294,7 +297,10 @@ void App::loadGame(const Game& game, const PgnTags& tags, const std::string& sou
     clockStarted_ = !game_.moves().empty();
     turnStart_ = Clock::now();
     review_.reset();
-    hints_ = {};
+    for (int i = 0; i < 2; ++i) {
+        const std::string* used = findTag(tags, HINT_TAGS[i]);
+        hints_[i].restore(used ? *used : "");
+    }
     viewPly_ = static_cast<int>(game_.moves().size());
     gameOverDismissed_ = game_.status().isOver();
     animation_.reset();
@@ -555,6 +561,10 @@ PgnTags App::currentTags() const {
         }
     }
     if (timeControl_) tags.push_back({"TimeControl", timeControl_->toPgnTag()});
+    // A game played with hints says so, wherever the file goes.
+    for (int i = 0; i < 2; ++i) {
+        if (hints_[i].used() > 0) tags.push_back({HINT_TAGS[i], std::to_string(hints_[i].used())});
+    }
     return tags;
 }
 
@@ -805,6 +815,17 @@ void App::showHintToast() {
     notify(std::string("Hint: look at the ") + piece + " on " + squareToString(move.from()) + ". Press H to see the move. " +
                (left == 0 ? "No hints" : std::to_string(left) + (left == 1 ? " hint" : " hints")) + " left.",
            theme().info);
+}
+
+std::string App::hintsText() const {
+    std::string text;
+    for (int i = 0; i < 2; ++i) {
+        const int used = hints_[i].used();
+        if (used == 0) continue;
+        if (!text.empty()) text += " \xc2\xb7 ";
+        text += playerName(static_cast<Color>(i)) + " used " + std::to_string(used) + (used == 1 ? " hint" : " hints");
+    }
+    return text;
 }
 
 std::string App::statusText() const {

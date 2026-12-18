@@ -481,23 +481,27 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
                   icons);
     }
 
-    // Name, a rating badge for bots, and a thinking indicator.
+    // Name, a badge (a bot's rating, or how many hints a player has used), and a thinking indicator.
     float x = pos.x + avatar + px(10);
     const std::string name = playerName(color);
     const float lineH = ImGui::GetTextLineHeight();
     const bool toMove = board.sideToMove() == color && !game_.status().isOver() && live();
     draw->AddText(ImVec2(x, cy - lineH + px(1)), toU32(t.text), name.c_str());
     float nameEnd = x + ImGui::CalcTextSize(name.c_str()).x;
-    if (!side.human()) {
-        const BotSettings& b = builtInBots()[side.bot];
-        const std::string badge = std::to_string(b.approxRating);
+    const auto badge = [&](const std::string& text) {
         ImGui::PushFont(nullptr, 11.0f);
-        const ImVec2 bs = ImGui::CalcTextSize(badge.c_str());
+        const ImVec2 bs = ImGui::CalcTextSize(text.c_str());
         const ImVec2 b0(nameEnd + px(8), cy - lineH + px(1) + (lineH - bs.y) / 2 - px(1));
         draw->AddRect(b0, ImVec2(b0.x + bs.x + px(12), b0.y + bs.y + px(2)), toU32(t.textMuted), px(20), ImDrawFlags_None, 1.0f);
-        draw->AddText(ImVec2(b0.x + px(6), b0.y + px(1)), toU32(t.textMuted), badge.c_str());
+        draw->AddText(ImVec2(b0.x + px(6), b0.y + px(1)), toU32(t.textMuted), text.c_str());
         nameEnd = b0.x + bs.x + px(12);
         ImGui::PopFont();
+    };
+    if (const int used = hints_[static_cast<int>(color)].used(); used > 0) {
+        badge(std::to_string(used) + (used == 1 ? " hint" : " hints"));
+    }
+    if (!side.human()) {
+        badge(std::to_string(builtInBots()[side.bot].approxRating));
         if (toMove && (botWorker_.busy() || pendingReply_)) {
             // Three dots pulsing in turn while the bot thinks.
             const float time = static_cast<float>(ImGui::GetTime());
@@ -685,6 +689,11 @@ void App::drawGameOverCard(const BoardGeometry& g) {
         d->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), ImGui::GetColorU32(t.textMuted), px(1.5f));
     }
     ImGui::TextColored(t.textMuted, "%s \xc2\xb7 %s", statusText().c_str(), resultToken(status).c_str());
+    if (const std::string hints = hintsText(); !hints.empty()) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(t.textMuted, "%s", hints.c_str());
+        ImGui::PopTextWrapPos();
+    }
     ImGui::Spacing();
     ImGui::Spacing();
     const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
