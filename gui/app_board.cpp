@@ -7,6 +7,7 @@
 #include "app.h"
 #include "movegen.h"
 #include "pieces.h"
+#include "san.h"
 
 namespace {
 
@@ -67,13 +68,14 @@ void App::drawBoardArea(ImVec2 pos, ImVec2 size) {
 
     drawBoard(draw, g);
     handleBoardInput(g);
+    drawConfirmButtons(draw, g);
     drawPromotionPicker(ImGui::GetForegroundDrawList(), g);
     drawGameOverCard(g);
 }
 
 void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     const Theme& t = theme();
-    const Board& board = viewedBoard();
+    const Board& board = proposed_ ? proposedBoard_ : viewedBoard();
     const float sq = g.squareSize();
     const ImVec4 light = lightSquareColor();
     const ImVec4 dark = darkSquareColor();
@@ -102,11 +104,17 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     if (input_.selected() != NO_SQUARE && live()) {
         tint(input_.selected(), input_.premoving() ? withAlpha(t.danger, 0.4f) : t.selectedSquare);
     }
+    if (proposed_) {
+        tint(proposed_->from(), t.selectedSquare);
+        tint(proposed_->to(), t.selectedSquare);
+    }
     if (premove_) {
         tint(premove_->from, withAlpha(t.danger, 0.4f));
         tint(premove_->to, withAlpha(t.danger, 0.55f));
     }
-    if (inCheck(board)) {
+    if (proposed_) {
+        // A move waiting for a yes has answered any check, and hasn't given one yet.
+    } else if (inCheck(board)) {
         // A soft glow under the king in check.
         const Square k = kingSquare(board, board.sideToMove());
         const ImVec2 c(g.squareX(k) + sq / 2, g.squareY(k) + sq / 2);
@@ -220,7 +228,7 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         if (over != NO_SQUARE) drawArrow(draw, g, {arrowStart_, over}, toU32(withAlpha(t.success, 0.5f)));
     }
     // The engine's best move as a blue arrow, when the evaluation is on (not on a finished game's final position).
-    if (settings_.showEvalBar && !(live() && game_.status().isOver())) {
+    if (settings_.showEvalBar && !proposed_ && !(live() && game_.status().isOver())) {
         if (const auto info = analysisWorker_.latest(); info && info->key == analysisKey_ && !info->pv.empty()) {
             drawArrow(draw, g, {info->pv[0].from(), info->pv[0].to()}, toU32(withAlpha(t.accent, 0.6f)));
         }
@@ -289,7 +297,7 @@ void App::handleBoardInput(const BoardGeometry& g) {
         if (outcome == MoveInput::Outcome::Move) {
             const Move m = input_.move();
             input_.reset();
-            playMove(m, std::nullopt, animate);
+            playOrPropose(m, animate);
         } else if (outcome == MoveInput::Outcome::NeedsPromotion) {
             promotionFrame_ = ImGui::GetFrameCount();
         } else if (outcome == MoveInput::Outcome::Premove) {
@@ -298,6 +306,28 @@ void App::handleBoardInput(const BoardGeometry& g) {
     };
 
     if (input_.promotionPending()) return; // the picker takes the clicks
+
+    if (proposed_) {
+        // A move waits for a yes: its button, or the destination again. (Not the second half of a double click, which
+        // would make a slip of the mouse count as both.) Anything else on the board takes it back, and a click there
+        // then carries on as usual, so another piece can be picked up straight away.
+        using Hit = ConfirmButtons::Hit;
+        const Hit hit = hovered ? confirmButtons(g, proposed_->to()).hit(mouse.x, mouse.y) : Hit::None;
+        const bool again = hovered && hit == Hit::None && over == proposed_->to();
+        if (hit != Hit::None || again) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+            cancelProposed();
+            return;
+        }
+        if (!hovered || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return;
+        if (again && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) return;
+        if (hit == Hit::Accept || again) {
+            confirmProposed();
+            return;
+        }
+        cancelProposed();
+        if (hit == Hit::Cancel) return;
+    }
 
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         arrows_.clear();
@@ -339,6 +369,44 @@ void App::handleBoardInput(const BoardGeometry& g) {
     }
 }
 
+void App::drawConfirmButtons(ImDrawList* draw, const BoardGeometry& g) {
+    if (!proposed_) return;
+    const Theme& t = theme();
+    const ConfirmButtons b = confirmButtons(g, proposed_->to());
+    const motion::Pop pop = motion::pop(ImGui::GetTime() - proposedAt_, motionOn());
+    if (!pop.done()) animatedThisFrame_ = true;
+    const ImVec2 mouse = ImGui::GetMousePos();
+    const ConfirmButtons::Hit hit =
+        ImGui::IsWindowHovered() ? b.hit(mouse.x, mouse.y) : ConfirmButtons::Hit::None;
+    const float r = b.radius * pop.scale;
+    const float thick = std::max(2.0f, r * 0.16f);
+    const auto circle = [&](float x, const ImVec4& fill, const ImVec4& edge) {
+        const ImVec2 c(x, b.y);
+        draw->AddCircleFilled(ImVec2(c.x, c.y + px(1.5f)), r + px(1), IM_COL32(0, 0, 0, static_cast<int>(70 * pop.alpha)), 40);
+        draw->AddCircleFilled(c, r, toU32(fill, pop.alpha), 40);
+        draw->AddCircle(c, r, toU32(edge, pop.alpha), 40, px(1));
+    };
+    // Yes: the primary button's color and a tick.
+    circle(b.acceptX, hit == ConfirmButtons::Hit::Accept ? t.buttonHover : t.button, t.border);
+    const ImVec2 tick[] = {ImVec2(b.acceptX - r * 0.42f, b.y + r * 0.02f), ImVec2(b.acceptX - r * 0.12f, b.y + r * 0.34f),
+                           ImVec2(b.acceptX + r * 0.44f, b.y - r * 0.32f)};
+    draw->AddPolyline(tick, 3, toU32(t.buttonText, pop.alpha), 0, thick);
+    // No: a plain button and a cross.
+    ImVec4 plain = ImGui::GetStyle().Colors[ImGuiCol_PopupBg];
+    if (hit == ConfirmButtons::Hit::Cancel) plain = t.secondaryButtonHover;
+    plain.w = 1; // the board must not show through
+    circle(b.cancelX, plain, t.border);
+    const float k = r * 0.32f;
+    const ImU32 cross = toU32(t.text, pop.alpha);
+    draw->AddLine(ImVec2(b.cancelX - k, b.y - k), ImVec2(b.cancelX + k, b.y + k), cross, thick);
+    draw->AddLine(ImVec2(b.cancelX - k, b.y + k), ImVec2(b.cancelX + k, b.y - k), cross, thick);
+    if (hit == ConfirmButtons::Hit::Accept) {
+        ImGui::SetTooltip("Play %s (Enter)", toSan(game_.board(), *proposed_).c_str());
+    } else if (hit == ConfirmButtons::Hit::Cancel) {
+        ImGui::SetTooltip("Take it back (Esc)");
+    }
+}
+
 void App::drawPromotionPicker(ImDrawList* draw, const BoardGeometry& g) {
     if (!input_.promotionPending()) return;
     const Theme& t = theme();
@@ -369,7 +437,7 @@ void App::drawPromotionPicker(ImDrawList* draw, const BoardGeometry& g) {
         if (input_.choosePromotion(game_.legalMoves(), *picked) == MoveInput::Outcome::Move) {
             const Move m = input_.move();
             input_.reset();
-            playMove(m, std::nullopt, false);
+            playOrPropose(m, false);
         }
     } else if (acceptClicks && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
                                 ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsKeyPressed(ImGuiKey_Escape))) {

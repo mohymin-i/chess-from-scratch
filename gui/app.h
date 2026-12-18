@@ -119,6 +119,11 @@ private:
     void rematch();
     void loadGame(const Game& game, const PgnTags& tags, const std::string& source);
     void playMove(Move move, std::optional<int> thinkMs, bool animate);
+    // A move the player picked on the board: played now or, with "Confirm moves" on, shown on the board until they
+    // say yes (confirmProposed) or no (cancelProposed).
+    void playOrPropose(Move move, bool animate);
+    void confirmProposed();
+    void cancelProposed();
     void startMoveAnimation(const Board& before, Move move, int ply, Clock::time_point now);
     void cancelPendingPlay();
     void afterGameChanged(); // rebuild caches, restart engines, autosave
@@ -207,6 +212,7 @@ private:
     void drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float height, Color color);
     void drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size);
     void drawPromotionPicker(ImDrawList* draw, const BoardGeometry& g);
+    void drawConfirmButtons(ImDrawList* draw, const BoardGeometry& g);
     void drawGameOverCard(const BoardGeometry& g);
     void handleBoardInput(const BoardGeometry& g);
     void drawArrow(ImDrawList* draw, const BoardGeometry& g, const Arrow& a, ImU32 color);
@@ -274,6 +280,9 @@ private:
         Square to = NO_SQUARE;
     };
     std::optional<Premove> premove_;
+    std::optional<Move> proposed_; // picked but not played yet: waiting for the player's yes
+    Board proposedBoard_;          // the position it would lead to, shown meanwhile
+    double proposedAt_ = -1e9;     // ImGui time its buttons appear
     std::optional<Animation> animation_;
     std::vector<Arrow> arrows_;
     Square arrowStart_ = NO_SQUARE;

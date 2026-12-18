@@ -148,7 +148,37 @@ void App::cancelPendingPlay() {
     pendingReply_.reset();
     ++ticket_;
     premove_.reset();
+    cancelProposed();
     input_.reset();
+}
+
+void App::playOrPropose(Move move, bool animate) {
+    if (!settings_.confirmMoves) {
+        playMove(move, std::nullopt, animate);
+        return;
+    }
+    proposed_ = move;
+    proposedBoard_ = game_.board();
+    proposedBoard_.makeMove(move);
+    proposedAt_ = ImGui::GetTime();
+    animation_.reset();
+    if (animate && animateMoves()) {
+        startMoveAnimation(game_.board(), move, viewPly_, Clock::now());
+        proposedAt_ += motion::FAST; // once the piece has landed
+    }
+}
+
+void App::confirmProposed() {
+    if (!proposed_) return;
+    const Move move = *proposed_;
+    cancelProposed();
+    playMove(move, std::nullopt, false); // the piece is already there
+}
+
+void App::cancelProposed() {
+    if (!proposed_) return;
+    proposed_.reset();
+    animation_.reset();
 }
 
 void App::startMoveAnimation(const Board& before, Move move, int ply, Clock::time_point now) {
@@ -284,6 +314,7 @@ void App::afterGameChanged() {
     viewPly_ = wasLive ? last : std::clamp(viewPly_, 0, last);
     // A piece picked up for a pre-move stays in hand when the bot's move arrives, and carries on as a normal move.
     if (!input_.premoving()) input_.reset();
+    proposed_.reset();
     arrows_.clear();
     if (review_ && reviewKey_ != gameKey()) review_.reset();
     autosave();
@@ -368,11 +399,16 @@ void App::setView(int ply, bool animate) {
     const bool stepForward = ply == viewPly_ + 1;
     viewPly_ = ply;
     input_.reset();
+    proposed_.reset();
     arrows_.clear();
     if (stepForward && animate) playMoveSound(ply - 1);
 }
 
 void App::takeback() {
+    if (proposed_) {
+        cancelProposed(); // the last thing done was picking this move, so that's what goes back
+        return;
+    }
     if (game_.moves().empty()) return;
     cancelPendingPlay();
     const bool vsBot = !sides_[0].human() || !sides_[1].human();

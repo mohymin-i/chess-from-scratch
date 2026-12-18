@@ -625,7 +625,9 @@ void App::drawMenuBar() {
     }
     if (ImGui::BeginMenu("Game")) {
         const bool over = game_.status().isOver();
-        if (ImGui::MenuItem("Take Back", keys(true, false, "Z").c_str(), false, !game_.moves().empty())) takeback();
+        if (ImGui::MenuItem("Take Back", keys(true, false, "Z").c_str(), false, !game_.moves().empty() || proposed_)) {
+            takeback();
+        }
         if (ImGui::MenuItem("Resign", nullptr, false, !over)) {
             if (settings_.confirmResign) resignConfirm_ = true;
             else resign();
@@ -892,7 +894,7 @@ void App::drawPlayView() {
         ImGui::TextColored(s.isOver() ? t.warning : t.textMuted, "%s", statusText().c_str());
         if (timeControl_) ImGui::TextColored(t.textMuted, "Clock %s", timeControl_->toPgnTag().c_str());
         ImGui::Spacing();
-        ImGui::BeginDisabled(game_.moves().empty());
+        ImGui::BeginDisabled(game_.moves().empty() && !proposed_);
         if (ImGui::Button("Take back")) takeback();
         ImGui::EndDisabled();
         ImGui::SameLine();
@@ -1123,6 +1125,9 @@ void App::drawSettingsView() {
             ImGui::SetTooltip("Move while the bot is thinking: the move is played as soon as the bot has moved, if "
                               "it's legal then. Right-click or Escape cancels it.");
         }
+        toggle("Confirm moves", settings_.confirmMoves,
+               "A move waits on the board for its tick, Enter or a second click on its square; Esc or a click "
+               "elsewhere takes it back. Pre-moves don't ask.");
         toggle("Bots move instantly", settings_.instantBotMoves,
                "Otherwise weaker bots pause briefly, as a person would");
         toggle("Ask before resigning", settings_.confirmResign,
@@ -1542,6 +1547,10 @@ void App::drawStatusBar(ImVec2 pos, ImVec2 size) {
     };
 
     item(statusText(), false, "The game's state", nullptr);
+    if (proposed_) {
+        item("Play " + toSan(game_.board(), *proposed_) + "? Enter for yes, Esc for no", false, "Play this move",
+             [this] { confirmProposed(); });
+    }
     if (botWorker_.busy() || pendingReply_) {
         item(playerName(game_.board().sideToMove()) + " is thinking", false, nullptr, nullptr, true);
     }
@@ -1811,8 +1820,12 @@ void App::handleShortcuts() {
     if (ImGui::IsKeyPressed(ImGuiKey_Home, false) || ImGui::IsKeyPressed(ImGuiKey_UpArrow, false)) setView(0, false);
     if (ImGui::IsKeyPressed(ImGuiKey_End, false) || ImGui::IsKeyPressed(ImGuiKey_DownArrow, false)) setView(last, false);
     if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !io.KeyCtrl && !io.KeySuper) flipped_ = !flipped_;
+    if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
+        confirmProposed();
+    }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         input_.reset();
+        cancelProposed();
         arrows_.clear();
         cancelPremove();
     }
@@ -2009,7 +2022,8 @@ void App::drawModals() {
             {"Evaluation bar", keys(true, false, "E")}, {"Side bar / panel", keys(true, false, "B") + " / " + keys(true, false, "J")},
             {"Copy FEN / paste FEN or PGN", keys(true, true, "C") + " / " + keys(true, true, "V")},
             {"Zoom", keys(true, false, "=") + " " + keys(true, false, "-") + " " + keys(true, false, "0")},
-            {"Draw an arrow", "Right-drag on the board"}, {"Clear arrows, selection and pre-move", "Esc"},
+            {"Draw an arrow", "Right-drag on the board"}, {"Play a move waiting to be confirmed", "Enter"},
+            {"Clear arrows, selection, pre-move and waiting move", "Esc"},
         };
         if (ImGui::BeginTable("##keys", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_PadOuterX)) {
             for (const auto& [what, key] : rows) {

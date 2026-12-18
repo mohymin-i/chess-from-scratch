@@ -65,6 +65,8 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
 - Click or drag to move; right-drag draws arrows. Arrow keys step through the game. While a bot thinks you can
   pre-move: the move shows in red and is played the moment the bot has moved, if it's legal then (right-click or
   Escape cancels it; it can be turned off in Settings).
+- To guard against slips of the mouse, turn on Confirm moves in Settings: a move then waits on the board until you
+  click its tick (or press Enter), and Escape or a click elsewhere takes it back.
 - Play any of the six bots or a friend, with or without a clock, then review the game: accuracy, mistakes in the
   Problems panel, and the engine's choice for each.
 - The game in progress is saved after every move and comes back when the app reopens. Games save as PGN in the
