@@ -102,6 +102,23 @@ Theme githubLight() {
     return t;
 }
 
+// GitHub's themes for red-green color blindness. The palette does the work; here only the green buttons turn blue.
+Theme githubDarkColorblind() {
+    Theme t = githubDark();
+    usePalette(t, "GitHub Dark Colorblind");
+    t.button = hex(0x1f6feb);
+    t.buttonHover = hex(0x388bfd);
+    return t;
+}
+
+Theme githubLightColorblind() {
+    Theme t = githubLight();
+    usePalette(t, "GitHub Light Colorblind");
+    t.button = hex(0x0969da);
+    t.buttonHover = hex(0x0860ca);
+    return t;
+}
+
 // VS Code's classic "Dark+" theme.
 Theme vscodeDark() {
     Theme t = githubDark();
@@ -165,7 +182,8 @@ Theme vscodeLight() {
 } // namespace
 
 const std::vector<Theme>& builtInThemes() {
-    static const std::vector<Theme> themes = {githubDark(), githubLight(), vscodeDark(), vscodeLight()};
+    static const std::vector<Theme> themes = {githubDark(), githubLight(),          vscodeDark(),
+                                              vscodeLight(), githubDarkColorblind(), githubLightColorblind()};
     return themes;
 }
 

@@ -1,4 +1,5 @@
 // Whether colors can be seen and told apart: the arithmetic, then the app's themes held to it.
+#include <algorithm>
 #include <cmath>
 #include <set>
 #include <string>
@@ -133,4 +134,57 @@ TEST(a_highlight_too_like_its_square_is_found) {
     };
     CHECK(!glowIsFaint(Vision::Typical));
     CHECK(glowIsFaint(Vision::Deuteranopia));
+}
+
+// The color-blind-friendly themes are held to more: every board style, and every kind of color vision.
+TEST(color_blind_themes_show_every_highlight_to_everyone_on_every_board) {
+    int themes = 0;
+    for (const Palette& p : palettes()) {
+        if (!p.colorBlind) continue;
+        ++themes;
+        for (const SquareColors& style : squareColors())
+            for (const Vision vision : ALL_VISIONS) CHECK_EQ(faintOn(p, style.name, vision), "");
+    }
+    CHECK_EQ(themes, 2); // a dark one and a light one
+}
+
+TEST(color_blind_themes_tell_the_highlights_apart_for_everyone) {
+    // The least difference on either square between things that can be on the board together and mean different things.
+    const auto apart = [](const Palette& p, const Rgba& a, const Rgba& b, Vision vision) {
+        return std::min(differenceFor(vision, blend(a, p.lightSquare), blend(b, p.lightSquare)),
+                        differenceFor(vision, blend(a, p.darkSquare), blend(b, p.darkSquare)));
+    };
+    for (const Palette& p : palettes()) {
+        if (!p.colorBlind) continue;
+        for (const Vision vision : ALL_VISIONS) {
+            CHECK(apart(p, p.lastMove, p.premove, vision) > 15);
+            CHECK(apart(p, p.selectedSquare, p.premove, vision) > 15);
+            CHECK(apart(p, p.ownArrow, p.engineArrow, vision) > 15);
+            CHECK(apart(p, p.ownArrow, p.hintArrow, vision) > 15);
+            CHECK(apart(p, p.engineArrow, p.hintArrow, vision) > 15);
+            CHECK(apart(p, p.hintArrow, p.premove, vision) > 15);
+        }
+    }
+    // Which is what the other themes can't promise: green arrows and amber hints look alike without green cones.
+    const Palette& dark = findPalette("GitHub Dark");
+    CHECK(apart(dark, dark.ownArrow, dark.hintArrow, Vision::Typical) > 12);
+    CHECK(apart(dark, dark.ownArrow, dark.hintArrow, Vision::Deuteranopia) < 8);
+}
+
+TEST(color_blind_themes_keep_good_mistaken_and_bad_apart) {
+    for (const Palette& p : palettes()) {
+        if (!p.colorBlind) continue;
+        for (const Rgba& status : {p.success, p.warning, p.danger, p.info}) {
+            for (const Vision vision : ALL_VISIONS) {
+                CHECK(contrastRatio(simulate(status, vision), simulate(p.panel, vision)) >= 4.5f); // easy to read
+            }
+        }
+        for (const Vision vision : ALL_VISIONS) {
+            CHECK(differenceFor(vision, p.success, p.danger) > 15);
+            CHECK(differenceFor(vision, p.success, p.warning) > 15);
+            CHECK(differenceFor(vision, p.warning, p.danger) > 15); // mistakes from blunders, in a review
+            CHECK(differenceFor(vision, p.info, p.warning) > 15);
+            CHECK(differenceFor(vision, p.info, p.danger) > 15);
+        }
+    }
 }

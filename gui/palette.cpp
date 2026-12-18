@@ -13,6 +13,7 @@ const std::vector<Palette>& palettes() {
     static const std::vector<Palette> all = {
         {
             .theme = "GitHub Dark",
+            .colorBlind = false,
             .panel = rgba(0x0d1117),
             .success = rgba(0x3fb950),
             .warning = rgba(0xd29922),
@@ -31,6 +32,7 @@ const std::vector<Palette>& palettes() {
         },
         {
             .theme = "GitHub Light",
+            .colorBlind = false,
             .panel = rgba(0xffffff),
             .success = rgba(0x1a7f37),
             .warning = rgba(0x9a6700),
@@ -49,6 +51,7 @@ const std::vector<Palette>& palettes() {
         },
         {
             .theme = "VS Code Dark+",
+            .colorBlind = false,
             .panel = rgba(0x1e1e1e),
             .success = rgba(0x89d185),
             .warning = rgba(0xcca700),
@@ -67,6 +70,7 @@ const std::vector<Palette>& palettes() {
         },
         {
             .theme = "VS Code Light+",
+            .colorBlind = false,
             .panel = rgba(0xffffff),
             .success = rgba(0x388a34),
             .warning = rgba(0xbf8803),
@@ -82,6 +86,47 @@ const std::vector<Palette>& palettes() {
             .ownArrow = rgba(0x388a34, 0.75f),
             .engineArrow = rgba(0x005fb8, 0.60f),
             .hintArrow = rgba(0xbf8803, 0.85f),
+        },
+        // GitHub's themes for red-green color blindness: blue where others have green, orange where they have red, and
+        // the rest told apart by how light it is. The hint is the lightest thing on the board and the player's own
+        // arrows the darkest.
+        {
+            .theme = "GitHub Dark Colorblind",
+            .colorBlind = true,
+            .panel = rgba(0x0d1117),
+            .success = rgba(0x79c0ff),
+            .warning = rgba(0xf2cc60),
+            .danger = rgba(0xdb6d28),
+            .info = rgba(0x58a6ff),
+            .lightSquare = rgba(0xcdd9e5),
+            .darkSquare = rgba(0x768390),
+            .lastMove = rgba(0x1f6feb, 0.48f),
+            .selectedSquare = rgba(0x1f6feb, 0.66f),
+            .legalMark = rgba(0x0d1117, 0.35f),
+            .premove = rgba(0xbc4c00, 0.50f),
+            .check = rgba(0xbc4c00),
+            .ownArrow = rgba(0x0d1117, 0.72f),
+            .engineArrow = rgba(0x0550ae, 0.75f),
+            .hintArrow = rgba(0xffdf5d, 0.92f),
+        },
+        {
+            .theme = "GitHub Light Colorblind",
+            .colorBlind = true,
+            .panel = rgba(0xffffff),
+            .success = rgba(0x0550ae),
+            .warning = rgba(0x9a6700),
+            .danger = rgba(0x762c00),
+            .info = rgba(0x0860ca),
+            .lightSquare = rgba(0xeaeef2),
+            .darkSquare = rgba(0x8c959f),
+            .lastMove = rgba(0x218bff, 0.48f),
+            .selectedSquare = rgba(0x218bff, 0.66f),
+            .legalMark = rgba(0x1f2328, 0.40f),
+            .premove = rgba(0xbc4c00, 0.50f),
+            .check = rgba(0xbc4c00),
+            .ownArrow = rgba(0x0d1117, 0.72f),
+            .engineArrow = rgba(0x0550ae, 0.75f),
+            .hintArrow = rgba(0xffd33d, 0.95f),
         },
     };
     return all;

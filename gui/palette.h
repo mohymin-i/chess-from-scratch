@@ -12,6 +12,7 @@
 
 struct Palette {
     const char* theme;
+    bool colorBlind; // made to be told apart with red-green color blindness too
 
     Rgba panel; // the panels' background, which the next four are written on
     Rgba success;
