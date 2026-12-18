@@ -236,7 +236,7 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
 
     // A hint, in amber: a ring around the piece to move, then an arrow to where it goes.
     if (const Hints::Step step = hintStep(); step != Hints::Step::None && live() && !proposed_) {
-        const Move hint = hintsToMove().move(game_.board().hash());
+        const Move hint = hintsToMove().move(hintKey());
         const motion::Entrance in = motion::entrance(ImGui::GetTime() - hintShownAt_, motionOn());
         if (!in.done()) animatedThisFrame_ = true;
         drawArrow(draw, g, {hint.from(), step == Hints::Step::Piece ? hint.from() : hint.to()},

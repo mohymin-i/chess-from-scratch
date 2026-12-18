@@ -184,7 +184,13 @@ private:
     void updateHint();
     void stopHint(); // gives up on the one being worked out, which then costs nothing
     const Hints& hintsToMove() const { return hints_[static_cast<int>(game_.board().sideToMove())]; }
-    Hints::Step hintStep() const { return hintsToMove().step(game_.board().hash()); }
+    Hints::Step hintStep() const { return hintsToMove().step(hintKey()); }
+    // Tells apart the positions of one game, and the same position reached again later: the engine judges a repeat
+    // differently, since it's a step towards a draw. Taking a move back gives the same key again.
+    static std::uint64_t positionKey(const Board& board, int ply) {
+        return board.hash() ^ (static_cast<std::uint64_t>(ply + 1) << 48);
+    }
+    std::uint64_t hintKey() const { return positionKey(game_.board(), static_cast<int>(game_.moves().size())); }
     void showHintToast();
     // "You used 2 hints", for a game where either player had any; otherwise empty.
     std::string hintsText() const;

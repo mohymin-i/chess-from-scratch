@@ -743,7 +743,7 @@ void App::toggleEvalBar() {
 
 void App::updateAnalysis() {
     if (!(settings_.showEvalBar || hintThinking_) || botWorker_.busy() || pendingReply_) return;
-    const std::uint64_t key = viewedBoard().hash() ^ (static_cast<std::uint64_t>(viewPly_ + 1) << 48);
+    const std::uint64_t key = positionKey(viewedBoard(), viewPly_);
     if (key == analysisKey_) return;
     analysisKey_ = key;
     const std::vector<std::uint64_t>& all = game_.positionHistory();
@@ -753,7 +753,7 @@ void App::updateAnalysis() {
 
 bool App::canAskHint() const {
     return humanToMove() && !hintThinking_ && hintStep() != Hints::Step::Move &&
-           hintsToMove().canAsk(game_.board().hash());
+           hintsToMove().canAsk(hintKey());
 }
 
 void App::askHint() {
@@ -765,7 +765,7 @@ void App::askHint() {
     cancelProposed();
     input_.reset();
     Hints& hints = hints_[static_cast<int>(game_.board().sideToMove())];
-    if (hints.ask(game_.board().hash())) {
+    if (hints.ask(hintKey())) {
         hintShownAt_ = ImGui::GetTime();
         showHintToast();
     } else if (hints.left() <= 0) {
@@ -786,7 +786,7 @@ void App::updateHint() {
     if (!info->finished && info->depth < DEPTH && Clock::now() - hintAsked_ < PATIENCE) return;
     const Move move = info->pv[0];
     stopHint();
-    hints_[static_cast<int>(game_.board().sideToMove())].give(game_.board().hash(), move);
+    hints_[static_cast<int>(game_.board().sideToMove())].give(hintKey(), move);
     hintShownAt_ = ImGui::GetTime();
     autosave(); // closing the app doesn't give the hint back
     showHintToast();
@@ -805,7 +805,7 @@ void App::showHintToast() {
     static constexpr const char* NAMES[] = {"pawn", "knight", "bishop", "rook", "queen", "king"};
     const Board& board = game_.board();
     const Hints& hints = hintsToMove();
-    const Move move = hints.move(board.hash());
+    const Move move = hints.move(hintKey());
     if (hintStep() == Hints::Step::Move) {
         notify("Hint: " + toSan(board, move), theme().info);
         return;

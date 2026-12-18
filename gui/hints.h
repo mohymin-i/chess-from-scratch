@@ -11,7 +11,8 @@
 
 #include "move.h"
 
-// One player's hints in one game. Positions are told apart by their hash (Board::hash()).
+// One player's hints in one game. Positions are told apart by a key the app makes from the position and how far into the
+// game it is, so one that comes up again by repetition is new: its old hint could lead into a draw.
 class Hints {
 public:
     static constexpr int PER_GAME = 3;
@@ -36,7 +37,7 @@ public:
     Move move(std::uint64_t position) const;
 
     // The count in a saved game's tags and back. Anything unreadable counts as none used, and more than a game
-    // allows as all of them.
+    // allows as all of them. Only the count is saved, not which positions had a hint.
     void restore(std::string_view used);
 
 private:
