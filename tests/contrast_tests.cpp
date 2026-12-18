@@ -188,3 +188,49 @@ TEST(color_blind_themes_keep_good_mistaken_and_bad_apart) {
         }
     }
 }
+
+TEST(contrast_warning_names_what_is_hard_to_see_and_where) {
+    AppSettings s;
+    CHECK_EQ(contrastWarning(s), ""); // the default theme and board are fine
+
+    s.theme = "VS Code Light+";
+    s.boardStyle = "Slate";
+    CHECK_EQ(contrastWarning(s), "Legal move dots are hard to see on the dark squares.");
+    s.showLegalMoves = false; // nothing to see, so nothing to warn about
+    CHECK_EQ(contrastWarning(s), "");
+}
+
+TEST(contrast_warning_is_silent_on_every_theme_s_own_board) {
+    AppSettings s;
+    s.showEvalBar = true;
+    for (const Palette& p : palettes()) {
+        s.theme = p.theme;
+        CHECK_EQ(contrastWarning(s), "");
+    }
+    // And the color-blind-friendly ones go with any board.
+    for (const char* theme : {"GitHub Dark Colorblind", "GitHub Light Colorblind"}) {
+        s.theme = theme;
+        for (const SquareColors& style : squareColors()) {
+            s.boardStyle = style.name;
+            CHECK_EQ(contrastWarning(s), "");
+        }
+    }
+}
+
+TEST(contrast_warning_lists_several_highlights_in_a_sentence) {
+    // No built-in theme hides this much, so make one that does: each highlight the color of a square.
+    Palette p = findPalette("GitHub Dark");
+    p.lastMove = p.selectedSquare = p.premove = p.lightSquare;
+    p.check = p.darkSquare;
+    p.legalMark = rgba(0x000000, 0.0f);
+    AppSettings s;
+    CHECK_EQ(contrastWarning(p, s),
+             "Legal move dots are hard to see on all squares. "
+             "The selected square, the last move and pre-moves are hard to see on the light squares. "
+             "Check is hard to see on the dark squares.");
+    s.premoves = false;
+    s.showLegalMoves = false;
+    CHECK_EQ(contrastWarning(p, s),
+             "The selected square and the last move are hard to see on the light squares. "
+             "Check is hard to see on the dark squares.");
+}

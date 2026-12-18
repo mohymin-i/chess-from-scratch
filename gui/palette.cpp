@@ -182,3 +182,63 @@ std::vector<FaintHighlight> faintHighlights(const Palette& p, const SquareColors
     }
     return faint;
 }
+
+std::string contrastWarning(const AppSettings& settings) {
+    return contrastWarning(findPalette(settings.theme), settings);
+}
+
+std::string contrastWarning(const Palette& palette, const AppSettings& settings) {
+    const SquareColors squares = squaresOf(palette, settings.boardStyle);
+
+    // Named as the settings name them. The order is how much each matters in a game.
+    struct Named {
+        Highlight highlight;
+        const char* name;
+        bool plural;
+        bool shown;
+    };
+    const Named all[] = {
+        {Highlight::Check, "check", false, true},
+        {Highlight::SelectedSquare, "the selected square", false, true},
+        {Highlight::LegalMoves, "legal move dots", true, settings.showLegalMoves},
+        {Highlight::LastMove, "the last move", false, settings.highlightLastMove},
+        {Highlight::Premove, "pre-moves", true, settings.premoves},
+        {Highlight::Hint, "hints", true, true},
+        {Highlight::EngineArrow, "the engine's arrow", false, settings.showEvalBar},
+        {Highlight::OwnArrow, "the arrows you draw", true, true},
+    };
+    std::vector<FaintHighlight> faint;
+    for (const Vision vision : ALL_VISIONS) {
+        if (vision != Vision::Typical && !palette.colorBlind) continue;
+        for (const FaintHighlight& f : faintHighlights(palette, squares, vision)) faint.push_back(f);
+    }
+    // Sorted by where they're hard to see: on the light squares, the dark ones or both.
+    std::vector<Named> onLight, onDark, onBoth;
+    for (const Named& n : all) {
+        bool light = false;
+        bool dark = false;
+        for (const FaintHighlight& f : faint) {
+            light = light || (f.highlight == n.highlight && f.onLight);
+            dark = dark || (f.highlight == n.highlight && f.onDark);
+        }
+        if (n.shown && (light || dark)) (light && dark ? onBoth : light ? onLight : onDark).push_back(n);
+    }
+
+    std::string warning;
+    const auto say = [&](const std::vector<Named>& names, const char* where) { // "X, Y and Z are hard to see on ..."
+        if (names.empty()) return;
+        std::string sentence;
+        for (std::size_t i = 0; i < names.size(); ++i) {
+            sentence += i == 0 ? "" : i + 1 == names.size() ? " and " : ", ";
+            sentence += names[i].name;
+        }
+        sentence[0] = static_cast<char>(sentence[0] - 'a' + 'A');
+        const bool plural = names.size() > 1 || names[0].plural;
+        if (!warning.empty()) warning += " ";
+        warning += sentence + (plural ? " are" : " is") + " hard to see on " + where + ".";
+    };
+    say(onBoth, "all squares");
+    say(onLight, "the light squares");
+    say(onDark, "the dark squares");
+    return warning;
+}

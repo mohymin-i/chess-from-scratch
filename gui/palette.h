@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "contrast.h"
+#include "settings.h"
 
 struct Palette {
     const char* theme;
@@ -57,5 +58,11 @@ struct FaintHighlight {
 // The highlights that are hard to see on those squares, for someone with that color vision.
 std::vector<FaintHighlight> faintHighlights(const Palette& palette, const SquareColors& squares,
                                             Vision vision = Vision::Typical);
+
+// What to tell a player whose theme and board hide a highlight, such as "Legal move dots are hard to see on the dark
+// squares." Empty when there's nothing to say. Highlights turned off in the settings don't count. A color-blind-
+// friendly theme is judged for every kind of color vision, the others for typical vision only.
+std::string contrastWarning(const AppSettings& settings);
+std::string contrastWarning(const Palette& palette, const AppSettings& settings);
 
 #endif // CHESS_FROM_SCRATCH_PALETTE_H
