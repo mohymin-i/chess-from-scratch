@@ -1846,6 +1846,8 @@ void App::handleShortcuts() {
         input_.reset();
         cancelProposed();
         arrows_.clear();
+        stopHint();
+        for (Hints& h : hints_) h.hide();
         cancelPremove();
     }
 }
@@ -2042,7 +2044,7 @@ void App::drawModals() {
             {"Copy FEN / paste FEN or PGN", keys(true, true, "C") + " / " + keys(true, true, "V")},
             {"Zoom", keys(true, false, "=") + " " + keys(true, false, "-") + " " + keys(true, false, "0")},
             {"Draw an arrow", "Right-drag on the board"}, {"Play a move waiting to be confirmed", "Enter"},
-            {"Clear arrows, selection, pre-move and waiting move", "Esc"},
+            {"Clear arrows, hint, selection, pre-move and waiting move", "Esc"},
         };
         if (ImGui::BeginTable("##keys", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_PadOuterX)) {
             for (const auto& [what, key] : rows) {
