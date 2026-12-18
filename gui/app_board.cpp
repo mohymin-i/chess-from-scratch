@@ -229,7 +229,7 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     }
     // The engine's best move as a blue arrow, when the evaluation is on (not on a finished game's final position).
     if (settings_.showEvalBar && !proposed_ && !(live() && game_.status().isOver())) {
-        if (const auto info = analysisWorker_.latest(); info && info->key == analysisKey_ && !info->pv.empty()) {
+        if (const auto info = currentAnalysis(); info && !info->pv.empty()) {
             drawArrow(draw, g, {info->pv[0].from(), info->pv[0].to()}, toU32(withAlpha(t.accent, 0.6f)));
         }
     }
@@ -585,12 +585,12 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
 
 void App::drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size) {
     const Theme& t = theme();
-    const std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
+    const std::optional<AnalysisWorker::Info> info = currentAnalysis();
     static float shown = 50; // white's share, eased toward the target so the bar glides
     float target = 50;
     int score = 0;
     bool known = false;
-    if (info && info->key == analysisKey_) {
+    if (info) {
         score = info->whiteScore;
         known = true;
         if (search::isMateScore(score)) target = score > 0 ? 100.0f : 0.0f;

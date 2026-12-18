@@ -1485,11 +1485,11 @@ void App::drawPanel(ImVec2 pos, ImVec2 size) {
                 ImGui::PopFont();
                 break;
             }
-            const std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
+            const std::optional<AnalysisWorker::Info> info = currentAnalysis();
             if (botWorker_.busy()) {
                 ImGui::TextColored(t.textMuted, "[engine] paused while %s thinks",
                                    playerName(game_.board().sideToMove()).c_str());
-            } else if (!info || info->key != analysisKey_) {
+            } else if (!info) {
                 ImGui::TextColored(t.textMuted, "[engine] starting...");
             } else {
                 ImGui::TextColored(t.textMuted, "[engine]");
@@ -1593,10 +1593,10 @@ void App::drawStatusBar(ImVec2 pos, ImVec2 size) {
         saveSettings();
     });
     if (settings_.showEvalBar) {
-        const std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
-        const std::string text = info && info->key == analysisKey_
-                                     ? "Eval " + formatScore(info->whiteScore) + " \xc2\xb7 depth " + std::to_string(info->depth)
-                                     : "Eval \xe2\x80\xa6";
+        const std::optional<AnalysisWorker::Info> info = currentAnalysis();
+        const std::string text =
+            info ? "Eval " + formatScore(info->whiteScore) + " \xc2\xb7 depth " + std::to_string(info->depth)
+                 : "Eval \xe2\x80\xa6";
         item(text, true, "Engine analysis of the position on the board", [this] {
             settings_.showPanel = true;
             panelTab_ = PanelTab::Engine;

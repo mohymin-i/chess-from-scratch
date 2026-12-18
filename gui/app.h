@@ -177,6 +177,9 @@ private:
     // ---- Analysis ----
     void startReview();
     void updateAnalysis();
+    // What the analysis has found about the position on the board, if anything yet. The position can change partway
+    // through a frame, by a key or a move, and the results still there are then about the one before.
+    std::optional<AnalysisWorker::Info> currentAnalysis() const;
     void toggleEvalBar();
     void stopUnusedAnalysis(); // unless the evaluation bar or a hint is waiting for it
     // A hint for the player to move: the piece first, then the move. The engine thinks for a moment before a new one.

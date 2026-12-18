@@ -755,6 +755,12 @@ void App::updateAnalysis() {
     analysisWorker_.analyze(viewedBoard(), history, key);
 }
 
+std::optional<AnalysisWorker::Info> App::currentAnalysis() const {
+    std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
+    if (info && (info->key != analysisKey_ || info->key != positionKey(viewedBoard(), viewPly_))) info.reset();
+    return info;
+}
+
 bool App::canAskHint() const {
     return humanToMove() && !hintThinking_ && hintStep() != Hints::Step::Move &&
            hintsToMove().canAsk(hintKey());
@@ -785,8 +791,8 @@ void App::askHint() {
 
 void App::updateHint() {
     if (!hintThinking_) return;
-    const std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
-    if (!info || info->key != analysisKey_) return;
+    const std::optional<AnalysisWorker::Info> info = currentAnalysis();
+    if (!info) return;
     if (info->pv.empty()) {
         if (!info->finished) return;
         stopHint(); // it ran out of time before finding anything, which costs nothing
