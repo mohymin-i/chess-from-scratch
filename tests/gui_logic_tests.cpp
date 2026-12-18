@@ -171,6 +171,7 @@ TEST(gui_settings_round_trip) {
     s.volume = 35;
     s.premoves = false;
     s.confirmMoves = true;
+    s.tutor = true;
     s.opponent = "Human";
     s.color = 2;
     s.timeControl = "300+3";

@@ -22,11 +22,11 @@ _The planned pull requests for this project, in the order they should land. Writ
   libFuzzer); benchmarks with performance floors (#53 without a coverage report); packaging and releases (#54: a
   universal macOS disk image and a Linux `.tar.gz` with SDL linked in, drafted as a GitHub release when a version tag
   is pushed; the Mac app is signed ad hoc, not notarized).
-- **Milestone 6:** #55-#57 (review, accuracy, human-like weak bots, practice positions), #59 (autosave), #60
-  (measured bot ratings) and #61 (move confirmation, pre-moves, takebacks, choosing your color, three hints a game,
-  arrows and circles).
-- **Not started:** #33 and #34 (piece-set creator, font export), #36-#38 (theme files, image boards, theme editor),
-  and #58 (tutor mode). #50 (opening book) and #62 (UCI) wait on decisions.
+- **Milestone 6:** #55-#57 (review, accuracy, human-like weak bots, practice positions), #58 (tutor mode, judged as a
+  game review would, before the bot starts thinking), #59 (autosave), #60 (measured bot ratings) and #61 (move
+  confirmation, pre-moves, takebacks, choosing your color, three hints a game, arrows and circles).
+- **Not started:** #33 and #34 (piece-set creator, font export) and #36-#38 (theme files, image boards, theme editor).
+  #50 (opening book) and #62 (UCI) wait on decisions.
 
 The CLI version has been scrapped, so the game is graphical.
 

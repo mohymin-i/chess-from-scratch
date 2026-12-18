@@ -100,12 +100,12 @@ target_link_libraries(chess_ratings PRIVATE chess_core)
 # needs SDL3 (windowing, input, drawing) and Dear ImGui (panels, menus, text); it's only built when SDL3 is found,
 # so CI and anyone who just wants the engine don't need either.
 add_library(chess_ui gui/board_view.cpp gui/contrast.cpp gui/hints.cpp gui/motion.cpp gui/palette.cpp
-        gui/piece_set.cpp gui/settings.cpp gui/sound_synth.cpp gui/workers.cpp)
+        gui/piece_set.cpp gui/settings.cpp gui/sound_synth.cpp gui/tutor.cpp gui/workers.cpp)
 target_include_directories(chess_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/gui)
 target_link_libraries(chess_ui PUBLIC chess_core)
 target_link_libraries(chess_tests PRIVATE chess_ui)
 target_sources(chess_tests PRIVATE tests/contrast_tests.cpp tests/gui_logic_tests.cpp tests/piece_set_tests.cpp
-        tests/worker_tests.cpp)
+        tests/tutor_tests.cpp tests/worker_tests.cpp)
 target_compile_definitions(chess_tests PRIVATE CHESS_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
 
 option(CHESS_GUI "Build the graphical app if SDL3 is available" ON)

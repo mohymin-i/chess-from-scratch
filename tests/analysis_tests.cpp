@@ -1,4 +1,6 @@
+#include <atomic>
 #include <cmath>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -94,6 +96,53 @@ TEST(analysis_finds_the_blunder) {
         CHECK(m.accuracy >= 0 && m.accuracy <= 100);
         CHECK(m.bestLine.empty() || m.bestLine[0] == m.best);
     }
+}
+
+TEST(analysis_last_move_agrees_with_the_review) {
+    // Move by move through the game, the verdict on the latest one is the review's.
+    const Game game = scholarsMate();
+    const GameAnalysis review = analyzeGame(game, shallow());
+    SearchLimits limits;
+    limits.maxDepth = 6;
+    Searcher searcher(8);
+    Game replay;
+    CHECK(!analyzeLastMove(searcher, replay, limits).has_value()); // nothing played yet
+    for (std::size_t i = 0; i < game.moves().size(); ++i) {
+        CHECK(replay.play(game.moves()[i], 1000 + static_cast<int>(i)));
+        const std::optional<MoveAnalysis> last = analyzeLastMove(searcher, replay, limits);
+        CHECK(last.has_value());
+        CHECK(last->played == game.moves()[i]);
+        CHECK_EQ(last->thinkTimeMs.value_or(0), 1000 + static_cast<int>(i));
+        CHECK_EQ(isClearMistake(*last), isClearMistake(review.moves[i]));
+    }
+    // 3...Nf6 is the one clear mistake, and there's a better move to show for it.
+    Game blunder = game;
+    blunder.undo();
+    const std::optional<MoveAnalysis> nf6 = analyzeLastMove(searcher, blunder, limits);
+    CHECK(nf6->quality == MoveQuality::Blunder);
+    CHECK(isClearMistake(*nf6));
+    CHECK(nf6->winChanceBefore - nf6->winChanceAfter > 18);
+    CHECK_EQ(blunder.moves().size(), std::size_t{6}); // the game itself is left alone
+}
+
+TEST(analysis_last_move_special_cases) {
+    SearchLimits limits;
+    limits.maxDepth = 6;
+    Searcher searcher(8);
+    // Stalemate, a queen up, is thrown away at once: known from the rules, not the search.
+    const Game stalemate = playUci({"d6b6"}, "k7/8/3Q4/8/8/8/8/K7 w - - 0 1");
+    CHECK(stalemate.status().reason == GameEndReason::Stalemate);
+    const std::optional<MoveAnalysis> thrown = analyzeLastMove(searcher, stalemate, limits);
+    CHECK_EQ(thrown->evalAfter, 0);
+    CHECK(isClearMistake(*thrown));
+    // The only legal move is never a mistake, however bad the position after it.
+    const Game forced = playUci({"a1a8", "b8a8"}, "1k6/8/1K6/8/8/8/8/R7 w - - 0 1");
+    CHECK(analyzeLastMove(searcher, forced, limits)->quality == MoveQuality::Forced);
+    CHECK(!isClearMistake(*analyzeLastMove(searcher, forced, limits)));
+    // Told to stop, it gives no verdict.
+    const std::atomic<bool> stop{true};
+    limits.stop = &stop;
+    CHECK(!analyzeLastMove(searcher, stalemate, limits).has_value());
 }
 
 TEST(analysis_practice_positions) {

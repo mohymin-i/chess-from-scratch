@@ -104,6 +104,14 @@ MoveQuality classify(double winChanceLost, bool playedBest);
 
 GameAnalysis analyzeGame(const Game& game, const AnalysisSettings& settings = {});
 
+// Only the last move of the game, judged the same way: for advice while a game is being played. `limits` applies to
+// each of the two positions searched, before and after the move. When the move was the engine's choice the second one
+// is skipped, and evalAfter is taken to be evalBefore. nullopt if no move has been played, or if limits.stop was set.
+std::optional<MoveAnalysis> analyzeLastMove(Searcher& searcher, const Game& game, const SearchLimits& limits);
+
+// A mistake or a blunder with a better move to show for it: what's worth practicing, and what the tutor speaks up for.
+bool isClearMistake(const MoveAnalysis& move);
+
 // Mistakes and blunders by `player` worth practicing, in game order.
 std::vector<TrainingPosition> mistakesToPractice(const Game& game, const GameAnalysis& review, Color player);
 

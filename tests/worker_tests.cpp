@@ -143,3 +143,38 @@ TEST(worker_review_progress_and_cancel) {
     CHECK(!worker.busy());
     CHECK(!worker.poll().has_value());
 }
+
+TEST(worker_tutor_gives_the_reviews_verdict) {
+    // 1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6?? lets white mate.
+    Game game;
+    for (const char* m : {"e2e4", "e7e5", "d1h5", "b8c6", "f1c4", "g8f6"}) CHECK(game.playUci(m));
+    TutorWorker worker;
+    CHECK(!worker.busy());
+    CHECK(!worker.poll().has_value());
+    std::optional<MoveAnalysis> verdict;
+    worker.start(game);
+    CHECK(waitUntil([&] { return (verdict = worker.poll()).has_value(); }));
+    CHECK(!worker.busy());
+    CHECK(!worker.poll().has_value()); // only once
+    CHECK(verdict->played == game.moves().back());
+    CHECK(isClearMistake(*verdict));
+
+    // The mate itself is fine, and the worker can be used again.
+    CHECK(game.playUci("h5f7"));
+    worker.start(game);
+    CHECK(waitUntil([&] { return (verdict = worker.poll()).has_value(); }));
+    CHECK(verdict->quality == MoveQuality::Best);
+    CHECK(!isClearMistake(*verdict));
+}
+
+TEST(worker_tutor_can_be_dropped) {
+    Game game(Board::fromFen("r2q1rk1/1b2bppp/p1n1pn2/1pp5/3P4/1BN1PN2/PP2QPPP/R1BR2K1 w - - 0 12"));
+    CHECK(game.playUci("d4d5"));
+    TutorWorker worker;
+    worker.start(game);
+    CHECK(worker.busy());
+    worker.cancel();
+    CHECK(!worker.busy());
+    CHECK(!worker.poll().has_value());
+    worker.cancel(); // nothing to do
+}

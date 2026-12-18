@@ -17,8 +17,10 @@ namespace {
 constexpr const char* TIME_CONTROLS[] = {"", "60+0", "180+2", "300+3", "600+5", "900+10", "1800+0"};
 constexpr int NUM_TIME_CONTROLS = static_cast<int>(std::size(TIME_CONTROLS));
 
-// How many hints each player used, in saved games. Not standard PGN tags, which other programs skip or show as they are.
+// How many hints and tutor tips each player had, in saved games. Not standard PGN tags, which other programs skip or
+// show as they are.
 constexpr const char* HINT_TAGS[] = {"WhiteHints", "BlackHints"};
+constexpr const char* TUTOR_TAGS[] = {"WhiteTutorTips", "BlackTutorTips"};
 
 std::string todayPgnDate() {
     const std::time_t now = std::time(nullptr);
@@ -88,12 +90,14 @@ App::~App() {
     botWorker_.cancel();
     analysisWorker_.cancel();
     reviewWorker_.cancel();
+    tutorWorker_.cancel();
 }
 
 void App::shutdown() {
     botWorker_.cancel();
     analysisWorker_.cancel();
     reviewWorker_.cancel();
+    tutorWorker_.cancel();
     int w = 0;
     int h = 0;
     SDL_GetWindowSize(window_, &w, &h);
@@ -150,6 +154,8 @@ void App::cancelPendingPlay() {
     botWorker_.cancel();
     pendingReply_.reset();
     ++ticket_;
+    tutorWorker_.cancel();
+    tutor_.finish();
     premove_.reset();
     cancelProposed();
     input_.reset();
@@ -228,6 +234,7 @@ void App::newGame(int opponent, int color, std::optional<TimeControl> timeContro
     turnStart_ = Clock::now();
     review_.reset();
     hints_ = {};
+    tutor_ = {};
     openFile_.clear();
     gameOverDismissed_ = false;
     viewPly_ = 0;
@@ -298,9 +305,12 @@ void App::loadGame(const Game& game, const PgnTags& tags, const std::string& sou
     turnStart_ = Clock::now();
     review_.reset();
     openFile_.clear(); // openPath() sets it again: anything else, such as a paste, must not be saved over that file
+    tutor_ = {};
     for (int i = 0; i < 2; ++i) {
         const std::string* used = findTag(tags, HINT_TAGS[i]);
         hints_[i].restore(used ? *used : "");
+        const std::string* tips = findTag(tags, TUTOR_TAGS[i]);
+        tutor_.restore(static_cast<Color>(i), tips ? *tips : "");
     }
     viewPly_ = static_cast<int>(game_.moves().size());
     gameOverDismissed_ = game_.status().isOver();
@@ -340,6 +350,7 @@ void App::playMove(Move move, std::optional<int> thinkMs, bool animate) {
         static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(now - turnStart_).count());
     const Color mover = game_.board().sideToMove();
     const Board before = game_.board();
+    const TurnClock turn{remaining_, turnStart_, clockStarted_};
     const bool follow = live(); // decided before the move lengthens the game
     if (!game_.play(move, thinkMs ? thinkMs : std::optional<int>(elapsed))) return;
     if (timeControl_) {
@@ -355,6 +366,7 @@ void App::playMove(Move move, std::optional<int> thinkMs, bool animate) {
     }
     afterGameChanged();
     playMoveSound(static_cast<int>(game_.moves().size()) - 1);
+    startTutor(before, move, turn);
 }
 
 void App::scanPieceSets() {
@@ -424,6 +436,8 @@ void App::takeback() {
         return;
     }
     if (game_.moves().empty()) return;
+    const bool tutorWaiting = tutor_.waiting();
+    const auto thought = turnStart_ - turnBefore_.start;
     cancelPendingPlay();
     const bool vsBot = !sides_[0].human() || !sides_[1].human();
     game_.undo();
@@ -432,6 +446,13 @@ void App::takeback() {
         game_.undo();
     }
     turnStart_ = Clock::now();
+    if (tutorWaiting) {
+        // The bot hadn't been given its turn yet, so the player's carries on from where the clock stopped: the time
+        // they thought stays spent, and the move's increment goes back with the move.
+        remaining_ = turnBefore_.remaining;
+        clockStarted_ = turnBefore_.started;
+        turnStart_ -= thought;
+    }
     gameOverDismissed_ = false;
     viewPly_ = static_cast<int>(game_.moves().size());
     animation_.reset();
@@ -453,7 +474,10 @@ bool App::humanToMove() const {
     return !game_.status().isOver() && sides_[static_cast<int>(game_.board().sideToMove())].human();
 }
 
-bool App::clockRunning() const { return timeControl_ && clockStarted_ && !game_.status().isOver(); }
+bool App::clockRunning() const {
+    // While the tutor looks at a move or waits for an answer, neither player is choosing one.
+    return timeControl_ && clockStarted_ && !game_.status().isOver() && !tutor_.waiting();
+}
 
 int App::clockRemaining(Color c) const {
     int ms = remaining_[static_cast<int>(c)];
@@ -477,7 +501,7 @@ void App::updateClocks() {
 }
 
 void App::startBotIfNeeded() {
-    if (game_.status().isOver() || botWorker_.busy() || pendingReply_) return;
+    if (game_.status().isOver() || botWorker_.busy() || pendingReply_ || tutor_.waiting()) return;
     const Color toMove = game_.board().sideToMove();
     Side& side = sides_[static_cast<int>(toMove)];
     if (side.human()) return;
@@ -492,7 +516,7 @@ void App::startBotIfNeeded() {
 }
 
 std::optional<Color> App::premoveSide() const {
-    if (!settings_.premoves || game_.status().isOver()) return std::nullopt;
+    if (!settings_.premoves || game_.status().isOver() || tutor_.offering()) return std::nullopt;
     const Color toMove = game_.board().sideToMove();
     const Color other = toMove == Color::White ? Color::Black : Color::White;
     if (sides_[static_cast<int>(toMove)].human() || !sides_[static_cast<int>(other)].human()) return std::nullopt;
@@ -563,9 +587,11 @@ PgnTags App::currentTags() const {
         }
     }
     if (timeControl_) tags.push_back({"TimeControl", timeControl_->toPgnTag()});
-    // A game played with hints says so, wherever the file goes.
+    // A game played with help says so, wherever the file goes.
     for (int i = 0; i < 2; ++i) {
+        const int tips = tutor_.tips(static_cast<Color>(i));
         if (hints_[i].used() > 0) tags.push_back({HINT_TAGS[i], std::to_string(hints_[i].used())});
+        if (tips > 0) tags.push_back({TUTOR_TAGS[i], std::to_string(tips)});
     }
     return tags;
 }
@@ -728,7 +754,7 @@ void App::startReview() {
         notify("There are no moves to review yet", theme().warning);
         return;
     }
-    reviewWorker_.start(game_, 12, gameKey());
+    reviewWorker_.start(game_, REVIEW_DEPTH, gameKey());
     view_ = View::Review;
     settings_.showSideBar = true;
 }
@@ -746,7 +772,7 @@ void App::stopUnusedAnalysis() {
 }
 
 void App::updateAnalysis() {
-    if (!(settings_.showEvalBar || hintThinking_) || botWorker_.busy() || pendingReply_) return;
+    if (!(settings_.showEvalBar || hintThinking_) || botWorker_.busy() || pendingReply_ || tutor_.checking()) return;
     const std::uint64_t key = positionKey(viewedBoard(), viewPly_);
     if (key == analysisKey_) return;
     analysisKey_ = key;
@@ -833,13 +859,54 @@ void App::showHintToast() {
            theme().info);
 }
 
-std::string App::hintsText() const {
+void App::startTutor(const Board& before, Move move, const TurnClock& turn) {
+    if (!settings_.tutor || !Tutor::wantsToCheck(game_, sides_[0].human(), sides_[1].human())) return;
+    const std::uint64_t position = positionKey(before, static_cast<int>(game_.moves().size()) - 1);
+    if (tutor_.settled(position, move) || hints_[static_cast<int>(before.sideToMove())].gave(position, move)) return;
+    // Like the bot, the tutor gets the machine to itself: analysis pauses while it looks.
+    analysisWorker_.cancel();
+    analysisKey_ = 0;
+    turnBefore_ = turn;
+    tutor_.beginCheck(game_, position);
+    tutorWorker_.start(game_);
+}
+
+void App::updateTutor() {
+    const std::optional<MoveAnalysis> verdict = tutorWorker_.poll();
+    if (!verdict) return;
+    if (!tutor_.judge(*verdict)) {
+        turnStart_ = Clock::now(); // the bot's time starts now, not when the look at the move did
+        return;
+    }
+    // A pre-move was meant for a game that carries on.
+    cancelPremove();
+    if (input_.premoving()) input_.reset();
+    if (!live()) setView(static_cast<int>(game_.moves().size()), false);
+    tutorShownAt_ = ImGui::GetTime() + (animation_ ? motion::FAST : 0); // once the piece has landed
+    autosave(); // the tip counts even if the app is closed now
+}
+
+void App::playOn() {
+    if (!tutor_.waiting()) return;
+    tutorWorker_.cancel();
+    tutor_.finish();
+    turnStart_ = Clock::now(); // as in updateTutor()
+}
+
+void App::toggleTutor() {
+    settings_.tutor = !settings_.tutor;
+    if (!settings_.tutor) playOn();
+    saveSettings();
+}
+
+std::string App::assistanceText() const {
     std::string text;
     for (int i = 0; i < 2; ++i) {
-        const int used = hints_[i].used();
-        if (used == 0) continue;
+        const auto player = static_cast<Color>(i);
+        const std::string help = helpText(hints_[i].used(), tutor_.tips(player));
+        if (help.empty()) continue;
         if (!text.empty()) text += " \xc2\xb7 ";
-        text += playerName(static_cast<Color>(i)) + " used " + std::to_string(used) + (used == 1 ? " hint" : " hints");
+        text += playerName(player) + " used " + help;
     }
     return text;
 }
@@ -866,7 +933,8 @@ std::string App::statusText() const {
 
 int App::idleWaitMs() const {
     const bool moving = animation_ || animatedThisFrame_ || input_.dragging() || botWorker_.busy() || pendingReply_ ||
-                        premove_ || reviewWorker_.busy() || hintThinking_ || !toasts_.empty() || ImGui::IsAnyItemActive();
+                        premove_ || reviewWorker_.busy() || hintThinking_ || tutor_.checking() || !toasts_.empty() ||
+                        ImGui::IsAnyItemActive();
     if (moving) return 0;
     // The analysis updates its numbers as it deepens, and a running clock shows tenths in its last 20 seconds.
     if (settings_.showEvalBar || clockRunning()) return 100;

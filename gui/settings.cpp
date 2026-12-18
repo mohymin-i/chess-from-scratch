@@ -70,6 +70,7 @@ std::string serializeSettings(const AppSettings& s) {
     out << "eval_bar = " << b(s.showEvalBar) << '\n';
     out << "instant_bots = " << b(s.instantBotMoves) << '\n';
     out << "confirm_resign = " << b(s.confirmResign) << '\n';
+    out << "tutor = " << b(s.tutor) << '\n';
     out << "opponent = " << oneLine(s.opponent) << '\n';
     out << "color = " << s.color << '\n';
     out << "time_control = " << oneLine(s.timeControl) << '\n';
@@ -112,6 +113,7 @@ AppSettings parseSettings(std::string_view text) {
         else if (key == "eval_bar") parseBool(value, s.showEvalBar);
         else if (key == "instant_bots") parseBool(value, s.instantBotMoves);
         else if (key == "confirm_resign") parseBool(value, s.confirmResign);
+        else if (key == "tutor") parseBool(value, s.tutor);
         else if (key == "opponent") s.opponent = value;
         else if (key == "color") parseInt(value, s.color, 0, 2);
         else if (key == "time_control") s.timeControl = value;

@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -15,6 +16,10 @@
 #include "bot.h"
 #include "game.h"
 #include "search.h"
+
+// How deep the app's game reviews search. The tutor goes as deep, so the two rarely differ: mostly on moves near the
+// line between an inaccuracy and a mistake, where two reviews of the same game can differ as well.
+inline constexpr int REVIEW_DEPTH = 12;
 
 // A bot choosing its move.
 class BotWorker {
@@ -103,6 +108,30 @@ private:
     std::atomic<int> total_{0};
     GameAnalysis result_;
     std::uint64_t ticket_ = 0;
+};
+
+// A look at the last move of a game being played, for tutor mode: the verdict a review would give. The bot waits for
+// it, so it's kept short: a fraction of a second on a recent computer, and never much over a second.
+class TutorWorker {
+public:
+    TutorWorker() = default;
+    TutorWorker(const TutorWorker&) = delete;
+    TutorWorker& operator=(const TutorWorker&) = delete;
+    ~TutorWorker() { cancel(); }
+
+    // `game` must have at least one move.
+    void start(const Game& game);
+    // The verdict, once. Never blocks, and gives nothing after cancel().
+    std::optional<MoveAnalysis> poll();
+    void cancel();
+    bool busy() const { return thread_.joinable(); }
+
+private:
+    std::thread thread_;
+    std::atomic<bool> stop_{false};
+    std::atomic<bool> done_{false};
+    MoveAnalysis verdict_;
+    std::unique_ptr<Searcher> searcher_; // made on first use: it's a lot of memory for a mode that's usually off
 };
 
 #endif // CHESS_FROM_SCRATCH_WORKERS_H

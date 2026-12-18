@@ -33,6 +33,7 @@ struct AppSettings {
     bool showEvalBar = false;   // analysis is opt-in, never a spoiler
     bool instantBotMoves = false; // otherwise weak bots wait a moment so their replies feel natural
     bool confirmResign = true;
+    bool tutor = false;         // after a clear mistake against a bot, offer to take it back
     std::string opponent = "Corvid"; // "Human" for two players on one computer
     int color = 0;                   // 0 white, 1 black, 2 random
     std::string timeControl;         // PGN style, "300+3"; empty for no clock

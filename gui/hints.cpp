@@ -32,6 +32,11 @@ Move Hints::move(std::uint64_t position) const {
     return m ? *m : Move();
 }
 
+bool Hints::gave(std::uint64_t position, Move move) const {
+    const Move* m = find(position);
+    return m && *m == move;
+}
+
 void Hints::restore(std::string_view used) {
     *this = Hints();
     int n = 0;

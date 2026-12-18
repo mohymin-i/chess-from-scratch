@@ -520,6 +520,7 @@ void App::frame() {
     }
     pollWorkers();
     updateClocks();
+    updateTutor();
     startBotIfNeeded();
     updateAnalysis();
     updateHint();
@@ -1163,6 +1164,12 @@ void App::drawSettingsView() {
                "Otherwise weaker bots pause briefly, as a person would");
         toggle("Ask before resigning", settings_.confirmResign,
                "The side bar's Resign button must be held down; the menu and the command palette ask first");
+        bool tutor = settings_.tutor;
+        if (checkbox("Tutor mode", tutor)) toggleTutor();
+        if (ImGui::IsItemHovered()) {
+            ImGui::SetTooltip("After a clear mistake against a bot, shows what was better and offers to take it back. "
+                              "The clocks wait, and the game is marked as assisted.");
+        }
         bool eval = settings_.showEvalBar;
         if (checkbox("Evaluation bar", eval)) toggleEvalBar();
         ImGui::Spacing();
@@ -1195,6 +1202,7 @@ void App::drawSettingsView() {
         settings_.windowHeight = h;
         styleDirty_ = true;
         stopUnusedAnalysis();
+        if (!settings_.tutor) playOn(); // an offer left open would have no mode to belong to
         for (int i = 0; i < static_cast<int>(pieceSets_.size()); ++i) {
             if (pieceSets_[i].id == settings_.pieceSet) pendingPieceSet_ = i; // switched to on the next frame
         }
@@ -1590,6 +1598,15 @@ void App::drawStatusBar(ImVec2 pos, ImVec2 size) {
         item(playerName(game_.board().sideToMove()) + " is thinking", false, nullptr, nullptr, true);
     }
     if (hintThinking_) item("Finding a hint", false, nullptr, nullptr, true);
+    if (tutor_.offering() && live()) {
+        item("Take " + san_.back() + " back? Enter for yes, Esc to play on", false, "Have another go at this move",
+             [this] { takeback(); });
+    } else if (tutor_.offering()) {
+        item("The tutor is waiting for an answer", false, "Go to your last move and the tutor's offer",
+             [this] { setView(static_cast<int>(game_.moves().size()), false); });
+    } else if (tutor_.checking() && Clock::now() - turnStart_ > std::chrono::milliseconds(300)) {
+        item("Tutor is looking at your move", false, nullptr, nullptr, true); // usually done before it's worth saying
+    }
     if (reviewWorker_.busy()) {
         item("Reviewing " + std::to_string(reviewWorker_.done()) + "/" + std::to_string(reviewWorker_.total()), false,
              "Game review in progress", [this] { view_ = View::Review; settings_.showSideBar = true; }, true);
@@ -1727,6 +1744,10 @@ void App::buildCommands() {
     add("Game: Rematch", "", [this] { rematch(); });
     add("Game: Take Back", keys(true, false, "Z"), [this] { takeback(); });
     add("Game: Hint", "H", [this] { askHint(); });
+    add("Game: Toggle Tutor Mode", "", [this] {
+        toggleTutor();
+        notify(settings_.tutor ? "Tutor mode is on" : "Tutor mode is off", theme().info);
+    });
     add("Game: Resign", "", [this] {
         if (settings_.confirmResign) resignConfirm_ = true;
         else resign();
@@ -1859,9 +1880,11 @@ void App::handleShortcuts() {
     if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !io.KeyCtrl && !io.KeySuper) flipped_ = !flipped_;
     if (ImGui::IsKeyPressed(ImGuiKey_H, false) && !io.KeyCtrl && !io.KeySuper) askHint();
     if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
-        confirmProposed();
+        if (tutor_.offering() && live()) takeback();
+        else confirmProposed();
     }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        if (tutor_.offering() && live()) playOn();
         input_.reset();
         cancelProposed();
         arrows_.clear();
@@ -2063,6 +2086,7 @@ void App::drawModals() {
             {"Copy FEN / paste FEN or PGN", keys(true, true, "C") + " / " + keys(true, true, "V")},
             {"Zoom", keys(true, false, "=") + " " + keys(true, false, "-") + " " + keys(true, false, "0")},
             {"Draw an arrow", "Right-drag on the board"}, {"Play a move waiting to be confirmed", "Enter"},
+            {"Tutor's offer: take back / play on", "Enter / Esc"},
             {"Clear arrows, hint, selection, pre-move and waiting move", "Esc"},
         };
         if (ImGui::BeginTable("##keys", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_PadOuterX)) {
