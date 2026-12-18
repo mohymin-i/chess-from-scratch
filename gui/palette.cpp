@@ -1,0 +1,96 @@
+#include "palette.h"
+
+const std::vector<Palette>& palettes() {
+    static const std::vector<Palette> all = {
+        {
+            .theme = "GitHub Dark",
+            .panel = rgba(0x0d1117),
+            .success = rgba(0x3fb950),
+            .warning = rgba(0xd29922),
+            .danger = rgba(0xf85149),
+            .info = rgba(0x2f81f7),
+            .lightSquare = rgba(0xcdd9e5),
+            .darkSquare = rgba(0x768390),
+            .lastMove = rgba(0x539bf5, 0.42f),
+            .selectedSquare = rgba(0x539bf5, 0.62f),
+            .legalMark = rgba(0x0d1117, 0.30f),
+            .premove = rgba(0xf85149, 0.40f),
+            .check = rgba(0xf85149),
+            .ownArrow = rgba(0x3fb950, 0.75f),
+            .engineArrow = rgba(0x2f81f7, 0.60f),
+            .hintArrow = rgba(0xd29922, 0.85f),
+        },
+        {
+            .theme = "GitHub Light",
+            .panel = rgba(0xffffff),
+            .success = rgba(0x1a7f37),
+            .warning = rgba(0x9a6700),
+            .danger = rgba(0xcf222e),
+            .info = rgba(0x0969da),
+            .lightSquare = rgba(0xeaeef2),
+            .darkSquare = rgba(0x8c959f),
+            .lastMove = rgba(0x54aeff, 0.45f),
+            .selectedSquare = rgba(0x54aeff, 0.65f),
+            .legalMark = rgba(0x1f2328, 0.25f),
+            .premove = rgba(0xcf222e, 0.40f),
+            .check = rgba(0xcf222e),
+            .ownArrow = rgba(0x1a7f37, 0.75f),
+            .engineArrow = rgba(0x0969da, 0.60f),
+            .hintArrow = rgba(0x9a6700, 0.85f),
+        },
+        {
+            .theme = "VS Code Dark+",
+            .panel = rgba(0x1e1e1e),
+            .success = rgba(0x89d185),
+            .warning = rgba(0xcca700),
+            .danger = rgba(0xf14c4c),
+            .info = rgba(0x3794ff),
+            .lightSquare = rgba(0xd4dce6),
+            .darkSquare = rgba(0x5b7fa6),
+            .lastMove = rgba(0xdcdcaa, 0.42f),
+            .selectedSquare = rgba(0xdcdcaa, 0.62f),
+            .legalMark = rgba(0x1e1e1e, 0.30f),
+            .premove = rgba(0xf14c4c, 0.40f),
+            .check = rgba(0xf14c4c),
+            .ownArrow = rgba(0x89d185, 0.75f),
+            .engineArrow = rgba(0x007fd4, 0.60f),
+            .hintArrow = rgba(0xcca700, 0.85f),
+        },
+        {
+            .theme = "VS Code Light+",
+            .panel = rgba(0xffffff),
+            .success = rgba(0x388a34),
+            .warning = rgba(0xbf8803),
+            .danger = rgba(0xe51400),
+            .info = rgba(0x1a85ff),
+            .lightSquare = rgba(0xe8edf2),
+            .darkSquare = rgba(0x7d9cbf),
+            .lastMove = rgba(0xffd33d, 0.45f),
+            .selectedSquare = rgba(0xffd33d, 0.65f),
+            .legalMark = rgba(0x3b3b3b, 0.25f),
+            .premove = rgba(0xe51400, 0.40f),
+            .check = rgba(0xf14c4c),
+            .ownArrow = rgba(0x388a34, 0.75f),
+            .engineArrow = rgba(0x005fb8, 0.60f),
+            .hintArrow = rgba(0xbf8803, 0.85f),
+        },
+    };
+    return all;
+}
+
+const std::vector<SquareColors>& squareColors() {
+    static const std::vector<SquareColors> all = {
+        {"Theme", {}, {}},
+        {"Green", rgba(0xeeeed2), rgba(0x769656)},
+        {"Brown", rgba(0xf0d9b5), rgba(0xb58863)},
+        {"Blue", rgba(0xdee3e6), rgba(0x8ca2ad)},
+        {"Slate", rgba(0xc9d1d9), rgba(0x484f58)},
+    };
+    return all;
+}
+
+const Palette& findPalette(std::string_view theme) {
+    for (const Palette& p : palettes())
+        if (theme == p.theme) return p;
+    return palettes().front();
+}

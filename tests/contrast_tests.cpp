@@ -1,7 +1,11 @@
 // Whether colors can be seen and told apart: the arithmetic, then the app's themes held to it.
 #include <cmath>
+#include <set>
+#include <string>
 
 #include "contrast.h"
+#include "palette.h"
+#include "settings.h"
 #include "test_framework.h"
 
 namespace {
@@ -69,4 +73,15 @@ TEST(contrast_simulated_color_blindness_confuses_red_with_green_only) {
     // Reds look dark to someone without red cones, and not to someone without green ones.
     CHECK(contrastRatio(simulate(red, Vision::Protanopia), BLACK) < contrastRatio(red, BLACK) * 0.8f);
     CHECK(contrastRatio(simulate(red, Vision::Deuteranopia), BLACK) > contrastRatio(red, BLACK));
+}
+
+TEST(palette_is_found_by_the_theme_s_name) {
+    std::set<std::string> names;
+    for (const Palette& p : palettes()) {
+        CHECK_EQ(&findPalette(p.theme), &p); // so no two share a name
+        names.insert(p.theme);
+    }
+    CHECK(names.count(AppSettings{}.theme) == 1);
+    CHECK_EQ(std::string(findPalette("No Such Theme").theme), AppSettings{}.theme);
+    CHECK_EQ(std::string(squareColors().front().name), AppSettings{}.boardStyle);
 }

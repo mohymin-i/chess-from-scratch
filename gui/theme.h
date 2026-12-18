@@ -8,6 +8,7 @@
 
 #include "imgui.h"
 
+// The colors that mean something (success to info, and the board's) come from palette.h.
 struct Theme {
     std::string name;
     bool dark = true;
@@ -50,7 +51,11 @@ struct Theme {
     ImVec4 lastMove;      // drawn over both squares of the last move
     ImVec4 selectedSquare;
     ImVec4 legalMark;     // dots on empty destinations, rings on captures
+    ImVec4 premove;
     ImVec4 check;
+    ImVec4 ownArrow;      // arrows the player draws
+    ImVec4 engineArrow;
+    ImVec4 hintArrow;
     ImVec4 boardBorder;
     ImVec4 whitePiece;
     ImVec4 whitePieceLine;

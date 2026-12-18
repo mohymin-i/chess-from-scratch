@@ -99,8 +99,8 @@ target_link_libraries(chess_ratings PRIVATE chess_core)
 # Board-interaction logic that needs no window lives in chess_ui, so the tests cover it everywhere. The app itself
 # needs SDL3 (windowing, input, drawing) and Dear ImGui (panels, menus, text); it's only built when SDL3 is found,
 # so CI and anyone who just wants the engine don't need either.
-add_library(chess_ui gui/board_view.cpp gui/contrast.cpp gui/hints.cpp gui/motion.cpp gui/piece_set.cpp
-        gui/settings.cpp gui/sound_synth.cpp gui/workers.cpp)
+add_library(chess_ui gui/board_view.cpp gui/contrast.cpp gui/hints.cpp gui/motion.cpp gui/palette.cpp
+        gui/piece_set.cpp gui/settings.cpp gui/sound_synth.cpp gui/workers.cpp)
 target_include_directories(chess_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/gui)
 target_link_libraries(chess_ui PUBLIC chess_core)
 target_link_libraries(chess_tests PRIVATE chess_ui)

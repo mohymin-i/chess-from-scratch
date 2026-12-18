@@ -102,15 +102,15 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         tint(last.to(), t.lastMove);
     }
     if (input_.selected() != NO_SQUARE && live()) {
-        tint(input_.selected(), input_.premoving() ? withAlpha(t.danger, 0.4f) : t.selectedSquare);
+        tint(input_.selected(), input_.premoving() ? t.premove : t.selectedSquare);
     }
     if (proposed_) {
         tint(proposed_->from(), t.selectedSquare);
         tint(proposed_->to(), t.selectedSquare);
     }
     if (premove_) {
-        tint(premove_->from, withAlpha(t.danger, 0.4f));
-        tint(premove_->to, withAlpha(t.danger, 0.55f));
+        tint(premove_->from, t.premove);
+        tint(premove_->to, withAlpha(t.premove, t.premove.w + 0.15f));
     }
     if (proposed_) {
         // A move waiting for a yes has answered any check, and hasn't given one yet.
@@ -213,24 +213,23 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
             const bool capture = board.pieceAt(target).has_value() ||
                                  (target == board.enPassantSquare() &&
                                   board.pieceAt(input_.selected())->type == PieceType::Pawn);
-            // Pre-move targets in red, as pre-moves are drawn on most sites.
-            const ImVec4 mark = input_.premoving() ? withAlpha(t.danger, 0.5f) : t.legalMark;
+            // Pre-move targets in the pre-move color, red in most themes, as pre-moves are drawn on most sites.
+            const ImVec4 mark = input_.premoving() ? withAlpha(t.premove, t.premove.w + 0.1f) : t.legalMark;
             if (capture) draw->AddCircle(c, sq * 0.46f, toU32(mark), 40, sq * 0.08f);
             else draw->AddCircleFilled(c, sq * 0.16f, toU32(mark), 24);
         }
     }
 
     // Arrows and circles, drawn with the right mouse button.
-    const ImU32 arrowColor = toU32(withAlpha(t.success, 0.75f));
-    for (const Arrow& a : arrows_) drawArrow(draw, g, a, arrowColor);
+    for (const Arrow& a : arrows_) drawArrow(draw, g, a, toU32(t.ownArrow));
     if (arrowStart_ != NO_SQUARE && ImGui::IsMouseDown(ImGuiMouseButton_Right)) {
         const Square over = g.squareAt(mouse.x, mouse.y);
-        if (over != NO_SQUARE) drawArrow(draw, g, {arrowStart_, over}, toU32(withAlpha(t.success, 0.5f)));
+        if (over != NO_SQUARE) drawArrow(draw, g, {arrowStart_, over}, toU32(t.ownArrow, 2 / 3.0f));
     }
     // The engine's best move as a blue arrow, when the evaluation is on (not on a finished game's final position).
     if (settings_.showEvalBar && !proposed_ && !(live() && game_.status().isOver())) {
         if (const auto info = currentAnalysis(); info && !info->pv.empty()) {
-            drawArrow(draw, g, {info->pv[0].from(), info->pv[0].to()}, toU32(withAlpha(t.accent, 0.6f)));
+            drawArrow(draw, g, {info->pv[0].from(), info->pv[0].to()}, toU32(t.engineArrow));
         }
     }
 
@@ -240,7 +239,7 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         const motion::Entrance in = motion::entrance(ImGui::GetTime() - hintShownAt_, motionOn());
         if (!in.done()) animatedThisFrame_ = true;
         drawArrow(draw, g, {hint.from(), step == Hints::Step::Piece ? hint.from() : hint.to()},
-                  toU32(withAlpha(t.warning, 0.85f * in.alpha)));
+                  toU32(t.hintArrow, in.alpha));
     }
 
     // The dragged piece follows the mouse, above everything else on the board.

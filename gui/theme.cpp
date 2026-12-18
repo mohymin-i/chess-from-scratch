@@ -2,16 +2,41 @@
 
 #include <cstdint>
 
+#include "palette.h"
+
 namespace {
 
 ImVec4 hex(std::uint32_t rgb, float alpha = 1.0f) {
     return ImVec4(((rgb >> 16) & 0xFF) / 255.0f, ((rgb >> 8) & 0xFF) / 255.0f, (rgb & 0xFF) / 255.0f, alpha);
 }
 
+ImVec4 toVec(const Rgba& c) { return ImVec4(c.r, c.g, c.b, c.a); }
+
+// Names the theme and gives it the colors palette.cpp keeps.
+void usePalette(Theme& t, const char* name) {
+    const Palette& p = findPalette(name);
+    t.name = p.theme;
+    t.panel = toVec(p.panel);
+    t.success = toVec(p.success);
+    t.warning = toVec(p.warning);
+    t.danger = toVec(p.danger);
+    t.info = toVec(p.info);
+    t.lightSquare = toVec(p.lightSquare);
+    t.darkSquare = toVec(p.darkSquare);
+    t.lastMove = toVec(p.lastMove);
+    t.selectedSquare = toVec(p.selectedSquare);
+    t.legalMark = toVec(p.legalMark);
+    t.premove = toVec(p.premove);
+    t.check = toVec(p.check);
+    t.ownArrow = toVec(p.ownArrow);
+    t.engineArrow = toVec(p.engineArrow);
+    t.hintArrow = toVec(p.hintArrow);
+}
+
 // GitHub's dark mode (Primer "dark default").
 Theme githubDark() {
     Theme t;
-    t.name = "GitHub Dark";
+    usePalette(t, "GitHub Dark");
     t.dark = true;
     t.titleBar = hex(0x010409);
     t.activityBar = hex(0x010409);
@@ -22,7 +47,6 @@ Theme githubDark() {
     t.tabBar = hex(0x010409);
     t.tabActive = hex(0x0d1117);
     t.tabInactive = hex(0x010409);
-    t.panel = hex(0x0d1117);
     t.statusBar = hex(0x1f6feb);
     t.statusText = hex(0xffffff);
     t.statusItemHover = hex(0xffffff, 0.12f);
@@ -38,17 +62,7 @@ Theme githubDark() {
     t.buttonText = hex(0xffffff);
     t.secondaryButton = hex(0x21262d);
     t.secondaryButtonHover = hex(0x30363d);
-    t.success = hex(0x3fb950);
-    t.warning = hex(0xd29922);
-    t.danger = hex(0xf85149);
-    t.info = hex(0x2f81f7);
     t.rounding = 6;
-    t.lightSquare = hex(0xcdd9e5);
-    t.darkSquare = hex(0x768390);
-    t.lastMove = hex(0x539bf5, 0.42f);
-    t.selectedSquare = hex(0x539bf5, 0.62f);
-    t.legalMark = hex(0x0d1117, 0.30f);
-    t.check = hex(0xf85149);
     t.boardBorder = hex(0x30363d);
     t.whitePiece = hex(0xf6f8fa);
     t.whitePieceLine = hex(0x1f2328);
@@ -61,7 +75,7 @@ Theme githubDark() {
 // GitHub's light mode (Primer "light default").
 Theme githubLight() {
     Theme t = githubDark();
-    t.name = "GitHub Light";
+    usePalette(t, "GitHub Light");
     t.dark = false;
     t.titleBar = hex(0xf6f8fa);
     t.activityBar = hex(0xf6f8fa);
@@ -72,7 +86,6 @@ Theme githubLight() {
     t.tabBar = hex(0xf6f8fa);
     t.tabActive = hex(0xffffff);
     t.tabInactive = hex(0xf6f8fa);
-    t.panel = hex(0xffffff);
     t.statusBar = hex(0x0969da);
     t.border = hex(0xd0d7de);
     t.text = hex(0x1f2328);
@@ -85,16 +98,6 @@ Theme githubLight() {
     t.buttonHover = hex(0x1a7f37);
     t.secondaryButton = hex(0xf6f8fa);
     t.secondaryButtonHover = hex(0xeaeef2);
-    t.success = hex(0x1a7f37);
-    t.warning = hex(0x9a6700);
-    t.danger = hex(0xcf222e);
-    t.info = hex(0x0969da);
-    t.lightSquare = hex(0xeaeef2);
-    t.darkSquare = hex(0x8c959f);
-    t.lastMove = hex(0x54aeff, 0.45f);
-    t.selectedSquare = hex(0x54aeff, 0.65f);
-    t.legalMark = hex(0x1f2328, 0.25f);
-    t.check = hex(0xcf222e);
     t.boardBorder = hex(0xd0d7de);
     return t;
 }
@@ -102,7 +105,7 @@ Theme githubLight() {
 // VS Code's classic "Dark+" theme.
 Theme vscodeDark() {
     Theme t = githubDark();
-    t.name = "VS Code Dark+";
+    usePalette(t, "VS Code Dark+");
     t.titleBar = hex(0x3c3c3c);
     t.activityBar = hex(0x333333);
     t.activityIcon = hex(0x858585);
@@ -112,7 +115,6 @@ Theme vscodeDark() {
     t.tabBar = hex(0x252526);
     t.tabActive = hex(0x1e1e1e);
     t.tabInactive = hex(0x2d2d2d);
-    t.panel = hex(0x1e1e1e);
     t.statusBar = hex(0x007acc);
     t.border = hex(0x3c3c3c);
     t.text = hex(0xcccccc);
@@ -125,17 +127,7 @@ Theme vscodeDark() {
     t.buttonHover = hex(0x1177bb);
     t.secondaryButton = hex(0x3a3d41);
     t.secondaryButtonHover = hex(0x45494e);
-    t.success = hex(0x89d185);
-    t.warning = hex(0xcca700);
-    t.danger = hex(0xf14c4c);
-    t.info = hex(0x3794ff);
     t.rounding = 2;
-    t.lightSquare = hex(0xd4dce6);
-    t.darkSquare = hex(0x5b7fa6);
-    t.lastMove = hex(0xdcdcaa, 0.42f);
-    t.selectedSquare = hex(0xdcdcaa, 0.62f);
-    t.legalMark = hex(0x1e1e1e, 0.30f);
-    t.check = hex(0xf14c4c);
     t.boardBorder = hex(0x3c3c3c);
     return t;
 }
@@ -143,7 +135,7 @@ Theme vscodeDark() {
 // VS Code's classic "Light+" theme.
 Theme vscodeLight() {
     Theme t = vscodeDark();
-    t.name = "VS Code Light+";
+    usePalette(t, "VS Code Light+");
     t.dark = false;
     t.titleBar = hex(0xdddddd);
     t.activityBar = hex(0x2c2c2c);
@@ -154,7 +146,6 @@ Theme vscodeLight() {
     t.tabBar = hex(0xf3f3f3);
     t.tabActive = hex(0xffffff);
     t.tabInactive = hex(0xececec);
-    t.panel = hex(0xffffff);
     t.statusBar = hex(0x007acc);
     t.border = hex(0xe5e5e5);
     t.text = hex(0x3b3b3b);
@@ -167,15 +158,6 @@ Theme vscodeLight() {
     t.buttonHover = hex(0x0062a3);
     t.secondaryButton = hex(0xe5e5e5);
     t.secondaryButtonHover = hex(0xcccccc);
-    t.success = hex(0x388a34);
-    t.warning = hex(0xbf8803);
-    t.danger = hex(0xe51400);
-    t.info = hex(0x1a85ff);
-    t.lightSquare = hex(0xe8edf2);
-    t.darkSquare = hex(0x7d9cbf);
-    t.lastMove = hex(0xffd33d, 0.45f);
-    t.selectedSquare = hex(0xffd33d, 0.65f);
-    t.legalMark = hex(0x3b3b3b, 0.25f);
     t.boardBorder = hex(0xcccccc);
     return t;
 }
@@ -188,13 +170,11 @@ const std::vector<Theme>& builtInThemes() {
 }
 
 const std::vector<BoardStyle>& boardStyles() {
-    static const std::vector<BoardStyle> styles = {
-        {"Theme", ImVec4(), ImVec4()},
-        {"Green", hex(0xeeeed2), hex(0x769656)},
-        {"Brown", hex(0xf0d9b5), hex(0xb58863)},
-        {"Blue", hex(0xdee3e6), hex(0x8ca2ad)},
-        {"Slate", hex(0xc9d1d9), hex(0x484f58)},
-    };
+    static const std::vector<BoardStyle> styles = [] {
+        std::vector<BoardStyle> all;
+        for (const SquareColors& c : squareColors()) all.push_back({c.name, toVec(c.light), toVec(c.dark)});
+        return all;
+    }();
     return styles;
 }
 
