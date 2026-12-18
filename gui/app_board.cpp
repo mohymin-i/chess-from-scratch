@@ -317,9 +317,10 @@ void App::handleBoardInput(const BoardGeometry& g) {
     if (input_.promotionPending()) return; // the picker takes the clicks
 
     if (proposed_) {
-        // A move waits for a yes: its button, or the destination again. (Not the second half of a double click, which
-        // would make a slip of the mouse count as both.) Anything else on the board takes it back, and a click there
-        // then carries on as usual, so another piece can be picked up straight away.
+        // A move waits for a yes: its button, or the destination again. Anything else on the board takes it back, and a
+        // click there then carries on as usual, so another piece can be picked up straight away. The second half of a
+        // double click does nothing: its first half made the move, on the board or in the promotion picker, and a slip
+        // of the mouse mustn't also answer for it.
         using Hit = ConfirmButtons::Hit;
         const Hit hit = hovered ? confirmButtons(g, proposed_->to()).hit(mouse.x, mouse.y) : Hit::None;
         const bool again = hovered && hit == Hit::None && over == proposed_->to();
@@ -329,7 +330,7 @@ void App::handleBoardInput(const BoardGeometry& g) {
             return;
         }
         if (!hovered || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return;
-        if (again && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) return;
+        if (ImGui::GetMouseClickedCount(ImGuiMouseButton_Left) > 1) return;
         if (hit == Hit::Accept || again) {
             confirmProposed();
             return;
