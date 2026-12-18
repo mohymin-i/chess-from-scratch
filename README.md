@@ -65,6 +65,10 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
 - Click or drag to move; right-drag draws arrows. Arrow keys step through the game. While a bot thinks you can
   pre-move: the move shows in red and is played the moment the bot has moved, if it's legal then (right-click or
   Escape cancels it; it can be turned off in Settings).
+- To guard against slips of the mouse, turn on Confirm moves in Settings: a move then waits on the board until you
+  click its tick (or press Enter), and Escape or a click elsewhere takes it back.
+- Stuck? Press `H` for a hint: first which piece to move, then, if you ask again, where to. Each player gets three a
+  game, and the game is marked as played with hints, in the app and in its PGN.
 - Play any of the six bots or a friend, with or without a clock, then review the game: accuracy, mistakes in the
   Problems panel, and the engine's choice for each.
 - The game in progress is saved after every move and comes back when the app reopens. Games save as PGN in the
@@ -85,7 +89,7 @@ compared side by side in a spreadsheet:
 
 | What | Format | Details |
 |---|---|---|
-| Games | PGN | Standard tags, `TimeControl` (`"300+3"`), `Termination` (`"normal"`, `"time forfeit"`), `Date`/`UTCDate`/`UTCTime`; `SetUp`/`FEN` for custom starts; many games in one file |
+| Games | PGN | Standard tags, `TimeControl` (`"300+3"`), `Termination` (`"normal"`, `"time forfeit"`), `Date`/`UTCDate`/`UTCTime`; `SetUp`/`FEN` for custom starts; `WhiteHints`/`BlackHints` when a player used hints; many games in one file |
 | Time | PGN comments | `[%clk 0:04:58]` clock after each move and `[%emt 0:00:05]` time spent; both are read back on import, and Lichess-style files with only `[%clk]` get their move times worked out |
 | Analysis | PGN | `[%eval 0.35]` / `[%eval #-3]` from white's side, `$6` `$2` `$4` for ?! ? ??, a comment like "Mistake. Nf3 was best." and the better line as a variation |
 | Positions | FEN, EPD | FEN for any move; EPD sets with `bm`, `am`, `ce`, `dm`, `id`, `c0`, `hmvc`, `fmvn` (for example, just the positions before your mistakes) |

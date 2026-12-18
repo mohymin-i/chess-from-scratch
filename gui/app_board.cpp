@@ -7,6 +7,7 @@
 #include "app.h"
 #include "movegen.h"
 #include "pieces.h"
+#include "san.h"
 
 namespace {
 
@@ -67,13 +68,14 @@ void App::drawBoardArea(ImVec2 pos, ImVec2 size) {
 
     drawBoard(draw, g);
     handleBoardInput(g);
+    drawConfirmButtons(draw, g);
     drawPromotionPicker(ImGui::GetForegroundDrawList(), g);
     drawGameOverCard(g);
 }
 
 void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     const Theme& t = theme();
-    const Board& board = viewedBoard();
+    const Board& board = proposed_ ? proposedBoard_ : viewedBoard();
     const float sq = g.squareSize();
     const ImVec4 light = lightSquareColor();
     const ImVec4 dark = darkSquareColor();
@@ -102,11 +104,17 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     if (input_.selected() != NO_SQUARE && live()) {
         tint(input_.selected(), input_.premoving() ? withAlpha(t.danger, 0.4f) : t.selectedSquare);
     }
+    if (proposed_) {
+        tint(proposed_->from(), t.selectedSquare);
+        tint(proposed_->to(), t.selectedSquare);
+    }
     if (premove_) {
         tint(premove_->from, withAlpha(t.danger, 0.4f));
         tint(premove_->to, withAlpha(t.danger, 0.55f));
     }
-    if (inCheck(board)) {
+    if (proposed_) {
+        // A move waiting for a yes has answered any check, and hasn't given one yet.
+    } else if (inCheck(board)) {
         // A soft glow under the king in check.
         const Square k = kingSquare(board, board.sideToMove());
         const ImVec2 c(g.squareX(k) + sq / 2, g.squareY(k) + sq / 2);
@@ -220,10 +228,19 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         if (over != NO_SQUARE) drawArrow(draw, g, {arrowStart_, over}, toU32(withAlpha(t.success, 0.5f)));
     }
     // The engine's best move as a blue arrow, when the evaluation is on (not on a finished game's final position).
-    if (settings_.showEvalBar && !(live() && game_.status().isOver())) {
-        if (const auto info = analysisWorker_.latest(); info && info->key == analysisKey_ && !info->pv.empty()) {
+    if (settings_.showEvalBar && !proposed_ && !(live() && game_.status().isOver())) {
+        if (const auto info = currentAnalysis(); info && !info->pv.empty()) {
             drawArrow(draw, g, {info->pv[0].from(), info->pv[0].to()}, toU32(withAlpha(t.accent, 0.6f)));
         }
+    }
+
+    // A hint, in amber: a ring around the piece to move, then an arrow to where it goes.
+    if (const Hints::Step step = hintStep(); step != Hints::Step::None && live() && !proposed_) {
+        const Move hint = hintsToMove().move(hintKey());
+        const motion::Entrance in = motion::entrance(ImGui::GetTime() - hintShownAt_, motionOn());
+        if (!in.done()) animatedThisFrame_ = true;
+        drawArrow(draw, g, {hint.from(), step == Hints::Step::Piece ? hint.from() : hint.to()},
+                  toU32(withAlpha(t.warning, 0.85f * in.alpha)));
     }
 
     // The dragged piece follows the mouse, above everything else on the board.
@@ -289,7 +306,7 @@ void App::handleBoardInput(const BoardGeometry& g) {
         if (outcome == MoveInput::Outcome::Move) {
             const Move m = input_.move();
             input_.reset();
-            playMove(m, std::nullopt, animate);
+            playOrPropose(m, animate);
         } else if (outcome == MoveInput::Outcome::NeedsPromotion) {
             promotionFrame_ = ImGui::GetFrameCount();
         } else if (outcome == MoveInput::Outcome::Premove) {
@@ -298,6 +315,29 @@ void App::handleBoardInput(const BoardGeometry& g) {
     };
 
     if (input_.promotionPending()) return; // the picker takes the clicks
+
+    if (proposed_) {
+        // A move waits for a yes: its button, or the destination again. Anything else on the board takes it back, and a
+        // click there then carries on as usual, so another piece can be picked up straight away. The second half of a
+        // double click does nothing: its first half made the move, on the board or in the promotion picker, and a slip
+        // of the mouse mustn't also answer for it.
+        using Hit = ConfirmButtons::Hit;
+        const Hit hit = hovered ? confirmButtons(g, proposed_->to()).hit(mouse.x, mouse.y) : Hit::None;
+        const bool again = hovered && hit == Hit::None && over == proposed_->to();
+        if (hit != Hit::None || again) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+        if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+            cancelProposed();
+            return;
+        }
+        if (!hovered || !ImGui::IsMouseClicked(ImGuiMouseButton_Left)) return;
+        if (ImGui::GetMouseClickedCount(ImGuiMouseButton_Left) > 1) return;
+        if (hit == Hit::Accept || again) {
+            confirmProposed();
+            return;
+        }
+        cancelProposed();
+        if (hit == Hit::Cancel) return;
+    }
 
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         arrows_.clear();
@@ -339,6 +379,44 @@ void App::handleBoardInput(const BoardGeometry& g) {
     }
 }
 
+void App::drawConfirmButtons(ImDrawList* draw, const BoardGeometry& g) {
+    if (!proposed_) return;
+    const Theme& t = theme();
+    const ConfirmButtons b = confirmButtons(g, proposed_->to());
+    const motion::Pop pop = motion::pop(ImGui::GetTime() - proposedAt_, motionOn());
+    if (!pop.done()) animatedThisFrame_ = true;
+    const ImVec2 mouse = ImGui::GetMousePos();
+    const ConfirmButtons::Hit hit =
+        ImGui::IsWindowHovered() ? b.hit(mouse.x, mouse.y) : ConfirmButtons::Hit::None;
+    const float r = b.radius * pop.scale;
+    const float thick = std::max(2.0f, r * 0.16f);
+    const auto circle = [&](float x, const ImVec4& fill, const ImVec4& edge) {
+        const ImVec2 c(x, b.y);
+        draw->AddCircleFilled(ImVec2(c.x, c.y + px(1.5f)), r + px(1), IM_COL32(0, 0, 0, static_cast<int>(70 * pop.alpha)), 40);
+        draw->AddCircleFilled(c, r, toU32(fill, pop.alpha), 40);
+        draw->AddCircle(c, r, toU32(edge, pop.alpha), 40, px(1));
+    };
+    // Yes: the primary button's color and a tick.
+    circle(b.acceptX, hit == ConfirmButtons::Hit::Accept ? t.buttonHover : t.button, t.border);
+    const ImVec2 tick[] = {ImVec2(b.acceptX - r * 0.42f, b.y + r * 0.02f), ImVec2(b.acceptX - r * 0.12f, b.y + r * 0.34f),
+                           ImVec2(b.acceptX + r * 0.44f, b.y - r * 0.32f)};
+    draw->AddPolyline(tick, 3, toU32(t.buttonText, pop.alpha), 0, thick);
+    // No: a plain button and a cross.
+    ImVec4 plain = ImGui::GetStyle().Colors[ImGuiCol_PopupBg];
+    if (hit == ConfirmButtons::Hit::Cancel) plain = t.secondaryButtonHover;
+    plain.w = 1; // the board must not show through
+    circle(b.cancelX, plain, t.border);
+    const float k = r * 0.32f;
+    const ImU32 cross = toU32(t.text, pop.alpha);
+    draw->AddLine(ImVec2(b.cancelX - k, b.y - k), ImVec2(b.cancelX + k, b.y + k), cross, thick);
+    draw->AddLine(ImVec2(b.cancelX - k, b.y + k), ImVec2(b.cancelX + k, b.y - k), cross, thick);
+    if (hit == ConfirmButtons::Hit::Accept) {
+        ImGui::SetTooltip("Play %s (Enter)", toSan(game_.board(), *proposed_).c_str());
+    } else if (hit == ConfirmButtons::Hit::Cancel) {
+        ImGui::SetTooltip("Take it back (Esc)");
+    }
+}
+
 void App::drawPromotionPicker(ImDrawList* draw, const BoardGeometry& g) {
     if (!input_.promotionPending()) return;
     const Theme& t = theme();
@@ -351,8 +429,10 @@ void App::drawPromotionPicker(ImDrawList* draw, const BoardGeometry& g) {
     const float x = g.squareX(to);
     const float y0 = g.squareY(to);
     const bool down = y0 < g.y + g.size / 2;
-    // The click (or release) that opened the picker mustn't also choose a piece or close it.
-    const bool acceptClicks = ImGui::GetFrameCount() > promotionFrame_;
+    // The click (or release) that opened the picker mustn't also choose a piece or close it, nor may one meant for a
+    // menu, a dialog or the command palette on top of it.
+    const bool covered = paletteOpen_ || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+    const bool acceptClicks = ImGui::GetFrameCount() > promotionFrame_ && !covered;
     std::optional<PieceType> picked;
     for (int i = 0; i < 4; ++i) {
         const float y = down ? y0 + i * sq : y0 - i * sq;
@@ -369,7 +449,7 @@ void App::drawPromotionPicker(ImDrawList* draw, const BoardGeometry& g) {
         if (input_.choosePromotion(game_.legalMoves(), *picked) == MoveInput::Outcome::Move) {
             const Move m = input_.move();
             input_.reset();
-            playMove(m, std::nullopt, false);
+            playOrPropose(m, false);
         }
     } else if (acceptClicks && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) ||
                                 ImGui::IsMouseClicked(ImGuiMouseButton_Right) || ImGui::IsKeyPressed(ImGuiKey_Escape))) {
@@ -404,23 +484,27 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
                   icons);
     }
 
-    // Name, a rating badge for bots, and a thinking indicator.
+    // Name, a badge (a bot's rating, or how many hints a player has used), and a thinking indicator.
     float x = pos.x + avatar + px(10);
     const std::string name = playerName(color);
     const float lineH = ImGui::GetTextLineHeight();
     const bool toMove = board.sideToMove() == color && !game_.status().isOver() && live();
     draw->AddText(ImVec2(x, cy - lineH + px(1)), toU32(t.text), name.c_str());
     float nameEnd = x + ImGui::CalcTextSize(name.c_str()).x;
-    if (!side.human()) {
-        const BotSettings& b = builtInBots()[side.bot];
-        const std::string badge = std::to_string(b.approxRating);
+    const auto badge = [&](const std::string& text) {
         ImGui::PushFont(nullptr, 11.0f);
-        const ImVec2 bs = ImGui::CalcTextSize(badge.c_str());
+        const ImVec2 bs = ImGui::CalcTextSize(text.c_str());
         const ImVec2 b0(nameEnd + px(8), cy - lineH + px(1) + (lineH - bs.y) / 2 - px(1));
         draw->AddRect(b0, ImVec2(b0.x + bs.x + px(12), b0.y + bs.y + px(2)), toU32(t.textMuted), px(20), ImDrawFlags_None, 1.0f);
-        draw->AddText(ImVec2(b0.x + px(6), b0.y + px(1)), toU32(t.textMuted), badge.c_str());
+        draw->AddText(ImVec2(b0.x + px(6), b0.y + px(1)), toU32(t.textMuted), text.c_str());
         nameEnd = b0.x + bs.x + px(12);
         ImGui::PopFont();
+    };
+    if (const int used = hints_[static_cast<int>(color)].used(); used > 0) {
+        badge(std::to_string(used) + (used == 1 ? " hint" : " hints"));
+    }
+    if (!side.human()) {
+        badge(std::to_string(builtInBots()[side.bot].approxRating));
         if (toMove && (botWorker_.busy() || pendingReply_)) {
             // Three dots pulsing in turn while the bot thinks.
             const float time = static_cast<float>(ImGui::GetTime());
@@ -501,12 +585,12 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
 
 void App::drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size) {
     const Theme& t = theme();
-    const std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
+    const std::optional<AnalysisWorker::Info> info = currentAnalysis();
     static float shown = 50; // white's share, eased toward the target so the bar glides
     float target = 50;
     int score = 0;
     bool known = false;
-    if (info && info->key == analysisKey_) {
+    if (info) {
         score = info->whiteScore;
         known = true;
         if (search::isMateScore(score)) target = score > 0 ? 100.0f : 0.0f;
@@ -608,6 +692,11 @@ void App::drawGameOverCard(const BoardGeometry& g) {
         d->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), ImGui::GetColorU32(t.textMuted), px(1.5f));
     }
     ImGui::TextColored(t.textMuted, "%s \xc2\xb7 %s", statusText().c_str(), resultToken(status).c_str());
+    if (const std::string hints = hintsText(); !hints.empty()) {
+        ImGui::PushTextWrapPos(0);
+        ImGui::TextColored(t.textMuted, "%s", hints.c_str());
+        ImGui::PopTextWrapPos();
+    }
     ImGui::Spacing();
     ImGui::Spacing();
     const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;

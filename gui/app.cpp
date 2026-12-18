@@ -17,6 +17,9 @@ namespace {
 constexpr const char* TIME_CONTROLS[] = {"", "60+0", "180+2", "300+3", "600+5", "900+10", "1800+0"};
 constexpr int NUM_TIME_CONTROLS = static_cast<int>(std::size(TIME_CONTROLS));
 
+// How many hints each player used, in saved games. Not standard PGN tags, which other programs skip or show as they are.
+constexpr const char* HINT_TAGS[] = {"WhiteHints", "BlackHints"};
+
 std::string todayPgnDate() {
     const std::time_t now = std::time(nullptr);
     std::tm local{};
@@ -148,7 +151,38 @@ void App::cancelPendingPlay() {
     pendingReply_.reset();
     ++ticket_;
     premove_.reset();
+    cancelProposed();
     input_.reset();
+}
+
+void App::playOrPropose(Move move, bool animate) {
+    if (!settings_.confirmMoves) {
+        playMove(move, std::nullopt, animate);
+        return;
+    }
+    stopHint(); // the player has made up their mind
+    proposed_ = move;
+    proposedBoard_ = game_.board();
+    proposedBoard_.makeMove(move);
+    proposedAt_ = ImGui::GetTime();
+    animation_.reset();
+    if (animate && animateMoves()) {
+        startMoveAnimation(game_.board(), move, viewPly_, Clock::now());
+        proposedAt_ += motion::FAST; // once the piece has landed
+    }
+}
+
+void App::confirmProposed() {
+    if (!proposed_) return;
+    const Move move = *proposed_;
+    cancelProposed();
+    playMove(move, std::nullopt, false); // the piece is already there
+}
+
+void App::cancelProposed() {
+    if (!proposed_) return;
+    proposed_.reset();
+    animation_.reset();
 }
 
 void App::startMoveAnimation(const Board& before, Move move, int ply, Clock::time_point now) {
@@ -193,6 +227,7 @@ void App::newGame(int opponent, int color, std::optional<TimeControl> timeContro
     clockStarted_ = false;
     turnStart_ = Clock::now();
     review_.reset();
+    hints_ = {};
     openFile_.clear();
     gameOverDismissed_ = false;
     viewPly_ = 0;
@@ -262,6 +297,11 @@ void App::loadGame(const Game& game, const PgnTags& tags, const std::string& sou
     clockStarted_ = !game_.moves().empty();
     turnStart_ = Clock::now();
     review_.reset();
+    openFile_.clear(); // openPath() sets it again: anything else, such as a paste, must not be saved over that file
+    for (int i = 0; i < 2; ++i) {
+        const std::string* used = findTag(tags, HINT_TAGS[i]);
+        hints_[i].restore(used ? *used : "");
+    }
     viewPly_ = static_cast<int>(game_.moves().size());
     gameOverDismissed_ = game_.status().isOver();
     animation_.reset();
@@ -283,8 +323,12 @@ void App::afterGameChanged() {
     const int last = static_cast<int>(game_.moves().size());
     viewPly_ = wasLive ? last : std::clamp(viewPly_, 0, last);
     // A piece picked up for a pre-move stays in hand when the bot's move arrives, and carries on as a normal move.
-    if (!input_.premoving()) input_.reset();
+    if (!input_.premoving() || game_.status().isOver()) input_.reset();
+    else if (humanToMove()) input_.carryOnAsMove(game_.board());
+    proposed_.reset();
     arrows_.clear();
+    stopHint();
+    for (Hints& h : hints_) h.hide();
     if (review_ && reviewKey_ != gameKey()) review_.reset();
     autosave();
 }
@@ -368,11 +412,17 @@ void App::setView(int ply, bool animate) {
     const bool stepForward = ply == viewPly_ + 1;
     viewPly_ = ply;
     input_.reset();
+    proposed_.reset();
+    if (!live()) stopHint();
     arrows_.clear();
     if (stepForward && animate) playMoveSound(ply - 1);
 }
 
 void App::takeback() {
+    if (proposed_) {
+        cancelProposed(); // the last thing done was picking this move, so that's what goes back
+        return;
+    }
     if (game_.moves().empty()) return;
     cancelPendingPlay();
     const bool vsBot = !sides_[0].human() || !sides_[1].human();
@@ -513,6 +563,10 @@ PgnTags App::currentTags() const {
         }
     }
     if (timeControl_) tags.push_back({"TimeControl", timeControl_->toPgnTag()});
+    // A game played with hints says so, wherever the file goes.
+    for (int i = 0; i < 2; ++i) {
+        if (hints_[i].used() > 0) tags.push_back({HINT_TAGS[i], std::to_string(hints_[i].used())});
+    }
     return tags;
 }
 
@@ -577,7 +631,6 @@ void App::openPath(const std::filesystem::path& path) {
     if (path.extension() == ".fen") {
         try {
             loadGame(Game(Board::fromFen(trimmed(*text))), {}, path.filename().string());
-            openFile_.clear();
         } catch (const std::exception& e) {
             notify(std::string("Not a valid position: ") + e.what(), theme().danger);
         }
@@ -682,21 +735,113 @@ void App::startReview() {
 
 void App::toggleEvalBar() {
     settings_.showEvalBar = !settings_.showEvalBar;
-    if (!settings_.showEvalBar) {
-        analysisWorker_.cancel();
-        analysisKey_ = 0;
-    }
+    stopUnusedAnalysis();
     saveSettings();
 }
 
+void App::stopUnusedAnalysis() {
+    if (settings_.showEvalBar || hintThinking_) return;
+    analysisWorker_.cancel();
+    analysisKey_ = 0;
+}
+
 void App::updateAnalysis() {
-    if (!settings_.showEvalBar || botWorker_.busy() || pendingReply_) return;
-    const std::uint64_t key = viewedBoard().hash() ^ (static_cast<std::uint64_t>(viewPly_ + 1) << 48);
+    if (!(settings_.showEvalBar || hintThinking_) || botWorker_.busy() || pendingReply_) return;
+    const std::uint64_t key = positionKey(viewedBoard(), viewPly_);
     if (key == analysisKey_) return;
     analysisKey_ = key;
     const std::vector<std::uint64_t>& all = game_.positionHistory();
     const std::vector<std::uint64_t> history(all.begin(), all.begin() + std::min<std::size_t>(viewPly_ + 1, all.size()));
     analysisWorker_.analyze(viewedBoard(), history, key);
+}
+
+std::optional<AnalysisWorker::Info> App::currentAnalysis() const {
+    std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
+    if (info && (info->key != analysisKey_ || info->key != positionKey(viewedBoard(), viewPly_))) info.reset();
+    return info;
+}
+
+bool App::canAskHint() const {
+    return humanToMove() && !hintThinking_ && hintStep() != Hints::Step::Move &&
+           hintsToMove().canAsk(hintKey());
+}
+
+void App::askHint() {
+    if (!humanToMove()) {
+        notify(game_.status().isOver() ? "The game is over" : "Hints are for your own turn", theme().info);
+        return;
+    }
+    if (hintThinking_) return;
+    if (!hintsToMove().canAsk(hintKey())) {
+        notify("No hints left in this game", theme().warning);
+        return; // before anything the player was doing is put away
+    }
+    if (!live()) setView(static_cast<int>(game_.moves().size()), false); // it's about the position being played
+    cancelProposed();
+    input_.reset();
+    Hints& hints = hints_[static_cast<int>(game_.board().sideToMove())];
+    if (hints.ask(hintKey())) {
+        hintShownAt_ = ImGui::GetTime();
+        showHintToast();
+    } else {
+        hintThinking_ = true;
+        hintAsked_ = Clock::now();
+    }
+}
+
+void App::updateHint() {
+    if (!hintThinking_) return;
+    const std::optional<AnalysisWorker::Info> info = currentAnalysis();
+    if (!info) return;
+    if (info->pv.empty()) {
+        if (!info->finished) return;
+        stopHint(); // it ran out of time before finding anything, which costs nothing
+        notify("The engine couldn't find a hint for this position", theme().warning);
+        return;
+    }
+    // Deep enough to trust, or as deep as it gets in about a second.
+    constexpr int DEPTH = 14;
+    constexpr std::chrono::milliseconds PATIENCE{900};
+    if (!info->finished && info->depth < DEPTH && Clock::now() - hintAsked_ < PATIENCE) return;
+    const Move move = info->pv[0];
+    stopHint();
+    hints_[static_cast<int>(game_.board().sideToMove())].give(hintKey(), move);
+    hintShownAt_ = ImGui::GetTime();
+    autosave(); // closing the app doesn't give the hint back
+    showHintToast();
+}
+
+void App::stopHint() {
+    if (!hintThinking_) return;
+    hintThinking_ = false;
+    stopUnusedAnalysis();
+}
+
+void App::showHintToast() {
+    static constexpr const char* NAMES[] = {"pawn", "knight", "bishop", "rook", "queen", "king"};
+    const Board& board = game_.board();
+    const Hints& hints = hintsToMove();
+    const Move move = hints.move(hintKey());
+    if (hintStep() == Hints::Step::Move) {
+        notify("Hint: " + toSan(board, move), theme().info);
+        return;
+    }
+    const char* piece = NAMES[static_cast<int>(board.pieceAt(move.from())->type)];
+    const int left = hints.left();
+    notify(std::string("Hint: look at the ") + piece + " on " + squareToString(move.from()) + ". Press H to see the move. " +
+               (left == 0 ? "No hints" : std::to_string(left) + (left == 1 ? " hint" : " hints")) + " left.",
+           theme().info);
+}
+
+std::string App::hintsText() const {
+    std::string text;
+    for (int i = 0; i < 2; ++i) {
+        const int used = hints_[i].used();
+        if (used == 0) continue;
+        if (!text.empty()) text += " \xc2\xb7 ";
+        text += playerName(static_cast<Color>(i)) + " used " + std::to_string(used) + (used == 1 ? " hint" : " hints");
+    }
+    return text;
 }
 
 std::string App::statusText() const {
@@ -721,7 +866,7 @@ std::string App::statusText() const {
 
 int App::idleWaitMs() const {
     const bool moving = animation_ || animatedThisFrame_ || input_.dragging() || botWorker_.busy() || pendingReply_ ||
-                        premove_ || reviewWorker_.busy() || !toasts_.empty() || ImGui::IsAnyItemActive();
+                        premove_ || reviewWorker_.busy() || hintThinking_ || !toasts_.empty() || ImGui::IsAnyItemActive();
     if (moving) return 0;
     // The analysis updates its numbers as it deepens, and a running clock shows tenths in its last 20 seconds.
     if (settings_.showEvalBar || clockRunning()) return 100;

@@ -190,7 +190,10 @@ bool Searcher::isRepetition() const {
 
 bool Searcher::shouldStop() {
     if (stopped_) return true;
-    if (!canStop_) return false;
+    // The first iteration normally finishes whatever the limits, so there's a searched move to play. In positions with
+    // a board full of queens its captures alone can take over ten seconds, so past this many nodes the limits count too.
+    constexpr std::uint64_t FIRST_ITERATION_NODES = 100'000;
+    if (!canStop_ && nodes_ < FIRST_ITERATION_NODES) return false;
     if (limits_.maxNodes && nodes_ >= limits_.maxNodes) stopped_ = true;
     if ((nodes_ & 1023) == 0) {
         if (limits_.stop && limits_.stop->load(std::memory_order_relaxed)) stopped_ = true;
@@ -503,7 +506,8 @@ SearchResult Searcher::search(const Board& board, const std::vector<std::uint64_
         const int depth = std::clamp(limits.maxDepth, 1, 4);
         const UndoInfo undo = board_.makeMove(only);
         hashes_.push_back(board_.hash());
-        result.score = -negamax(depth - 1, -INF, INF, 1, true, true); // canStop_ is false, so this always finishes
+        result.score = -negamax(depth - 1, -INF, INF, 1, true, true);
+        if (stopped_) result.score = -evaluateHere(); // cut short, which takes a very unusual position
         hashes_.pop_back();
         board_.unmakeMove(only, undo);
         result.depth = depth;

@@ -64,6 +64,7 @@ std::string serializeSettings(const AppSettings& s) {
     out << "animate = " << b(s.animateMoves) << '\n';
     out << "auto_queen = " << b(s.autoQueen) << '\n';
     out << "premoves = " << b(s.premoves) << '\n';
+    out << "confirm_moves = " << b(s.confirmMoves) << '\n';
     out << "sound = " << b(s.sound) << '\n';
     out << "volume = " << s.volume << '\n';
     out << "eval_bar = " << b(s.showEvalBar) << '\n';
@@ -105,6 +106,7 @@ AppSettings parseSettings(std::string_view text) {
         else if (key == "animate") parseBool(value, s.animateMoves);
         else if (key == "auto_queen") parseBool(value, s.autoQueen);
         else if (key == "premoves") parseBool(value, s.premoves);
+        else if (key == "confirm_moves") parseBool(value, s.confirmMoves);
         else if (key == "sound") parseBool(value, s.sound);
         else if (key == "volume") parseInt(value, s.volume, 0, 100);
         else if (key == "eval_bar") parseBool(value, s.showEvalBar);

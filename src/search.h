@@ -138,7 +138,7 @@ private:
     std::chrono::steady_clock::time_point start_;
     std::uint64_t nodes_ = 0;
     bool stopped_ = false;
-    bool canStop_ = false; // the first iteration always finishes, so there is always a move to play
+    bool canStop_ = false; // false during the first iteration, which runs to the end unless it's enormous
 
     Move killers_[search::MAX_PLY][2] = {};
     int history_[NUM_COLORS][NUM_SQUARES][NUM_SQUARES] = {};
