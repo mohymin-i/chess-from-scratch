@@ -285,6 +285,35 @@ TEST(gui_premove_input) {
     CHECK_EQ(in.move().from(), G8);
 }
 
+TEST(gui_piece_held_for_a_premove_carries_on_when_the_opponent_moves) {
+    // White is thinking; Black holds a knight. White plays Nf3, and the drop after it is a normal move.
+    const Board b = fen("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2");
+    const Board after = fen("rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2");
+    MoveInput in;
+    in.pressPremove(b, Color::Black, G8);
+    in.carryOnAsMove(after);
+    CHECK(!in.premoving());
+    CHECK(in.dragging());
+    CHECK_EQ(in.selected(), G8);
+    CHECK(in.release(legalMoves(after), F6) == MoveInput::Outcome::Move);
+    CHECK_EQ(in.move().from(), G8);
+    // Dropped where only a pre-move could go, it snaps back.
+    in.reset();
+    in.pressPremove(b, Color::Black, D8);
+    in.carryOnAsMove(after);
+    CHECK(in.release(legalMoves(after), D1) == MoveInput::Outcome::None);
+    // If White's move captured the held piece, there's nothing left to hold.
+    const Board captured = fen("rnbqkbQr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 0 2");
+    in.reset();
+    in.pressPremove(b, Color::Black, G8);
+    in.carryOnAsMove(captured);
+    CHECK(!in.dragging());
+    CHECK(!in.premoving());
+    CHECK_EQ(in.selected(), NO_SQUARE);
+    in.carryOnAsMove(after); // nor when nothing was held
+    CHECK_EQ(in.selected(), NO_SQUARE);
+}
+
 TEST(gui_geometry_and_input_edge_cases) {
     // Zero and negative board sizes never return a square.
     const BoardGeometry empty{10, 20, 0, false};

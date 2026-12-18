@@ -59,6 +59,9 @@ public:
     // premoveTargets(). A later press() (once it's the player's turn) carries on as a normal move.
     Outcome pressPremove(const Board& board, Color player, Square sq);
     bool premoving() const { return premoving_; }
+    // The opponent has moved, giving `board`: a piece picked up for a pre-move stays in hand for a normal move, unless
+    // it was just captured.
+    void carryOnAsMove(const Board& board);
     Bitboard premoveTargetsOfSelected() const { return premoveTargets_; }
     Square premoveFrom() const { return premoveFrom_; }
     Square premoveTo() const { return premoveTo_; }

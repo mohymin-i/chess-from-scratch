@@ -323,7 +323,8 @@ void App::afterGameChanged() {
     const int last = static_cast<int>(game_.moves().size());
     viewPly_ = wasLive ? last : std::clamp(viewPly_, 0, last);
     // A piece picked up for a pre-move stays in hand when the bot's move arrives, and carries on as a normal move.
-    if (!input_.premoving()) input_.reset();
+    if (!input_.premoving() || game_.status().isOver()) input_.reset();
+    else if (humanToMove()) input_.carryOnAsMove(game_.board());
     proposed_.reset();
     arrows_.clear();
     stopHint();

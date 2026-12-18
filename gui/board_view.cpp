@@ -119,6 +119,16 @@ MoveInput::Outcome MoveInput::pressPremove(const Board& board, Color player, Squ
     return Outcome::None;
 }
 
+void MoveInput::carryOnAsMove(const Board& board) {
+    const std::optional<Piece> piece = selected_ == NO_SQUARE ? std::nullopt : board.pieceAt(selected_);
+    if (!piece || piece->color != board.sideToMove()) {
+        reset();
+        return;
+    }
+    premoving_ = false;
+    premoveTargets_ = 0;
+}
+
 MoveInput::Outcome MoveInput::tryPremove(Square from, Square to) {
     if (!(premoveTargets_ & squareBit(to))) return Outcome::None;
     premoveFrom_ = from;
