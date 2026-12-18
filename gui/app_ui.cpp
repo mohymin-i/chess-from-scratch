@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "app.h"
+#include "palette.h"
 #include "pieces.h"
 #include "san.h"
 #include "savegame.h"
@@ -1107,6 +1108,17 @@ void App::drawSettingsView() {
                            px(2));
             }
             ImGui::PopID();
+        }
+        if (const std::string warning = contrastWarning(settings_); !warning.empty()) {
+            const float line = ImGui::GetTextLineHeight();
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const ImVec2 center(p.x + line / 2, p.y + line / 2);
+            iconSeverity(ImGui::GetWindowDrawList(), center, line, MoveQuality::Mistake, t);
+            ImGui::Dummy(ImVec2(line, line));
+            ImGui::SameLine();
+            ImGui::PushTextWrapPos(0);
+            ImGui::TextUnformatted((warning + " Try another board or theme.").c_str());
+            ImGui::PopTextWrapPos();
         }
         ImGui::Spacing();
         drawPieceSetPicker();

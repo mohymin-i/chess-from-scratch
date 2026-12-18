@@ -11,8 +11,9 @@ _The planned pull requests for this project, in the order they should land. Writ
   autosave.
 - **Milestone 3:** #28-#32: image, sprite-sheet and chess-font sets, four bundled sets and a picker in Settings (see
   [PIECE_SETS.md](PIECE_SETS.md)).
-- **Milestone 4:** #35 (GitHub and VS Code themes with a choice of board colors), #39 (persistent settings) and, from
-  #40, the UI scale, plus a Reduce motion setting that wasn't in the plan.
+- **Milestone 4:** #35 (GitHub and VS Code themes with a choice of board colors), #39 (persistent settings) and #40
+  (color-blind-friendly themes tested under simulated protanopia and deuteranopia, a warning in Settings when a
+  highlight is hard to see, the UI scale), plus a Reduce motion setting that wasn't in the plan.
 - **Milestone 5:** #41-#49: evaluation v1 and v2, search with move ordering, a transposition table, pruning and
   reductions, background thinking, six bots (see [BOTS.md](BOTS.md)), and the testing harness (`chess_bench` for
   speed and a bench signature, `chess_ratings` for matches with error margins), and #51 (evaluation bar, best line and
@@ -25,8 +26,7 @@ _The planned pull requests for this project, in the order they should land. Writ
   (measured bot ratings) and #61 (move confirmation, pre-moves, takebacks, choosing your color, three hints a game,
   arrows and circles).
 - **Not started:** #33 and #34 (piece-set creator, font export), #36-#38 (theme files, image boards, theme editor),
-  the rest of #40 (color-blind presets, contrast warnings) and #58 (tutor mode). #50 (opening book) and #62 (UCI)
-  wait on decisions.
+  and #58 (tutor mode). #50 (opening book) and #62 (UCI) wait on decisions.
 
 The CLI version has been scrapped, so the game is graphical.
 
@@ -248,8 +248,8 @@ here too: coordinates on/off and inside/outside the board, showing legal moves o
 drag-and-drop versus click-to-move.
 
 **#40 Accessibility** (S) · needs #38
-Color-blind-friendly presets, so highlights don't rely on telling red from green. The theme editor warns when a
-highlight has too little contrast against the squares. Add an adjustable UI scale.
+Color-blind-friendly presets, so highlights don't rely on telling red from green. Settings warns when a highlight has
+too little contrast against the squares, and the theme editor (#38) should too. Add an adjustable UI scale.
 
 ---
 
