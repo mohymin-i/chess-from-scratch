@@ -187,6 +187,33 @@ void MoveInput::reset() {
     cancelPromotion();
 }
 
+ConfirmButtons confirmButtons(const BoardGeometry& g, Square to) {
+    const float sq = g.squareSize();
+    ConfirmButtons b;
+    b.radius = sq * 0.36f;
+    const float apart = sq * 0.42f;  // from the middle of the pair to each center
+    const float margin = sq * 0.06f; // to the board's edge and to the destination square
+    const float edge = apart + b.radius + margin;
+    const float middle = std::clamp(g.squareX(to) + sq / 2, g.x + edge, g.x + g.size - edge);
+    b.acceptX = middle - apart;
+    b.cancelX = middle + apart;
+    const float top = g.squareY(to);
+    const bool topRow = top < g.y + sq / 2;
+    b.y = topRow ? top + sq + margin + b.radius : top - margin - b.radius;
+    return b;
+}
+
+ConfirmButtons::Hit ConfirmButtons::hit(float px, float py) const {
+    const auto inside = [&](float cx) {
+        const float dx = px - cx;
+        const float dy = py - y;
+        return dx * dx + dy * dy <= radius * radius;
+    };
+    if (inside(acceptX)) return Hit::Accept;
+    if (inside(cancelX)) return Hit::Cancel;
+    return Hit::None;
+}
+
 int materialBalance(const Board& board) {
     constexpr int VALUE[5] = {1, 3, 3, 5, 9};
     int total = 0;

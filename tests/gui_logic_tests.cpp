@@ -127,6 +127,36 @@ TEST(gui_material_balance) {
     CHECK_EQ(materialBalance(fen("4k3/pp6/8/8/8/8/8/4K3 w - - 0 1")), -2);
 }
 
+TEST(gui_confirm_buttons_sit_by_the_destination) {
+    for (const bool flipped : {false, true}) {
+        const BoardGeometry g{100, 50, 800, flipped};
+        const float sq = g.squareSize();
+        for (int s = 0; s < 64; ++s) {
+            const auto to = static_cast<Square>(s);
+            const ConfirmButtons b = confirmButtons(g, to);
+            // Whole circles inside the board, apart from each other, yes on the left.
+            CHECK(b.acceptX - b.radius >= g.x);
+            CHECK(b.cancelX + b.radius <= g.x + g.size);
+            CHECK(b.y - b.radius >= g.y);
+            CHECK(b.y + b.radius <= g.y + g.size);
+            CHECK(b.cancelX - b.acceptX > 2 * b.radius);
+            // Never over the destination, where the piece now stands.
+            CHECK(b.y + b.radius <= g.squareY(to) || b.y - b.radius >= g.squareY(to) + sq);
+            CHECK(b.hit(g.squareX(to) + sq / 2, g.squareY(to) + sq / 2) == ConfirmButtons::Hit::None);
+            CHECK(b.hit(b.acceptX, b.y) == ConfirmButtons::Hit::Accept);
+            CHECK(b.hit(b.cancelX, b.y) == ConfirmButtons::Hit::Cancel);
+            CHECK(b.hit((b.acceptX + b.cancelX) / 2, b.y) == ConfirmButtons::Hit::None); // the gap between them
+        }
+    }
+    // Above the destination, except on the top row as shown.
+    const BoardGeometry white{0, 0, 800, false};
+    CHECK(confirmButtons(white, E4).y < white.squareY(E4));
+    CHECK(confirmButtons(white, E8).y > white.squareY(E8) + white.squareSize());
+    const BoardGeometry black{0, 0, 800, true};
+    CHECK(confirmButtons(black, E1).y > black.squareY(E1) + black.squareSize());
+    CHECK(confirmButtons(black, E8).y < black.squareY(E8));
+}
+
 TEST(gui_settings_round_trip) {
     AppSettings s;
     s.theme = "VS Code Dark+";
@@ -139,6 +169,7 @@ TEST(gui_settings_round_trip) {
     s.sound = false;
     s.volume = 35;
     s.premoves = false;
+    s.confirmMoves = true;
     s.opponent = "Human";
     s.color = 2;
     s.timeControl = "300+3";

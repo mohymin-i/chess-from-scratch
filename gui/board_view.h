@@ -95,6 +95,20 @@ private:
     Square premoveTo_ = NO_SQUARE;
 };
 
+// The round yes and no buttons shown when a move waits to be confirmed: side by side next to the move's destination,
+// which they never cover. They sit just above it, or just below it on the top row, and always inside the board.
+struct ConfirmButtons {
+    enum class Hit { None, Accept, Cancel };
+
+    float acceptX = 0; // the circles' centers
+    float cancelX = 0;
+    float y = 0;
+    float radius = 0;
+
+    Hit hit(float px, float py) const;
+};
+ConfirmButtons confirmButtons(const BoardGeometry& g, Square to);
+
 // Material difference in pawns (1, 3, 3, 5, 9), positive when white is ahead: the "+2" next to a player's name.
 int materialBalance(const Board& board);
 
