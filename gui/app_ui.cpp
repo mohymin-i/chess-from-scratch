@@ -1182,6 +1182,10 @@ void App::drawSettingsView() {
         settings_.windowWidth = w;
         settings_.windowHeight = h;
         styleDirty_ = true;
+        stopUnusedAnalysis();
+        for (int i = 0; i < static_cast<int>(pieceSets_.size()); ++i) {
+            if (pieceSets_[i].id == settings_.pieceSet) pendingPieceSet_ = i; // switched to on the next frame
+        }
         saveSettings();
         notify("Settings restored to their defaults", t.info);
     }
