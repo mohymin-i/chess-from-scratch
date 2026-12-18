@@ -35,6 +35,8 @@ public:
     // What to show in this position now, and the move it's about (the null move for Step::None).
     Step step(std::uint64_t position) const { return position == shownFor_ ? step_ : Step::None; }
     Move move(std::uint64_t position) const;
+    // Whether `move` was this position's hint, shown now or not. The tutor doesn't question a hint that was followed.
+    bool gave(std::uint64_t position, Move move) const;
 
     // The count in a saved game's tags and back. Anything unreadable counts as none used, and more than a game
     // allows as all of them. Only the count is saved, not which positions had a hint.
