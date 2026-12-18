@@ -63,8 +63,8 @@ shows the review's problems, the engine's line and the PGN. The status bar shows
 running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
 
 - Click or drag to move; right-drag draws arrows. Arrow keys step through the game. While a bot thinks you can
-  pre-move: the move shows in red and is played the moment the bot has moved, if it's legal then (right-click or
-  Escape cancels it; it can be turned off in Settings).
+  pre-move: the move's squares are framed in red (orange in the color-blind themes) and it's played the moment the
+  bot has moved, if it's legal then (right-click or Escape cancels it; it can be turned off in Settings).
 - To guard against slips of the mouse, turn on Confirm moves in Settings: a move then waits on the board until you
   click its tick (or press Enter), and Escape or a click elsewhere takes it back.
 - Stuck? Press `H` for a hint: first which piece to move, then, if you ask again, where to. Each player gets three a
@@ -74,8 +74,10 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
 - The game in progress is saved after every move and comes back when the app reopens. Games save as PGN in the
   app's data folder and show in the Explorer view; PGN and FEN files can also be opened, dropped on the window or
   pasted.
-- Themes: GitHub Dark (the default), GitHub Light, VS Code Dark+ and VS Code Light+, with a choice of board colors
-  and an interface size setting. The evaluation bar is off by default so it never spoils a game.
+- Themes: GitHub Dark (the default), GitHub Light, VS Code Dark+ and VS Code Light+, plus GitHub Dark Colorblind and
+  GitHub Light Colorblind, which don't rely on telling red from green. There's a choice of board colors, and Settings
+  says so if a highlight is hard to see on the ones you pick. There's also an interface size setting. The evaluation
+  bar is off by default so it never spoils a game.
 - Five piece sets: Classic (drawn in code), Celtic and Chessnut (SVG), and the DejaVu and Noto chess fonts. You can
   add your own as images, a sprite sheet or a chess font; see [docs/PIECE_SETS.md](docs/PIECE_SETS.md), which also
   lists the bundled sets' authors and licenses.
