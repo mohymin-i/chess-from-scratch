@@ -49,6 +49,7 @@
 #include "settings.h"
 #include "sound.h"
 #include "theme.h"
+#include "tutor.h"
 #include "workers.h"
 
 class App {
@@ -101,6 +102,12 @@ private:
         Square from;
         Square to; // equal to `from` for a circled square
         bool operator==(const Arrow&) const = default;
+    };
+
+    struct TurnClock {
+        std::array<int, 2> remaining{}; // remaining_, turnStart_ and clockStarted_ as they were
+        Clock::time_point start;
+        bool started = false;
     };
 
     struct Toast {
@@ -196,6 +203,12 @@ private:
     }
     std::uint64_t hintKey() const { return positionKey(game_.board(), static_cast<int>(game_.moves().size())); }
     void showHintToast();
+    // Tutor mode (tutor.h): the player's move is looked at before the bot gets its turn, and a clear mistake brings an
+    // offer to take it back. The bot and both clocks wait until that's settled, by takeback() or playOn().
+    void startTutor(const Board& before, Move move, const TurnClock& turn);
+    void updateTutor();
+    void playOn();
+    void toggleTutor();
     // "You used 2 hints", for a game where either player had any; otherwise empty.
     std::string hintsText() const;
 
@@ -234,10 +247,11 @@ private:
     void drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size);
     void drawPromotionPicker(ImDrawList* draw, const BoardGeometry& g);
     void drawConfirmButtons(ImDrawList* draw, const BoardGeometry& g);
+    void drawTutorCard(const BoardGeometry& g);
     void drawGameOverCard(const BoardGeometry& g);
     void handleBoardInput(const BoardGeometry& g);
     // Arrows with different meanings differ in shape, not only in color: the player's are solid, the engine's is
-    // dashed, and a hint's starts at the ring around the piece to move.
+    // dashed, and a hint's or the tutor's starts at a ring around the piece to move.
     enum class ArrowStyle { Solid, Dashed, FromRing };
     void drawArrow(ImDrawList* draw, const BoardGeometry& g, const Arrow& a, ImU32 color,
                    ArrowStyle style = ArrowStyle::Solid);
@@ -335,6 +349,10 @@ private:
     bool hintThinking_ = false;
     Clock::time_point hintAsked_;
     double hintShownAt_ = -1e9; // ImGui time, for its fade
+    Tutor tutor_;
+    TutorWorker tutorWorker_;
+    TurnClock turnBefore_;       // the turn the move being looked at was played in, for taking it back
+    double tutorShownAt_ = -1e9; // ImGui time the offer appears
 
     View view_ = View::Play;
     PanelTab panelTab_ = PanelTab::Problems;

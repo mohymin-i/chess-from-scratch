@@ -70,6 +70,7 @@ void App::drawBoardArea(ImVec2 pos, ImVec2 size) {
     handleBoardInput(g);
     drawConfirmButtons(draw, g);
     drawPromotionPicker(ImGui::GetForegroundDrawList(), g);
+    drawTutorCard(g);
     drawGameOverCard(g);
 }
 
@@ -234,8 +235,10 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         const Square over = g.squareAt(mouse.x, mouse.y);
         if (over != NO_SQUARE) drawArrow(draw, g, {arrowStart_, over}, toU32(t.ownArrow, 2 / 3.0f));
     }
-    // The engine's best move as a dashed arrow, when the evaluation is on (not on a finished game's final position).
-    if (settings_.showEvalBar && !proposed_ && !(live() && game_.status().isOver())) {
+    // The engine's best move as a dashed arrow, when the evaluation is on (not on a finished game's final position, nor
+    // next to the tutor's arrow, which is about the position before).
+    const bool tutorOffer = tutor_.offering() && live();
+    if (settings_.showEvalBar && !proposed_ && !tutorOffer && !(live() && game_.status().isOver())) {
         if (const auto info = currentAnalysis(); info && !info->pv.empty()) {
             drawArrow(draw, g, {info->pv[0].from(), info->pv[0].to()}, toU32(t.engineArrow),
                       ArrowStyle::Dashed);
@@ -253,6 +256,16 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         if (withMove) {
             drawArrow(draw, g, {hint.from(), hint.to()}, toU32(t.hintArrow, in.alpha), ArrowStyle::FromRing);
         }
+    }
+
+    // What the tutor would have played instead, drawn as a hint is: it's advice too.
+    if (tutorOffer) {
+        const motion::Entrance in = motion::entrance(ImGui::GetTime() - tutorShownAt_, motionOn());
+        if (!in.done()) animatedThisFrame_ = true;
+        const Move better = tutor_.mistake().best;
+        const ImU32 color = toU32(t.hintArrow, in.alpha);
+        drawArrow(draw, g, {better.from(), better.from()}, color);
+        drawArrow(draw, g, {better.from(), better.to()}, color, ArrowStyle::FromRing);
     }
 
     // The dragged piece follows the mouse, above everything else on the board.
@@ -658,9 +671,79 @@ void App::drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size) {
     }
 }
 
+namespace {
+// ImGui can't scale a window, so this scales what one drew, about `center`, for a card that pops up. Only the drawing
+// grows: the buttons answer where they'll settle, which is never more than a few pixels away.
+void scaleDrawing(ImDrawList* drawn, ImVec2 center, float scale) {
+    if (scale == 1) return;
+    for (ImDrawVert& v : drawn->VtxBuffer) {
+        v.pos = ImVec2(center.x + (v.pos.x - center.x) * scale, center.y + (v.pos.y - center.y) * scale);
+    }
+}
+} // namespace
+
+void App::drawTutorCard(const BoardGeometry& g) {
+    if (!tutor_.offering() || !live()) return;
+    const Theme& t = theme();
+    const motion::Pop pop = motion::pop(ImGui::GetTime() - tutorShownAt_, motionOn());
+    if (!pop.done()) animatedThisFrame_ = true;
+
+    const MoveAnalysis& mistake = tutor_.mistake();
+    const bool blunder = mistake.quality == MoveQuality::Blunder;
+    const std::string headline = san_.back() + " was a " + toString(mistake.quality);
+    const std::string advice = tutorAdvice(positions_[positions_.size() - 2], mistake);
+
+    // Measured before it's drawn, so that it can keep off the squares it's about.
+    const ImVec2 pad(px(16), px(12));
+    const float w = std::min(px(380), g.size - px(16));
+    const float gap = px(4);
+    const float buttonH = px(28);
+    ImGui::PushFont(nullptr, 16.0f);
+    const float headH = ImGui::GetTextLineHeight();
+    ImGui::PopFont();
+    const float adviceH = ImGui::CalcTextSize(advice.c_str(), nullptr, false, w - 2 * pad.x).y;
+    const float h = std::ceil(2 * pad.y + headH + gap + adviceH + 2.5f * gap + buttonH);
+    const ImVec2 at(std::round(g.x + (g.size - w) / 2), std::round(tutorCardY(g, h, px(8), mistake)));
+
+    ImGui::PushStyleVar(ImGuiStyleVar_Alpha, pop.alpha);
+    ImGui::SetNextWindowPos(at);
+    ImGui::SetNextWindowSize(ImVec2(w, h));
+    ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyle().Colors[ImGuiCol_PopupBg]);
+    ImGui::PushStyleColor(ImGuiCol_Border, t.border);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, t.rounding + 4);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, pad);
+    ImGui::Begin("##tutor", nullptr,
+                 ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove |
+                     ImGuiWindowFlags_NoFocusOnAppearing);
+    ImGui::PopStyleVar(3);
+    ImGui::PopStyleColor(2);
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, gap));
+    ImGui::PushFont(nullptr, 16.0f);
+    ImGui::TextColored(blunder ? t.danger : t.warning, "%s", headline.c_str());
+    ImGui::PopFont();
+    ImGui::PushTextWrapPos(0);
+    ImGui::TextUnformatted(advice.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::SetCursorPosY(h - pad.y - buttonH);
+    const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
+    const bool back = primaryButton("Take back", ImVec2(bw, buttonH));
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Have another go at this move (Enter)");
+    ImGui::SameLine();
+    const bool on = ImGui::Button("Play on", ImVec2(bw, buttonH));
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) ImGui::SetTooltip("Keep the move and carry on (Esc)");
+    ImGui::PopStyleVar(); // ItemSpacing
+    ImDrawList* drawn = ImGui::GetWindowDrawList();
+    ImGui::End();
+    ImGui::PopStyleVar(); // Alpha
+    scaleDrawing(drawn, ImVec2(at.x + w / 2, at.y + h / 2), pop.scale);
+    if (back) takeback();
+    else if (on) playOn();
+}
+
 void App::drawGameOverCard(const BoardGeometry& g) {
     const GameStatus status = game_.status();
-    if (!status.isOver() || gameOverDismissed_ || !live() || animation_) {
+    if (!status.isOver() || gameOverDismissed_ || !live() || animation_ || tutor_.waiting()) {
         gameOverCardShown_ = false;
         return;
     }
@@ -735,14 +818,8 @@ void App::drawGameOverCard(const BoardGeometry& g) {
         view_ = View::Play;
         settings_.showSideBar = true;
     }
-    // ImGui can't scale a window, so scale what it drew, about the card's middle. Only the drawing grows: the buttons
-    // answer where they'll settle, which is never more than a few pixels away.
     ImDrawList* drawn = ImGui::GetWindowDrawList();
     ImGui::End();
     ImGui::PopStyleVar(); // Alpha
-    if (pop.scale != 1) {
-        for (ImDrawVert& v : drawn->VtxBuffer) {
-            v.pos = ImVec2(center.x + (v.pos.x - center.x) * pop.scale, center.y + (v.pos.y - center.y) * pop.scale);
-        }
-    }
+    scaleDrawing(drawn, center, pop.scale);
 }
