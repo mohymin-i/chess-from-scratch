@@ -734,11 +734,14 @@ void App::startReview() {
 
 void App::toggleEvalBar() {
     settings_.showEvalBar = !settings_.showEvalBar;
-    if (!settings_.showEvalBar) {
-        analysisWorker_.cancel();
-        analysisKey_ = 0;
-    }
+    stopUnusedAnalysis();
     saveSettings();
+}
+
+void App::stopUnusedAnalysis() {
+    if (settings_.showEvalBar || hintThinking_) return;
+    analysisWorker_.cancel();
+    analysisKey_ = 0;
 }
 
 void App::updateAnalysis() {
@@ -798,10 +801,7 @@ void App::updateHint() {
 void App::stopHint() {
     if (!hintThinking_) return;
     hintThinking_ = false;
-    if (!settings_.showEvalBar) {
-        analysisWorker_.cancel();
-        analysisKey_ = 0;
-    }
+    stopUnusedAnalysis();
 }
 
 void App::showHintToast() {

@@ -178,6 +178,7 @@ private:
     void startReview();
     void updateAnalysis();
     void toggleEvalBar();
+    void stopUnusedAnalysis(); // unless the evaluation bar or a hint is waiting for it
     // A hint for the player to move: the piece first, then the move. The engine thinks for a moment before a new one.
     void askHint();
     bool canAskHint() const;
