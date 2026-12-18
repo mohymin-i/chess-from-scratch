@@ -75,6 +75,32 @@ PositionScore scorePosition(Searcher& searcher, const Game& game, const SearchLi
     const SearchResult r = searcher.search(game.board(), game.positionHistory(), limits);
     return {r.score, r.bestMove, r.pv};
 }
+
+// The verdict on `played`, from the position before it and the score after it (from the opponent's point of view).
+MoveAnalysis judgeMove(Move played, const PositionScore& before, int scoreAfter, bool forced,
+                       std::optional<int> thinkTimeMs) {
+    MoveAnalysis m;
+    m.played = played;
+    m.best = before.best;
+    m.bestLine = before.line;
+    m.thinkTimeMs = thinkTimeMs;
+    m.evalBefore = analysis::mateToCentipawns(before.score);
+    m.evalAfter = -analysis::mateToCentipawns(scoreAfter);
+    const bool playedBest = m.played == m.best;
+    m.centipawnLoss = playedBest ? 0 : std::max(0, m.evalBefore - m.evalAfter);
+    m.winChanceBefore = analysis::winChance(m.evalBefore);
+    m.winChanceAfter = analysis::winChance(m.evalAfter);
+    const double lost = playedBest ? 0.0 : std::max(0.0, m.winChanceBefore - m.winChanceAfter);
+    if (forced) {
+        m.quality = MoveQuality::Forced;
+        m.accuracy = 100;
+        m.centipawnLoss = 0;
+    } else {
+        m.quality = analysis::classify(lost, playedBest);
+        m.accuracy = analysis::moveAccuracy(m.winChanceBefore, m.winChanceBefore - lost);
+    }
+    return m;
+}
 } // namespace
 
 const char* toString(MoveQuality quality) {
@@ -129,20 +155,13 @@ GameAnalysis analyzeGame(const Game& game, const AnalysisSettings& settings) {
     // Score every position from the start to after the last move (from its side to move's point of view).
     // Position i's score is "eval before move i"; minus position i+1's score is "eval after move i".
     const int positions = total + 1;
-    std::vector<int> scores(positions, 0);
-    std::vector<Move> best(total);
-    std::vector<std::vector<Move>> lines(total);
+    std::vector<PositionScore> scores(positions);
     std::vector<char> forced(total, 0); // not vector<bool>: threads write neighboring entries
 
     // Records position i, which `replay` is at.
     const auto record = [&](int i, Searcher& searcher, const Game& replay) {
-        PositionScore p = scorePosition(searcher, replay, limits);
-        scores[i] = p.score;
-        if (i < total && !p.best.isNull()) {
-            best[i] = p.best;
-            lines[i] = std::move(p.line);
-            forced[i] = replay.legalMoves().size() == 1;
-        }
+        scores[i] = scorePosition(searcher, replay, limits);
+        if (i < total && !scores[i].best.isNull()) forced[i] = replay.legalMoves().size() == 1;
     };
 
     int analyzed = 0; // moves with both a "before" and an "after" score
@@ -219,31 +238,33 @@ GameAnalysis analyzeGame(const Game& game, const AnalysisSettings& settings) {
 
     const Color firstMover = game.startingBoard().sideToMove();
     for (int i = 0; i < analyzed; ++i) {
-        MoveAnalysis m;
-        m.played = moves[i];
-        m.best = best[i];
-        m.bestLine = lines[i];
-        m.thinkTimeMs = game.moveTimes()[i];
-        m.evalBefore = analysis::mateToCentipawns(scores[i]);
-        m.evalAfter = -analysis::mateToCentipawns(scores[i + 1]);
-        const bool playedBest = m.played == m.best;
-        m.centipawnLoss = playedBest ? 0 : std::max(0, m.evalBefore - m.evalAfter);
-        m.winChanceBefore = analysis::winChance(m.evalBefore);
-        m.winChanceAfter = analysis::winChance(m.evalAfter);
-        const double lost = playedBest ? 0.0 : std::max(0.0, m.winChanceBefore - m.winChanceAfter);
-        if (forced[i]) {
-            m.quality = MoveQuality::Forced;
-            m.accuracy = 100;
-            m.centipawnLoss = 0;
-        } else {
-            m.quality = analysis::classify(lost, playedBest);
-            m.accuracy = analysis::moveAccuracy(m.winChanceBefore, m.winChanceBefore - lost);
-        }
-        result.moves.push_back(std::move(m));
+        result.moves.push_back(judgeMove(moves[i], scores[i], scores[i + 1].score, forced[i], game.moveTimes()[i]));
     }
     summarize(result.moves, Color::White, firstMover, result.white);
     summarize(result.moves, Color::Black, firstMover, result.black);
     return result;
+}
+
+std::optional<MoveAnalysis> analyzeLastMove(Searcher& searcher, const Game& game, const SearchLimits& limits) {
+    if (game.moves().empty()) return std::nullopt;
+    const Move played = game.moves().back();
+    Game before = game;
+    before.undo();
+    const auto stopped = [&] { return limits.stop && limits.stop->load(); };
+    const PositionScore from = scorePosition(searcher, before, limits);
+    if (stopped()) return std::nullopt;
+    const bool forced = before.legalMoves().size() == 1;
+    int after = -from.score;
+    if (!forced && from.best != played) {
+        after = scorePosition(searcher, game, limits).score;
+        if (stopped()) return std::nullopt;
+    }
+    return judgeMove(played, from, after, forced, game.moveTimes().back());
+}
+
+bool isClearMistake(const MoveAnalysis& move) {
+    const bool bad = move.quality == MoveQuality::Mistake || move.quality == MoveQuality::Blunder;
+    return bad && !move.best.isNull() && move.best != move.played;
 }
 
 std::vector<TrainingPosition> mistakesToPractice(const Game& game, const GameAnalysis& review, Color player) {
@@ -251,8 +272,7 @@ std::vector<TrainingPosition> mistakesToPractice(const Game& game, const GameAna
     Board board = game.startingBoard();
     for (std::size_t i = 0; i < review.moves.size(); ++i) {
         const MoveAnalysis& m = review.moves[i];
-        const bool bad = m.quality == MoveQuality::Mistake || m.quality == MoveQuality::Blunder;
-        if (bad && board.sideToMove() == player && !m.best.isNull() && !(m.best == m.played)) {
+        if (isClearMistake(m) && board.sideToMove() == player) {
             out.push_back({board.toFen(), m.played, m.best, m.quality, m.centipawnLoss, static_cast<int>(i)});
         }
         board.makeMove(game.moves()[i]);
