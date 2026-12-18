@@ -128,3 +128,32 @@ void ReviewWorker::cancel() {
     stop_ = true;
     thread_.join();
 }
+
+// ---------- TutorWorker ----------
+
+void TutorWorker::start(const Game& game) {
+    cancel();
+    stop_ = false;
+    done_ = false;
+    thread_ = std::thread([this, game] {
+        if (!searcher_) searcher_ = std::make_unique<Searcher>(32);
+        SearchLimits limits; // for each of two searches, before and after the move
+        limits.maxDepth = REVIEW_DEPTH;
+        limits.moveTimeMs = 500;
+        limits.stop = &stop_;
+        verdict_ = analyzeLastMove(*searcher_, game, limits).value_or(MoveAnalysis{});
+        done_ = true;
+    });
+}
+
+std::optional<MoveAnalysis> TutorWorker::poll() {
+    if (!thread_.joinable() || !done_) return std::nullopt;
+    thread_.join();
+    return std::move(verdict_);
+}
+
+void TutorWorker::cancel() {
+    if (!thread_.joinable()) return;
+    stop_ = true;
+    thread_.join();
+}

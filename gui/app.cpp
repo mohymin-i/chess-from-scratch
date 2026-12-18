@@ -728,7 +728,7 @@ void App::startReview() {
         notify("There are no moves to review yet", theme().warning);
         return;
     }
-    reviewWorker_.start(game_, 12, gameKey());
+    reviewWorker_.start(game_, REVIEW_DEPTH, gameKey());
     view_ = View::Review;
     settings_.showSideBar = true;
 }
