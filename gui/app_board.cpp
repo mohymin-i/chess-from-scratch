@@ -695,7 +695,7 @@ void App::drawTutorCard(const BoardGeometry& g) {
 
     // Measured before it's drawn, so that it can keep off the squares it's about.
     const ImVec2 pad(px(16), px(12));
-    const float w = std::min(px(380), g.size - px(16));
+    const float w = std::clamp(g.size - px(16), px(280), px(380)); // it may stick out past a very small board
     const float gap = px(4);
     const float buttonH = px(28);
     ImGui::PushFont(nullptr, 16.0f);

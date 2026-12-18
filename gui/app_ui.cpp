@@ -1601,6 +1601,9 @@ void App::drawStatusBar(ImVec2 pos, ImVec2 size) {
     if (tutor_.offering() && live()) {
         item("Take " + san_.back() + " back? Enter for yes, Esc to play on", false, "Have another go at this move",
              [this] { takeback(); });
+    } else if (tutor_.offering()) {
+        item("The tutor is waiting for an answer", false, "Go to your last move and the tutor's offer",
+             [this] { setView(static_cast<int>(game_.moves().size()), false); });
     } else if (tutor_.checking() && Clock::now() - turnStart_ > std::chrono::milliseconds(300)) {
         item("Tutor is looking at your move", false, nullptr, nullptr, true); // usually done before it's worth saying
     }
