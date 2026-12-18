@@ -911,9 +911,12 @@ void App::drawPlayView() {
         ImGui::SameLine();
         if (ImGui::Button("Flip")) flipped_ = !flipped_;
         // Hint, on the same line if the side bar is wide enough.
-        const std::string hint = hintThinking_                          ? "Thinking...###hint"
+        // While a bot is to move, it counts the player's hints: the bot has none to use.
+        const int toMove = static_cast<int>(game_.board().sideToMove());
+        const int left = hints_[sides_[toMove].human() ? toMove : 1 - toMove].left();
+        const std::string hint = hintThinking_                      ? "Thinking...###hint"
                                  : hintStep() == Hints::Step::Piece ? "Show move###hint"
-                                                                    : "Hint (" + std::to_string(hintsToMove().left()) + ")###hint";
+                                                                    : "Hint (" + std::to_string(left) + ")###hint";
         const float hintW = ImGui::CalcTextSize(hint.c_str(), nullptr, true).x + 2 * ImGui::GetStyle().FramePadding.x;
         const float right = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + hintW;
         if (right <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();

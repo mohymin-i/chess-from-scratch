@@ -761,6 +761,11 @@ void App::askHint() {
         notify(game_.status().isOver() ? "The game is over" : "Hints are for your own turn", theme().info);
         return;
     }
+    if (hintThinking_) return;
+    if (!hintsToMove().canAsk(hintKey())) {
+        notify("No hints left in this game", theme().warning);
+        return; // before anything the player was doing is put away
+    }
     if (!live()) setView(static_cast<int>(game_.moves().size()), false); // it's about the position being played
     cancelProposed();
     input_.reset();
@@ -768,9 +773,7 @@ void App::askHint() {
     if (hints.ask(hintKey())) {
         hintShownAt_ = ImGui::GetTime();
         showHintToast();
-    } else if (hints.left() <= 0) {
-        notify("No hints left in this game", theme().warning);
-    } else if (!hintThinking_) {
+    } else {
         hintThinking_ = true;
         hintAsked_ = Clock::now();
     }
