@@ -429,8 +429,10 @@ void App::drawPromotionPicker(ImDrawList* draw, const BoardGeometry& g) {
     const float x = g.squareX(to);
     const float y0 = g.squareY(to);
     const bool down = y0 < g.y + g.size / 2;
-    // The click (or release) that opened the picker mustn't also choose a piece or close it.
-    const bool acceptClicks = ImGui::GetFrameCount() > promotionFrame_;
+    // The click (or release) that opened the picker mustn't also choose a piece or close it, nor may one meant for a
+    // menu, a dialog or the command palette on top of it.
+    const bool covered = paletteOpen_ || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId);
+    const bool acceptClicks = ImGui::GetFrameCount() > promotionFrame_ && !covered;
     std::optional<PieceType> picked;
     for (int i = 0; i < 4; ++i) {
         const float y = down ? y0 + i * sq : y0 - i * sq;
