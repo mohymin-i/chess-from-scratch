@@ -5,6 +5,7 @@
 #include <cstdlib>
 
 #include "board_view.h"
+#include "hints.h"
 #include "motion.h"
 #include "settings.h"
 #include "sound_synth.h"
@@ -353,6 +354,80 @@ TEST(gui_settings_bool_variants_and_bounds) {
     CHECK(!off.highlightLastMove);
     CHECK(!off.animateMoves);
     CHECK(!settingsPath().empty() || std::getenv("HOME") == nullptr);
+}
+
+// ---- Hints ----
+
+TEST(gui_hints_show_the_piece_then_the_move) {
+    const Move e4(E2, E4, MoveFlag::DoublePawnPush);
+    Hints h;
+    CHECK_EQ(h.left(), Hints::PER_GAME);
+    CHECK(h.canAsk(1));
+    // Asking in a new position needs the engine first, and shows and costs nothing yet.
+    CHECK(!h.ask(1));
+    CHECK_EQ(h.used(), 0);
+    CHECK(h.step(1) == Hints::Step::None);
+    CHECK(h.move(1).isNull());
+    h.give(1, e4);
+    CHECK_EQ(h.used(), 1);
+    CHECK(h.step(1) == Hints::Step::Piece);
+    CHECK(h.move(1) == e4);
+    // Asking again shows the move, at no extra cost, and then there's nothing more to show.
+    CHECK(h.ask(1));
+    CHECK(h.step(1) == Hints::Step::Move);
+    CHECK(h.ask(1));
+    CHECK(h.step(1) == Hints::Step::Move);
+    CHECK_EQ(h.used(), 1);
+    // It belongs to its position only.
+    CHECK(h.step(2) == Hints::Step::None);
+    CHECK(h.move(2).isNull());
+}
+
+TEST(gui_hints_stay_paid_for_after_a_takeback) {
+    const Move e4(E2, E4, MoveFlag::DoublePawnPush);
+    const Move nf3(G1, F3);
+    Hints h;
+    h.give(1, e4);
+    h.hide();
+    CHECK(h.step(1) == Hints::Step::None);
+    h.give(2, nf3);
+    CHECK_EQ(h.used(), 2);
+    // Back to the first position: its hint is free, and starts from the piece again.
+    CHECK(h.ask(1));
+    CHECK(h.step(1) == Hints::Step::Piece);
+    CHECK(h.move(1) == e4);
+    CHECK(h.step(2) == Hints::Step::None);
+    h.give(1, e4); // the same position twice costs once
+    CHECK_EQ(h.used(), 2);
+}
+
+TEST(gui_hints_run_out) {
+    const Move e4(E2, E4, MoveFlag::DoublePawnPush);
+    Hints h;
+    for (int i = 1; i <= Hints::PER_GAME; ++i) h.give(static_cast<std::uint64_t>(i), e4);
+    CHECK_EQ(h.left(), 0);
+    CHECK(!h.canAsk(99));
+    h.give(99, e4);
+    CHECK_EQ(h.used(), Hints::PER_GAME);
+    CHECK(h.move(99).isNull());
+    CHECK(h.canAsk(1)); // already paid for
+}
+
+TEST(gui_hints_restore_the_count_from_a_save) {
+    Hints h;
+    h.restore("2");
+    CHECK_EQ(h.used(), 2);
+    CHECK_EQ(h.left(), Hints::PER_GAME - 2);
+    h.restore("0");
+    CHECK_EQ(h.used(), 0);
+    for (const char* bad : {"", "two", "2x", " 2", "-1"}) {
+        h.restore(bad);
+        CHECK_EQ(h.used(), 0);
+    }
+    h.restore("250");
+    CHECK_EQ(h.left(), 0);
+    h.restore("99999999999999999999"); // doesn't fit an int: unreadable
+    CHECK_EQ(h.used(), 0);
 }
 
 // ---- Motion: easings, the gliding highlight and hold to confirm ----
