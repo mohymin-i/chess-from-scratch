@@ -2,7 +2,7 @@
 
 _The planned pull requests for this project, in the order they should land. Written 2026-11-23._
 
-**Where things stand (updated 2026-12-10):**
+**Where things stand (updated 2026-12-18):**
 - **Done:** Milestones 0 and 2, and Milestone 1 apart from the rest of #20. #19 was done another way: sliders use
   kindergarten bitboards (8 KB of compile-time tables, no magic numbers to search for), which give the speed it was
   after. #20 is done in part: pinned pieces are found once per position, so most moves skip the legality test, but
@@ -11,20 +11,22 @@ _The planned pull requests for this project, in the order they should land. Writ
   autosave.
 - **Milestone 3:** #28-#32: image, sprite-sheet and chess-font sets, four bundled sets and a picker in Settings (see
   [PIECE_SETS.md](PIECE_SETS.md)).
-- **Milestone 4:** #35 (GitHub and VS Code themes with a choice of board colors), #39 (persistent settings) and the
-  UI scale from #40.
+- **Milestone 4:** #35 (GitHub and VS Code themes with a choice of board colors), #39 (persistent settings) and, from
+  #40, the UI scale, plus a Reduce motion setting that wasn't in the plan.
 - **Milestone 5:** #41-#49: evaluation v1 and v2, search with move ordering, a transposition table, pruning and
   reductions, background thinking, six bots (see [BOTS.md](BOTS.md)), and the testing harness (`chess_bench` for
-  speed and a bench signature, `chess_ratings` for matches with error margins). #51 except the hint button.
+  speed and a bench signature, `chess_ratings` for matches with error margins), and #51 (evaluation bar, best line and
+  hints).
 - **Tooling:** CI on macOS and Linux (#5); property tests that feed damaged FEN and PGN to the parsers (#52 without
   libFuzzer); benchmarks with performance floors (#53 without a coverage report); packaging and releases (#54: a
   universal macOS disk image and a Linux `.tar.gz` with SDL linked in, drafted as a GitHub release when a version tag
   is pushed; the Mac app is signed ad hoc, not notarized).
 - **Milestone 6:** #55-#57 (review, accuracy, human-like weak bots, practice positions), #59 (autosave), #60
-  (measured bot ratings) and part of #61 (pre-moves, takebacks, choosing your color, arrows and circles).
+  (measured bot ratings) and #61 (move confirmation, pre-moves, takebacks, choosing your color, three hints a game,
+  arrows and circles).
 - **Not started:** #33 and #34 (piece-set creator, font export), #36-#38 (theme files, image boards, theme editor),
-  the rest of #40 (color-blind presets, contrast warnings), #58 (tutor mode), and the rest of #61 (move
-  confirmation, hints). #50 (opening book) and #62 (UCI) wait on decisions.
+  the rest of #40 (color-blind presets, contrast warnings) and #58 (tutor mode). #50 (opening book) and #62 (UCI)
+  wait on decisions.
 
 The CLI version has been scrapped, so the game is graphical.
 

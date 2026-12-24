@@ -521,6 +521,7 @@ void App::frame() {
     updateClocks();
     startBotIfNeeded();
     updateAnalysis();
+    updateHint();
 
     const std::string title = "Chess from Scratch \xe2\x80\x94 " + gameTitle();
     if (title != windowTitle_) {
@@ -625,7 +626,10 @@ void App::drawMenuBar() {
     }
     if (ImGui::BeginMenu("Game")) {
         const bool over = game_.status().isOver();
-        if (ImGui::MenuItem("Take Back", keys(true, false, "Z").c_str(), false, !game_.moves().empty())) takeback();
+        if (ImGui::MenuItem("Take Back", keys(true, false, "Z").c_str(), false, !game_.moves().empty() || proposed_)) {
+            takeback();
+        }
+        if (ImGui::MenuItem("Hint", "H", false, canAskHint())) askHint();
         if (ImGui::MenuItem("Resign", nullptr, false, !over)) {
             if (settings_.confirmResign) resignConfirm_ = true;
             else resign();
@@ -892,7 +896,7 @@ void App::drawPlayView() {
         ImGui::TextColored(s.isOver() ? t.warning : t.textMuted, "%s", statusText().c_str());
         if (timeControl_) ImGui::TextColored(t.textMuted, "Clock %s", timeControl_->toPgnTag().c_str());
         ImGui::Spacing();
-        ImGui::BeginDisabled(game_.moves().empty());
+        ImGui::BeginDisabled(game_.moves().empty() && !proposed_);
         if (ImGui::Button("Take back")) takeback();
         ImGui::EndDisabled();
         ImGui::SameLine();
@@ -906,6 +910,23 @@ void App::drawPlayView() {
         }
         ImGui::SameLine();
         if (ImGui::Button("Flip")) flipped_ = !flipped_;
+        // Hint, on the same line if the side bar is wide enough.
+        // While a bot is to move, it counts the player's hints: the bot has none to use.
+        const int toMove = static_cast<int>(game_.board().sideToMove());
+        const int left = hints_[sides_[toMove].human() ? toMove : 1 - toMove].left();
+        const std::string hint = hintThinking_                      ? "Thinking...###hint"
+                                 : hintStep() == Hints::Step::Piece ? "Show move###hint"
+                                                                    : "Hint (" + std::to_string(left) + ")###hint";
+        const float hintW = ImGui::CalcTextSize(hint.c_str(), nullptr, true).x + 2 * ImGui::GetStyle().FramePadding.x;
+        const float right = ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + hintW;
+        if (right <= ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();
+        ImGui::BeginDisabled(!canAskHint());
+        if (ImGui::Button(hint.c_str())) askHint();
+        ImGui::EndDisabled();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+            ImGui::SetTooltip("Shows which piece to move, then the move if you ask again (H). %d a game.",
+                              Hints::PER_GAME);
+        }
     }
 }
 
@@ -1123,6 +1144,9 @@ void App::drawSettingsView() {
             ImGui::SetTooltip("Move while the bot is thinking: the move is played as soon as the bot has moved, if "
                               "it's legal then. Right-click or Escape cancels it.");
         }
+        toggle("Confirm moves", settings_.confirmMoves,
+               "A move waits on the board for its tick, Enter or a second click on its square; Esc or a click "
+               "elsewhere takes it back. Pre-moves don't ask.");
         toggle("Bots move instantly", settings_.instantBotMoves,
                "Otherwise weaker bots pause briefly, as a person would");
         toggle("Ask before resigning", settings_.confirmResign,
@@ -1158,6 +1182,10 @@ void App::drawSettingsView() {
         settings_.windowWidth = w;
         settings_.windowHeight = h;
         styleDirty_ = true;
+        stopUnusedAnalysis();
+        for (int i = 0; i < static_cast<int>(pieceSets_.size()); ++i) {
+            if (pieceSets_[i].id == settings_.pieceSet) pendingPieceSet_ = i; // switched to on the next frame
+        }
         saveSettings();
         notify("Settings restored to their defaults", t.info);
     }
@@ -1457,11 +1485,11 @@ void App::drawPanel(ImVec2 pos, ImVec2 size) {
                 ImGui::PopFont();
                 break;
             }
-            const std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
+            const std::optional<AnalysisWorker::Info> info = currentAnalysis();
             if (botWorker_.busy()) {
                 ImGui::TextColored(t.textMuted, "[engine] paused while %s thinks",
                                    playerName(game_.board().sideToMove()).c_str());
-            } else if (!info || info->key != analysisKey_) {
+            } else if (!info) {
                 ImGui::TextColored(t.textMuted, "[engine] starting...");
             } else {
                 ImGui::TextColored(t.textMuted, "[engine]");
@@ -1542,9 +1570,14 @@ void App::drawStatusBar(ImVec2 pos, ImVec2 size) {
     };
 
     item(statusText(), false, "The game's state", nullptr);
+    if (proposed_) {
+        item("Play " + toSan(game_.board(), *proposed_) + "? Enter for yes, Esc for no", false, "Play this move",
+             [this] { confirmProposed(); });
+    }
     if (botWorker_.busy() || pendingReply_) {
         item(playerName(game_.board().sideToMove()) + " is thinking", false, nullptr, nullptr, true);
     }
+    if (hintThinking_) item("Finding a hint", false, nullptr, nullptr, true);
     if (reviewWorker_.busy()) {
         item("Reviewing " + std::to_string(reviewWorker_.done()) + "/" + std::to_string(reviewWorker_.total()), false,
              "Game review in progress", [this] { view_ = View::Review; settings_.showSideBar = true; }, true);
@@ -1560,10 +1593,10 @@ void App::drawStatusBar(ImVec2 pos, ImVec2 size) {
         saveSettings();
     });
     if (settings_.showEvalBar) {
-        const std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
-        const std::string text = info && info->key == analysisKey_
-                                     ? "Eval " + formatScore(info->whiteScore) + " \xc2\xb7 depth " + std::to_string(info->depth)
-                                     : "Eval \xe2\x80\xa6";
+        const std::optional<AnalysisWorker::Info> info = currentAnalysis();
+        const std::string text =
+            info ? "Eval " + formatScore(info->whiteScore) + " \xc2\xb7 depth " + std::to_string(info->depth)
+                 : "Eval \xe2\x80\xa6";
         item(text, true, "Engine analysis of the position on the board", [this] {
             settings_.showPanel = true;
             panelTab_ = PanelTab::Engine;
@@ -1681,6 +1714,7 @@ void App::buildCommands() {
     });
     add("Game: Rematch", "", [this] { rematch(); });
     add("Game: Take Back", keys(true, false, "Z"), [this] { takeback(); });
+    add("Game: Hint", "H", [this] { askHint(); });
     add("Game: Resign", "", [this] {
         if (settings_.confirmResign) resignConfirm_ = true;
         else resign();
@@ -1811,9 +1845,16 @@ void App::handleShortcuts() {
     if (ImGui::IsKeyPressed(ImGuiKey_Home, false) || ImGui::IsKeyPressed(ImGuiKey_UpArrow, false)) setView(0, false);
     if (ImGui::IsKeyPressed(ImGuiKey_End, false) || ImGui::IsKeyPressed(ImGuiKey_DownArrow, false)) setView(last, false);
     if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !io.KeyCtrl && !io.KeySuper) flipped_ = !flipped_;
+    if (ImGui::IsKeyPressed(ImGuiKey_H, false) && !io.KeyCtrl && !io.KeySuper) askHint();
+    if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
+        confirmProposed();
+    }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
         input_.reset();
+        cancelProposed();
         arrows_.clear();
+        stopHint();
+        for (Hints& h : hints_) h.hide();
         cancelPremove();
     }
 }
@@ -2004,12 +2045,13 @@ void App::drawModals() {
         const std::pair<std::string, std::string> rows[] = {
             {"Command palette", keys(true, true, "P")}, {"New game", keys(true, false, "N")},
             {"Open / Save", keys(true, false, "O") + " / " + keys(true, false, "S")},
-            {"Take back", keys(true, false, "Z")}, {"Flip board", "F"},
+            {"Take back", keys(true, false, "Z")}, {"Hint", "H"}, {"Flip board", "F"},
             {"Step through moves", "\xe2\x86\x90 \xe2\x86\x92"}, {"Start / latest", "Home / End"},
             {"Evaluation bar", keys(true, false, "E")}, {"Side bar / panel", keys(true, false, "B") + " / " + keys(true, false, "J")},
             {"Copy FEN / paste FEN or PGN", keys(true, true, "C") + " / " + keys(true, true, "V")},
             {"Zoom", keys(true, false, "=") + " " + keys(true, false, "-") + " " + keys(true, false, "0")},
-            {"Draw an arrow", "Right-drag on the board"}, {"Clear arrows, selection and pre-move", "Esc"},
+            {"Draw an arrow", "Right-drag on the board"}, {"Play a move waiting to be confirmed", "Enter"},
+            {"Clear arrows, hint, selection, pre-move and waiting move", "Esc"},
         };
         if (ImGui::BeginTable("##keys", 2, ImGuiTableFlags_RowBg | ImGuiTableFlags_PadOuterX)) {
             for (const auto& [what, key] : rows) {

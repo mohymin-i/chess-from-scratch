@@ -2,8 +2,6 @@
 
 [![CI](https://github.com/mohymin-i/chess-from-scratch/actions/workflows/ci.yml/badge.svg)](https://github.com/mohymin-i/chess-from-scratch/actions/workflows/ci.yml)
 
-Built entirely by Mohymin Islam, computer science student at the University of Michigan. 
-
 ## Progress
 
 The chess engine is in place, and the first version of the graphical app is playable.
@@ -29,18 +27,6 @@ The chess engine is in place, and the first version of the graphical app is play
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the full plan.
 
-## Download
-
-Ready-made builds are on the [Releases page](https://github.com/mohymin-i/chess-from-scratch/releases): a disk image
-for macOS 11 or later (one app for Apple silicon and Intel Macs) and a `.tar.gz` for 64-bit Linux. Neither needs
-anything else installed.
-
-- **macOS:** open the disk image and drag the app to Applications. The app isn't notarized by Apple (that takes a paid
-  developer account), so the first time, macOS won't open it: go to System Settings, then Privacy & Security, and
-  click **Open Anyway** near the bottom.
-- **Linux:** unpack it and run `./chess-from-scratch` in the folder. It needs X11 or Wayland, glibc 2.38 and the C++
-  library from GCC 13 or newer: Ubuntu 24.04, Debian 13, Fedora 39 or later.
-
 ## Running the app
 
 
@@ -65,6 +51,10 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
 - Click or drag to move; right-drag draws arrows. Arrow keys step through the game. While a bot thinks you can
   pre-move: the move shows in red and is played the moment the bot has moved, if it's legal then (right-click or
   Escape cancels it; it can be turned off in Settings).
+- To guard against slips of the mouse, turn on Confirm moves in Settings: a move then waits on the board until you
+  click its tick (or press Enter), and Escape or a click elsewhere takes it back.
+- Stuck? Press `H` for a hint: first which piece to move, then, if you ask again, where to. Each player gets three a
+  game, and the game is marked as played with hints, in the app and in its PGN.
 - Play any of the six bots or a friend, with or without a clock, then review the game: accuracy, mistakes in the
   Problems panel, and the engine's choice for each.
 - The game in progress is saved after every move and comes back when the app reopens. Games save as PGN in the
@@ -85,7 +75,7 @@ compared side by side in a spreadsheet:
 
 | What | Format | Details |
 |---|---|---|
-| Games | PGN | Standard tags, `TimeControl` (`"300+3"`), `Termination` (`"normal"`, `"time forfeit"`), `Date`/`UTCDate`/`UTCTime`; `SetUp`/`FEN` for custom starts; many games in one file |
+| Games | PGN | Standard tags, `TimeControl` (`"300+3"`), `Termination` (`"normal"`, `"time forfeit"`), `Date`/`UTCDate`/`UTCTime`; `SetUp`/`FEN` for custom starts; `WhiteHints`/`BlackHints` when a player used hints; many games in one file |
 | Time | PGN comments | `[%clk 0:04:58]` clock after each move and `[%emt 0:00:05]` time spent; both are read back on import, and Lichess-style files with only `[%clk]` get their move times worked out |
 | Analysis | PGN | `[%eval 0.35]` / `[%eval #-3]` from white's side, `$6` `$2` `$4` for ?! ? ??, a comment like "Mistake. Nf3 was best." and the better line as a variation |
 | Positions | FEN, EPD | FEN for any move; EPD sets with `bm`, `am`, `ce`, `dm`, `id`, `c0`, `hmvc`, `fmvn` (for example, just the positions before your mistakes) |

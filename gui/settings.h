@@ -23,6 +23,7 @@ struct AppSettings {
     bool animateMoves = true;
     bool autoQueen = false;
     bool premoves = true;         // move while the bot is thinking; played when it's legal
+    bool confirmMoves = false;    // a move waits for a yes before it's played
 
     // Sound.
     bool sound = true;
