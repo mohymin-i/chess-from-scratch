@@ -210,6 +210,7 @@ std::string terminationText(const GameStatus& status) {
         case GameEndReason::Resignation: return "resignation";
         case GameEndReason::DrawAgreed: return "draw agreed";
         case GameEndReason::Timeout: return "time forfeit";
+        case GameEndReason::Citadel: return "king in the citadel";
     }
     return "";
 }

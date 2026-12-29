@@ -108,7 +108,9 @@ bool saveGame(const Game& game, const PgnTags& tags, const fs::path& path, std::
     // going, and an old FEN would replay the moves from the wrong position and make the save unreadable.
     PgnTags kept;
     for (const auto& [name, value] : tags) {
-        if (name != "Result" && name != "Termination" && name != "SetUp" && name != "FEN") kept.emplace_back(name, value);
+        if (name != "Result" && name != "Termination" && name != "SetUp" && name != "FEN" && name != "Variant") {
+            kept.emplace_back(name, value);
+        }
     }
     return writeFileAtomically(path, toPgn(game, kept), error);
 }

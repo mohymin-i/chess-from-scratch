@@ -927,6 +927,7 @@ std::string App::statusText() const {
         case GameEndReason::Resignation:
             return std::string(s.result == GameResult::WhiteWins ? "Black" : "White") + " resigned";
         case GameEndReason::DrawAgreed: return "Draw agreed";
+        case GameEndReason::Citadel: return "Draw: the king reached the citadel";
         case GameEndReason::Timeout:
             if (s.result == GameResult::Draw) return "Draw: time ran out, but no mating material";
             return std::string(s.result == GameResult::WhiteWins ? "Black" : "White") + " ran out of time";

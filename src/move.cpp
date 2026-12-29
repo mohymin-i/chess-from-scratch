@@ -42,6 +42,18 @@ std::optional<Move> moveFromUci(const Board& board, std::string_view text) {
     if (!mover || mover->color != board.sideToMove()) return std::nullopt;
 
     const std::optional<Piece> target = board.pieceAt(to);
+    // Chess960 writes castling as the king taking its own rook (e1h1).
+    if (board.isChess960() && mover->type == PieceType::King && target == Piece{PieceType::Rook, mover->color} &&
+        !promotion) {
+        for (const bool kingside : {true, false}) {
+            const std::uint8_t right = mover->color == Color::White ? (kingside ? WHITE_KINGSIDE : WHITE_QUEENSIDE)
+                                                                    : (kingside ? BLACK_KINGSIDE : BLACK_QUEENSIDE);
+            const CastlingSquares c = board.castlingSquares(mover->color, kingside);
+            if ((board.castlingRights() & right) && c.kingFrom == from && c.rookFrom == to) {
+                return Move(from, to, kingside ? MoveFlag::KingCastle : MoveFlag::QueenCastle);
+            }
+        }
+    }
     if (target && target->color == mover->color) return std::nullopt;
     const bool capture = target.has_value();
 
@@ -59,7 +71,7 @@ std::optional<Move> moveFromUci(const Board& board, std::string_view text) {
     if (promotion) return std::nullopt; // only pawns promote
 
     // UCI writes castling as the king's two-square move (e1g1, e1c1, e8g8, e8c8).
-    if (mover->type == PieceType::King && !capture) {
+    if (mover->type == PieceType::King && !capture && !board.isChess960()) {
         const Square home = mover->color == Color::White ? E1 : E8;
         if (from == home && to == home + 2) return Move(from, to, MoveFlag::KingCastle);
         if (from == home && to == home - 2) return Move(from, to, MoveFlag::QueenCastle);

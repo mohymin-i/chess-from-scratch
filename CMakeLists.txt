@@ -43,6 +43,9 @@ add_library(chess_core
         src/eval.cpp
         src/search.cpp
         src/bot.cpp
+        src/chess960.cpp
+        src/tamerlane.cpp
+        src/tamerlane_search.cpp
         src/analysis.cpp
         src/savegame.cpp
         src/gameexport.cpp
@@ -61,6 +64,7 @@ add_executable(chess_tests
         tests/square_tests.cpp
         tests/piece_tests.cpp
         tests/board_tests.cpp
+        tests/chess960_tests.cpp
         tests/fen_tests.cpp
         tests/move_tests.cpp
         tests/attack_tests.cpp
@@ -73,7 +77,8 @@ add_executable(chess_tests
         tests/edge_case_tests.cpp
         tests/export_tests.cpp
         tests/property_tests.cpp
-        tests/rating_tests.cpp)
+        tests/rating_tests.cpp
+        tests/tamerlane_tests.cpp)
 # chess_tests links chess_core through chess_ui (below); linking both would list chess_core twice.
 
 add_test(NAME unit_tests COMMAND chess_tests)

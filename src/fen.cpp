@@ -53,7 +53,7 @@ constexpr CastlingRight CASTLING_FLAGS[] = {WHITE_KINGSIDE, WHITE_QUEENSIDE, BLA
 
 } // namespace
 
-Board Board::fromFen(std::string_view fen) {
+Board Board::fromFen(std::string_view fen, bool chess960) {
     const std::vector<std::string_view> fields = splitFields(fen);
     if (fields.size() != 4 && fields.size() != 6) {
         reject("expected 6 fields (or 4 without the move counters), got " + std::to_string(fields.size()));
@@ -119,11 +119,13 @@ Board Board::fromFen(std::string_view fen) {
 
     // ---- 3. Castling rights ----
     const std::string_view castling = fields[2];
+    board.chess960_ = chess960;
     std::uint8_t rights = 0;
     if (castling != "-") {
         for (const char c : castling) {
             int i = 0;
             while (i < 4 && CASTLING_LETTERS[i] != c) ++i;
+            if (chess960) i = board.readChess960Castling(c);
             if (i == 4) reject(std::string("unexpected character '") + c + "' in castling rights");
             if (rights & CASTLING_FLAGS[i]) reject(std::string("castling right '") + c + "' appears twice");
             rights |= CASTLING_FLAGS[i];
@@ -131,28 +133,17 @@ Board Board::fromFen(std::string_view fen) {
     }
     // A castling right only makes sense if the king and that rook haven't left their home squares. Move generation
     // will trust this field, so a stale right here would later turn into an illegal castling move.
-    struct CastlingHome {
-        CastlingRight right;
-        char letter;
-        Color color;
-        Square king;
-        Square rook;
-    };
-    constexpr CastlingHome HOMES[] = {
-        {WHITE_KINGSIDE, 'K', Color::White, E1, H1},
-        {WHITE_QUEENSIDE, 'Q', Color::White, E1, A1},
-        {BLACK_KINGSIDE, 'k', Color::Black, E8, H8},
-        {BLACK_QUEENSIDE, 'q', Color::Black, E8, A8},
-    };
-    for (const CastlingHome& home : HOMES) {
-        if (!(rights & home.right)) continue;
-        if (board.mailbox_[home.king] != Piece{PieceType::King, home.color}) {
-            reject(std::string("castling right '") + home.letter + "' but the king isn't on " +
-                   squareToString(home.king));
+    for (int i = 0; i < 4; ++i) {
+        if (!(rights & CASTLING_FLAGS[i])) continue;
+        const Color color = i < 2 ? Color::White : Color::Black;
+        const CastlingSquares home = board.castlingSquares(color, i % 2 == 0);
+        if (board.mailbox_[home.kingFrom] != Piece{PieceType::King, color}) {
+            reject(std::string("castling right '") + CASTLING_LETTERS[i] + "' but the king isn't on " +
+                   squareToString(home.kingFrom));
         }
-        if (board.mailbox_[home.rook] != Piece{PieceType::Rook, home.color}) {
-            reject(std::string("castling right '") + home.letter + "' but there's no rook on " +
-                   squareToString(home.rook));
+        if (board.mailbox_[home.rookFrom] != Piece{PieceType::Rook, color}) {
+            reject(std::string("castling right '") + CASTLING_LETTERS[i] + "' but there's no rook on " +
+                   squareToString(home.rookFrom));
         }
     }
     board.castlingRights_ = rights;
@@ -203,6 +194,45 @@ Board Board::fromFen(std::string_view fen) {
     return board;
 }
 
+int Board::readChess960Castling(char letter) {
+    const bool white = letter >= 'A' && letter <= 'Z';
+    const Color color = white ? Color::White : Color::Black;
+    const int rank = white ? 0 : 7;
+    const char upper = white ? letter : static_cast<char>(letter - 'a' + 'A');
+    const Square kingAt = kingSquare(*this, color);
+    if (rankOf(kingAt) != rank) return 4;
+    const auto rookOn = [&](int file) { return mailbox_[makeSquare(file, rank)] == Piece{PieceType::Rook, color}; };
+
+    int rook = -1;
+    if (upper == 'K') {
+        for (int f = 7; f > fileOf(kingAt) && rook < 0; --f)
+            if (rookOn(f)) rook = f;
+    } else if (upper == 'Q') {
+        for (int f = 0; f < fileOf(kingAt) && rook < 0; ++f)
+            if (rookOn(f)) rook = f;
+    } else if (upper >= 'A' && upper <= 'H' && rookOn(upper - 'A')) {
+        rook = upper - 'A';
+    }
+    if (rook < 0) return 4;
+    const bool kingside = rook > fileOf(kingAt);
+    castlingKingFile_[idx(color)] = static_cast<std::uint8_t>(fileOf(kingAt));
+    castlingRookFile_[idx(color)][kingside ? 0 : 1] = static_cast<std::uint8_t>(rook);
+    return (white ? 0 : 2) + (kingside ? 0 : 1);
+}
+
+char Board::chess960CastlingLetter(int right) const {
+    const Color color = right < 2 ? Color::White : Color::Black;
+    const bool kingside = right % 2 == 0;
+    const CastlingSquares c = castlingSquares(color, kingside);
+    // The plain letter, unless there's another rook further out: then only its file says which rook it is.
+    for (int f = fileOf(c.rookFrom) + (kingside ? 1 : -1); f >= 0 && f < 8; f += kingside ? 1 : -1) {
+        if (mailbox_[makeSquare(f, rankOf(c.rookFrom))] == Piece{PieceType::Rook, color}) {
+            return static_cast<char>((color == Color::White ? 'A' : 'a') + fileOf(c.rookFrom));
+        }
+    }
+    return CASTLING_LETTERS[right];
+}
+
 std::string Board::toFen() const {
     std::string out;
     out.reserve(90);
@@ -228,7 +258,7 @@ std::string Board::toFen() const {
         out += '-';
     } else {
         for (int i = 0; i < 4; ++i) {
-            if (castlingRights_ & CASTLING_FLAGS[i]) out += CASTLING_LETTERS[i];
+            if (castlingRights_ & CASTLING_FLAGS[i]) out += chess960_ ? chess960CastlingLetter(i) : CASTLING_LETTERS[i];
         }
     }
 

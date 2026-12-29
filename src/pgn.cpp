@@ -4,6 +4,7 @@
 #include <cctype>
 #include <optional>
 
+#include "chess960.h"
 #include "san.h"
 
 namespace {
@@ -287,10 +288,12 @@ private:
     Game& startedGame() {
         if (!started_) {
             Board start;
+            const bool chess960 = isChess960Tag(current_.tag("Variant"));
+            if (chess960) start.setChess960();
             for (const auto& [name, value] : current_.tags) {
                 if (name == "FEN") {
                     try {
-                        start = Board::fromFen(value);
+                        start = Board::fromFen(value, chess960);
                     } catch (const FenError& e) {
                         fail(std::string("bad FEN tag: ") + e.what());
                     }
@@ -469,9 +472,11 @@ std::string toPgn(const Game& game, const PgnWriteOptions& options) {
     for (int i = 0; i < 7; ++i) tags.emplace_back(ROSTER[i], ROSTER_DEFAULT[i]);
     const GameStatus status = game.status();
     tags[6].second = resultToken(status);
-    if (!(game.startingBoard() == Board())) {
+    const Board& start = game.startingBoard();
+    if (start.isChess960()) tags.emplace_back("Variant", CHESS960_TAG);
+    if (!(start == Board())) {
         tags.emplace_back("SetUp", "1");
-        tags.emplace_back("FEN", game.startingBoard().toFen());
+        tags.emplace_back("FEN", start.toFen());
     }
     if (options.timeControl) tags.emplace_back("TimeControl", options.timeControl->toPgnTag());
     if (status.isOver()) tags.emplace_back("Termination", status.reason == GameEndReason::Timeout ? "time forfeit"

@@ -61,6 +61,7 @@ int scoreFromTable(int score, int ply) {
 } // namespace
 
 int search::staticExchange(const Board& board, Move move) {
+    if (move.isCastle()) return 0; // the king never castles onto an attacked square
     const Square to = move.to();
     const Square from = move.from();
     const Color us = board.sideToMove();

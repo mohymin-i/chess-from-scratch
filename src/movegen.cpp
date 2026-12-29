@@ -85,30 +85,32 @@ void generateCastling(const Board& board, MoveList& list) {
     const Color them = opposite(us);
     const std::uint8_t rights = board.castlingRights();
     const bool white = us == Color::White;
-    const std::uint8_t kingside = white ? WHITE_KINGSIDE : BLACK_KINGSIDE;
-    const std::uint8_t queenside = white ? WHITE_QUEENSIDE : BLACK_QUEENSIDE;
-    if (!(rights & (kingside | queenside))) return;
+    const std::uint8_t sides[] = {white ? WHITE_KINGSIDE : BLACK_KINGSIDE, white ? WHITE_QUEENSIDE : BLACK_QUEENSIDE};
+    if (!(rights & (sides[0] | sides[1]))) return;
 
-    const Square king = white ? E1 : E8;
     const Bitboard occupied = board.occupancy();
-    if (isSquareAttacked(board, king, them)) return; // can't castle out of check
+    if (isSquareAttacked(board, kingSquare(board, us), them)) return; // can't castle out of check
 
-    if (rights & kingside) {
-        const auto f = static_cast<Square>(king + 1);
-        const auto g = static_cast<Square>(king + 2);
-        if (!(occupied & (squareBit(f) | squareBit(g))) && !isSquareAttacked(board, f, them) &&
-            !isSquareAttacked(board, g, them)) {
-            list.push(Move(king, g, MoveFlag::KingCastle));
+    for (const bool kingside : {true, false}) {
+        if (!(rights & sides[kingside ? 0 : 1])) continue;
+        const CastlingSquares c = board.castlingSquares(us, kingside);
+        const Bitboard kingPath = between(c.kingFrom, c.kingTo) | squareBit(c.kingTo);
+        const Bitboard rookPath = between(c.rookFrom, c.rookTo) | squareBit(c.rookTo);
+        // Nothing may stand in the way of either piece, apart from the other one.
+        const Bitboard others = occupied & ~(squareBit(c.kingFrom) | squareBit(c.rookFrom));
+        if ((kingPath | rookPath) & others) continue;
+        // The king can't pass over an attacked square or land on one. The rook may.
+        bool safe = true;
+        for (Bitboard path = kingPath & ~squareBit(c.kingFrom); path && safe;) {
+            safe = !isSquareAttacked(board, popLsb(path), them);
         }
-    }
-    if (rights & queenside) {
-        const auto d = static_cast<Square>(king - 1);
-        const auto c = static_cast<Square>(king - 2);
-        const auto b = static_cast<Square>(king - 3); // must be empty, but may be attacked
-        if (!(occupied & (squareBit(d) | squareBit(c) | squareBit(b))) && !isSquareAttacked(board, d, them) &&
-            !isSquareAttacked(board, c, them)) {
-            list.push(Move(king, c, MoveFlag::QueenCastle));
+        if (!safe) continue;
+        if (board.isChess960()) {
+            // The rook may have been shielding the king's new square from a rook or queen behind it.
+            if (isSquareAttacked(board, c.kingTo, them, others | squareBit(c.kingTo) | squareBit(c.rookTo))) continue;
         }
+        list.push(Move(c.kingFrom, board.isChess960() ? c.rookFrom : c.kingTo,
+                       kingside ? MoveFlag::KingCastle : MoveFlag::QueenCastle));
     }
 }
 
