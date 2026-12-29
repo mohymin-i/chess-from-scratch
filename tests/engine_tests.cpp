@@ -299,6 +299,7 @@ TEST(bot_roster) {
     std::set<std::string> names;
     for (std::size_t i = 0; i < bots.size(); ++i) {
         CHECK_EQ(bots[i].level, static_cast<int>(i) + 1);
+        CHECK(!bots[i].tagline.empty() && bots[i].tagline.size() <= 42); // one line of the side bar
         CHECK(!bots[i].description.empty());
         names.insert(bots[i].name);
         if (i > 0) CHECK(bots[i].approxRating > bots[i - 1].approxRating);
