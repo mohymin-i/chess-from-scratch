@@ -28,6 +28,9 @@ Rgba blend(const Rgba& over, const Rgba& under);
 // only, and is the measure for text: 4.5 is easy to read, 3 is enough for large text and icons.
 float contrastRatio(const Rgba& a, const Rgba& b);
 
+// Black or white, whichever is easier to read on that background; one of them always reaches 4.5.
+Rgba readableOn(const Rgba& background);
+
 // How different two opaque colors look, by lightness and hue together: their distance in the OKLab color space, where
 // 0 is the same and black to white is 100. About 2 can just be told apart side by side. This is the measure for a
 // tinted square, which can stand out by its hue alone.

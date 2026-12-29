@@ -15,8 +15,11 @@ struct Palette {
     const char* theme;
     bool colorBlind; // made to be told apart with red-green color blindness too
 
-    Rgba panel; // the panels' background, which the next four are written on
-    Rgba success;
+    Rgba panel; // the bottom panel's and the moves' background
+    Rgba sideBar;
+    Rgba textMuted; // secondary text, on either of those and on a selected row
+    Rgba selection; // drawn over the side bar or the panel, behind the selected row
+    Rgba success;   // this and the next three are written on the panel
     Rgba warning; // mistakes, in a review
     Rgba danger;  // blunders
     Rgba info;    // inaccuracies

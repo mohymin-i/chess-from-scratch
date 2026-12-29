@@ -17,6 +17,9 @@ void usePalette(Theme& t, const char* name) {
     const Palette& p = findPalette(name);
     t.name = p.theme;
     t.panel = toVec(p.panel);
+    t.sideBar = toVec(p.sideBar);
+    t.textMuted = toVec(p.textMuted);
+    t.selection = toVec(p.selection);
     t.success = toVec(p.success);
     t.warning = toVec(p.warning);
     t.danger = toVec(p.danger);
@@ -42,7 +45,6 @@ Theme githubDark() {
     t.activityBar = hex(0x010409);
     t.activityIcon = hex(0x7d8590);
     t.activityIconActive = hex(0xe6edf3);
-    t.sideBar = hex(0x0d1117);
     t.editor = hex(0x0d1117);
     t.tabBar = hex(0x010409);
     t.tabActive = hex(0x0d1117);
@@ -52,9 +54,7 @@ Theme githubDark() {
     t.statusItemHover = hex(0xffffff, 0.12f);
     t.border = hex(0x30363d);
     t.text = hex(0xe6edf3);
-    t.textMuted = hex(0x7d8590);
     t.accent = hex(0x2f81f7);
-    t.selection = hex(0x1f6feb, 0.30f);
     t.hover = hex(0x6e7681, 0.18f);
     t.input = hex(0x010409);
     t.button = hex(0x238636);
@@ -81,7 +81,6 @@ Theme githubLight() {
     t.activityBar = hex(0xf6f8fa);
     t.activityIcon = hex(0x656d76);
     t.activityIconActive = hex(0x1f2328);
-    t.sideBar = hex(0xf6f8fa);
     t.editor = hex(0xffffff);
     t.tabBar = hex(0xf6f8fa);
     t.tabActive = hex(0xffffff);
@@ -89,9 +88,7 @@ Theme githubLight() {
     t.statusBar = hex(0x0969da);
     t.border = hex(0xd0d7de);
     t.text = hex(0x1f2328);
-    t.textMuted = hex(0x656d76);
     t.accent = hex(0x0969da);
-    t.selection = hex(0x0969da, 0.16f);
     t.hover = hex(0x818b98, 0.14f);
     t.input = hex(0xffffff);
     t.button = hex(0x1f883d);
@@ -127,7 +124,6 @@ Theme vscodeDark() {
     t.activityBar = hex(0x333333);
     t.activityIcon = hex(0x858585);
     t.activityIconActive = hex(0xffffff);
-    t.sideBar = hex(0x252526);
     t.editor = hex(0x1e1e1e);
     t.tabBar = hex(0x252526);
     t.tabActive = hex(0x1e1e1e);
@@ -135,9 +131,7 @@ Theme vscodeDark() {
     t.statusBar = hex(0x007acc);
     t.border = hex(0x3c3c3c);
     t.text = hex(0xcccccc);
-    t.textMuted = hex(0x8b8b8b);
     t.accent = hex(0x007fd4);
-    t.selection = hex(0x04395e);
     t.hover = hex(0x2a2d2e);
     t.input = hex(0x3c3c3c);
     t.button = hex(0x0e639c);
@@ -158,7 +152,6 @@ Theme vscodeLight() {
     t.activityBar = hex(0x2c2c2c);
     t.activityIcon = hex(0x8b8b8b);
     t.activityIconActive = hex(0xffffff);
-    t.sideBar = hex(0xf3f3f3);
     t.editor = hex(0xffffff);
     t.tabBar = hex(0xf3f3f3);
     t.tabActive = hex(0xffffff);
@@ -166,9 +159,7 @@ Theme vscodeLight() {
     t.statusBar = hex(0x007acc);
     t.border = hex(0xe5e5e5);
     t.text = hex(0x3b3b3b);
-    t.textMuted = hex(0x717171);
     t.accent = hex(0x005fb8);
-    t.selection = hex(0x0060c0, 0.18f);
     t.hover = hex(0xe8e8e8);
     t.input = hex(0xffffff);
     t.button = hex(0x007acc);

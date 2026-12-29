@@ -55,6 +55,12 @@ float contrastRatio(const Rgba& a, const Rgba& b) {
     return (std::max(x, y) + 0.05f) / (std::min(x, y) + 0.05f);
 }
 
+Rgba readableOn(const Rgba& background) {
+    const Rgba black = rgba(0x000000);
+    const Rgba white = rgba(0xffffff);
+    return contrastRatio(black, background) >= contrastRatio(white, background) ? black : white;
+}
+
 float colorDifference(const Rgba& a, const Rgba& b) {
     const Lab x = toOklab(a);
     const Lab y = toOklab(b);

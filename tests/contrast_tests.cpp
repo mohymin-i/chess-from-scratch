@@ -234,3 +234,23 @@ TEST(contrast_warning_lists_several_highlights_in_a_sentence) {
              "The selected square and the last move are hard to see on the light squares. "
              "Check is hard to see on the dark squares.");
 }
+
+TEST(contrast_readable_ink_reaches_the_minimum_on_any_square) {
+    for (const Palette& p : palettes()) {
+        for (const SquareColors& style : squareColors()) {
+            const SquareColors squares = squaresOf(p, style.name);
+            for (const Rgba& square : {squares.light, squares.dark}) {
+                CHECK(contrastRatio(readableOn(square), square) >= 4.5f);
+            }
+        }
+    }
+}
+
+TEST(palette_secondary_text_is_readable_everywhere_it_is_written) {
+    for (const Palette& p : palettes()) {
+        for (const Rgba& background : {p.panel, p.sideBar}) {
+            CHECK(contrastRatio(p.textMuted, background) >= 4.5f);
+            CHECK(contrastRatio(p.textMuted, blend(p.selection, background)) >= 4.5f); // on the chosen row
+        }
+    }
+}
