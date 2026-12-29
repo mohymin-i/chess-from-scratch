@@ -584,6 +584,9 @@ void App::frame() {
     const float boardNeeds = px(388); // the tab, the breadcrumbs, both players and a small board
     if (panelH > 0) panelH = std::min(panelH, std::max(px(40), bodyH - boardNeeds));
 
+    // Behind the panes, so where one starts a fraction of a pixel late the gap looks like a border and not a black line.
+    ImGui::GetBackgroundDrawList()->AddRectFilled(origin, ImVec2(origin.x + full.x, origin.y + full.y),
+                                                  toU32(theme().border));
     drawActivityBar(origin, ImVec2(activityW, bodyH));
     if (sideW > 0) drawSideBar(ImVec2(origin.x + activityW, origin.y), ImVec2(sideW, bodyH));
     drawEditor(ImVec2(mainX, origin.y), ImVec2(mainW, bodyH - panelH));
