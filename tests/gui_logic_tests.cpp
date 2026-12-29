@@ -9,7 +9,9 @@
 #include "motion.h"
 #include "settings.h"
 #include "sound_synth.h"
+#include "search.h"
 #include "test_framework.h"
+#include "wording.h"
 
 namespace {
 Board fen(const char* text) { return Board::fromFen(text); }
@@ -690,4 +692,23 @@ TEST(gui_hold_to_confirm_forgets_a_press_while_off_screen) {
     hold.update(true, 20.0);
     CHECK(!hold.update(true, 21.0));
     CHECK(hold.fill(21.0) < 0.1f);
+}
+
+TEST(gui_wording_says_who_is_better) {
+    CHECK_EQ(verdictText(0), std::string("Even"));
+    CHECK_EQ(verdictText(-29), std::string("Even"));
+    CHECK_EQ(verdictText(30), std::string("White is slightly better"));
+    CHECK_EQ(verdictText(-150), std::string("Black is better"));
+    CHECK_EQ(verdictText(300), std::string("White is winning"));
+    CHECK_EQ(verdictText(search::MATE - 5), std::string("White mates in 3"));
+    CHECK_EQ(verdictText(-(search::MATE - 2)), std::string("Black mates in 1"));
+}
+
+TEST(gui_wording_explains_clocks) {
+    CHECK_EQ(clockName(300'000, 3'000), std::string("5+3"));
+    CHECK_EQ(clockName(90'000, 0), std::string("1:30+0"));
+    CHECK_EQ(clockDescription(60'000, 0), std::string("1 minute each"));
+    CHECK_EQ(clockDescription(180'000, 2'000), std::string("3 minutes each, plus 2 seconds a move"));
+    CHECK_EQ(clockDescription(90'000, 1'000), std::string("1 minute 30 seconds each, plus 1 second a move"));
+    CHECK_EQ(clockDescription(30'000, 0), std::string("30 seconds each"));
 }
