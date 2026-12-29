@@ -266,6 +266,9 @@ void App::rebuildStyle() {
     style = ImGuiStyle();
     applyTheme(theme());
     style.ScaleAllSizes(scale_);
+    // Scaling rounds down, which would take every outline away below 100%.
+    style.FrameBorderSize = std::max(1.0f, style.FrameBorderSize);
+    style.PopupBorderSize = std::max(1.0f, style.PopupBorderSize);
     style.FontSizeBase = type::BODY;
     style.FontScaleMain = settings_.uiScale;
     style.FontScaleDpi = displayScale_;
@@ -438,7 +441,8 @@ bool App::checkbox(const char* label, bool& value) {
     const ImVec2 b1(pos.x + box, pos.y + box);
     d->AddRectFilled(pos, b1, ImGui::GetColorU32(mix(off, on, mark.fill(now))), style.FrameRounding);
     if (style.FrameBorderSize > 0) {
-        d->AddRect(pos, b1, ImGui::GetColorU32(ImGuiCol_Border), style.FrameRounding, 0, style.FrameBorderSize);
+        // Stronger than other borders: an empty box is nothing but its outline.
+        d->AddRect(pos, b1, ImGui::GetColorU32(value ? t.accent : t.textMuted), style.FrameRounding, 0, style.FrameBorderSize);
     }
     if (const float scale = mark.scale(now); scale > 0.01f) {
         // ImGui's check mark (RenderCheckMark), scaled about the middle of the box.
