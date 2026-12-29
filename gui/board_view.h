@@ -31,6 +31,8 @@ struct BoardGeometry {
 //   - Pressing the selected piece again and releasing without moving deselects it.
 //   - Pressing anywhere else deselects.
 //   - A pawn reaching the last rank asks which piece to promote to before the move is played.
+//   - In Chess960 the king castles by going onto its own rook, or two or more squares to where castling takes it, as in
+//     standard chess. To the square next to it, it just steps there.
 // Pre-moves: a move picked while the opponent is still thinking, played the moment the opponent has moved, if it's
 // legal then.
 //
@@ -111,6 +113,8 @@ struct ConfirmButtons {
     Hit hit(float px, float py) const;
 };
 ConfirmButtons confirmButtons(const BoardGeometry& g, Square to);
+// The same on any board: `sq` is the size of a square, and (squareX, squareY) the corner of the destination.
+ConfirmButtons confirmButtons(float boardX, float boardY, float boardWidth, float sq, float squareX, float squareY);
 
 // Material difference in pawns (1, 3, 3, 5, 9), positive when white is ahead: the "+2" next to a player's name.
 int materialBalance(const Board& board);

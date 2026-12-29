@@ -78,7 +78,8 @@ add_executable(chess_tests
         tests/export_tests.cpp
         tests/property_tests.cpp
         tests/rating_tests.cpp
-        tests/tamerlane_tests.cpp)
+        tests/tamerlane_tests.cpp
+        tests/variant_tests.cpp)
 # chess_tests links chess_core through chess_ui (below); linking both would list chess_core twice.
 
 add_test(NAME unit_tests COMMAND chess_tests)
@@ -114,14 +115,25 @@ set_tests_properties(benchmarks PROPERTIES LABELS perf)
 add_executable(chess_ratings tests/bot_ratings.cpp)
 target_link_libraries(chess_ratings PRIVATE chess_core)
 
+# ---- Playing over the network ----
+# The connection and the match, without a window, so the tests can play whole games between two of them.
+add_library(chess_online src/variant.cpp src/net_link.cpp src/online.cpp)
+target_link_libraries(chess_online PUBLIC chess_core)
+if (WIN32)
+    target_link_libraries(chess_online PRIVATE ws2_32)
+endif()
+target_link_libraries(chess_tests PRIVATE chess_online)
+target_sources(chess_tests PRIVATE tests/online_tests.cpp)
+
 # ---- The graphical app (roadmap milestone 2) ----
 # Board-interaction logic that needs no window lives in chess_ui, so the tests cover it everywhere. The app itself
 # needs SDL3 (windowing, input, drawing) and Dear ImGui (panels, menus, text); it's only built when SDL3 is found,
 # so CI and anyone who just wants the engine don't need either.
-add_library(chess_ui gui/board_view.cpp gui/contrast.cpp gui/hints.cpp gui/motion.cpp gui/palette.cpp
-        gui/piece_set.cpp gui/settings.cpp gui/sound_synth.cpp gui/tutor.cpp gui/wording.cpp gui/workers.cpp)
+add_library(chess_ui gui/board_view.cpp gui/contrast.cpp gui/font_encoding.cpp gui/hints.cpp gui/motion.cpp
+        gui/palette.cpp gui/piece_set.cpp gui/settings.cpp gui/sound_synth.cpp gui/tamerlane_view.cpp gui/tutor.cpp
+        gui/wording.cpp gui/workers.cpp)
 target_include_directories(chess_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/gui)
-target_link_libraries(chess_ui PUBLIC chess_core)
+target_link_libraries(chess_ui PUBLIC chess_core chess_online)
 target_link_libraries(chess_tests PRIVATE chess_ui)
 target_sources(chess_tests PRIVATE tests/contrast_tests.cpp tests/gui_logic_tests.cpp tests/piece_set_tests.cpp
         tests/tutor_tests.cpp tests/worker_tests.cpp)
@@ -159,6 +171,8 @@ if (CHESS_GUI)
                 gui/app.cpp
                 gui/app_ui.cpp
                 gui/app_board.cpp
+                gui/app_online.cpp
+                gui/app_tamerlane.cpp
                 gui/theme.cpp
                 gui/font_check.cpp
                 gui/piece_renderer.cpp

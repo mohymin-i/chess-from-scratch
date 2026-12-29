@@ -33,6 +33,9 @@ public:
     // Draws `piece` filling the square with top-left corner `at` and side `size` (in points).
     void draw(const PieceSet& set, ImDrawList* draw, Piece piece, ImVec2 at, float size, const Theme& theme,
               float alpha = 1.0f);
+    // The same for a piece of Tamerlane chess, with the built-in drawing of any that the set doesn't have.
+    void draw(const PieceSet& set, ImDrawList* draw, tamerlane::Piece piece, ImVec2 at, float size, const Theme& theme,
+              float alpha = 1.0f);
 
     // Call once a frame, before drawing: frees textures that haven't been used for a while.
     void beginFrame();
@@ -47,32 +50,37 @@ private:
         int height = 0;
     };
     struct Sized {
-        std::array<Texture, 12> pieces{};
+        std::array<Texture, NUM_PIECE_SLOTS> pieces{};
         long lastUsed = 0;
     };
     struct Loaded {
         std::vector<std::string> problems;
         std::vector<std::string> warnings;
         PieceSetKind kind = PieceSetKind::BuiltIn;
-        std::array<std::string, 12> svg;          // file contents, for pieces that are SVG
-        std::array<SDL_Surface*, 12> raster{};    // premultiplied RGBA, for the others
-        std::array<float, 12> aspect{};           // width / height
+        std::array<std::string, NUM_PIECE_SLOTS> svg;          // file contents, for pieces that are SVG
+        std::array<SDL_Surface*, NUM_PIECE_SLOTS> raster{};    // premultiplied RGBA, for the others
+        std::array<float, NUM_PIECE_SLOTS> aspect{};           // width / height
         std::map<int, Sized> sizes;               // by pixel size
         ImFont* font = nullptr;
         bool fontMeasured = false;
         float fontExtent = 1;                     // the biggest piece's size at the reference font size
         float fontCenterY = 0;                    // the middle of all pieces, from the top of the line
-        std::array<float, 12> fontCenterX{};
+        std::array<float, NUM_PIECE_SLOTS> fontCenterX{};
+        std::array<std::string, NUM_PIECE_SLOTS> fills;  // the set's, as this font spells them (see font_check.h)
+        std::array<std::string, NUM_PIECE_SLOTS> glyphs;
     };
 
     Loaded& load(const PieceSet& set);
-    void loadImages(const PieceSet& set, Loaded& loaded);
+    void loadImages(const PieceSet& set, Loaded& loaded, int first, int last);
     void loadSprite(const PieceSet& set, Loaded& loaded);
     void loadFont(const PieceSet& set, Loaded& loaded);
     // Takes ownership of `surface`: converts it to premultiplied RGBA and stores it as piece `index`.
     void storeRaster(Loaded& loaded, int index, SDL_Surface* surface, const std::string& name);
     Texture& texture(Loaded& loaded, int index, int pixels);
-    void measureFont(const PieceSet& set, Loaded& loaded);
+    void measureFont(Loaded& loaded);
+    // Draws the set's own piece `index`; false if it has none, or can't be drawn.
+    bool drawFromSet(const PieceSet& set, ImDrawList* draw, int index, ImVec2 at, float size, const Theme& theme,
+                     float alpha);
     void freeLoaded(Loaded& loaded);
 
     SDL_Renderer* renderer_;

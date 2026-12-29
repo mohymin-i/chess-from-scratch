@@ -16,6 +16,10 @@
 //   | status bar: whose move, clocks, bot thinking, theme                 |
 //   +----------------------------------------------------------------------+
 //
+// The same workbench plays three games (variant.h). Standard chess and Chess960 share game_ and everything built for it;
+// Tamerlane chess has its own rules engine and board, in tamerlane_ and app_tamerlane.cpp, and goes without the tools that
+// rest on the standard engine: hints, the tutor, the evaluation and reviews. Playing online is in app_online.cpp.
+//
 // The side bar has four views picked from the activity bar: Explorer (saved games), Play, Review and Settings.
 // Everything is also reachable from the command palette (Ctrl/Cmd+Shift+P).
 #ifndef CHESS_FROM_SCRATCH_APP_H
@@ -43,13 +47,18 @@
 #include "hints.h"
 #include "imgui.h"
 #include "motion.h"
+#include "net_link.h"
+#include "online.h"
 #include "pgn.h"
 #include "piece_renderer.h"
 #include "piece_set.h"
 #include "settings.h"
 #include "sound.h"
+#include "tamerlane.h"
+#include "tamerlane_view.h"
 #include "theme.h"
 #include "tutor.h"
+#include "variant.h"
 #include "workers.h"
 
 class App {
@@ -59,10 +68,18 @@ public:
 
     // Builds and handles the whole interface for one frame.
     void frame();
+    // Instead of frame() while the window is minimized and nothing is drawn: an online game goes on, and clocks run.
+    void whileMinimized();
     void handleEvent(const SDL_Event& event);
     bool quitRequested() const { return quit_; }
-    // Where the middle of `sq` was drawn on the last frame, in window coordinates (for the input dev hook).
-    std::optional<ImVec2> squareCenter(Square sq) const;
+    // Where the middle of a square ("e4", or "k10" in Tamerlane chess) was drawn on the last frame, in window
+    // coordinates (for the input dev hook).
+    std::optional<ImVec2> squareCenter(const std::string& square) const;
+    // Waits for another copy of the app to join, with the game chosen in the Play view. `code` is for the dev hook;
+    // otherwise it's a new random one.
+    void hostOnline(std::string code = {});
+    // Joins the game an invitation is for.
+    void joinOnline(const std::string& invitation);
     // Saves settings and the game in progress. Called once before exit.
     void shutdown();
     // Fonts and style depend on the scale; main.cpp calls this before the first frame and after changes.
@@ -85,7 +102,9 @@ private:
     struct Side {
         int bot = -1; // index into builtInBots(), or -1 for a person
         std::unique_ptr<Bot> engine;
-        bool human() const { return bot < 0; }
+        bool remote = false; // a person at another computer
+        bool isBot() const { return bot >= 0; }
+        bool human() const { return !isBot() && !remote; } // plays on this computer
     };
 
     struct Animation {
@@ -122,11 +141,54 @@ private:
         std::function<void()> run;
     };
 
+    // Which game to start, and from which position.
+    struct GameChoice {
+        Variant variant = Variant::Standard;
+        int chess960Start = -1; // -1 for a random one
+        tamerlane::Setup setup = tamerlane::Setup::Masculine;
+    };
+
+    // A match with another copy of the app (online.h), over a connection to it (net_link.h).
+    struct Online {
+        Online(OnlineSession match, std::function<void()> wake) : session(std::move(match)), link(std::move(wake)) {}
+        OnlineSession session;
+        NetLink link;
+        std::string code;
+        std::string invitation; // host: what to send the other player, once it's listening
+        NetAddress address;     // guest: where the host is
+        bool started = false;   // the match's game is the one on the board
+        std::optional<Clock::time_point> retryAt; // guest: the connection was lost, and this is the next try
+        Clock::time_point retryUntil;
+    };
+
     // ---- Games ----
-    void newGame(int opponent, int color, std::optional<TimeControl> timeControl);
+    void newGame(int opponent, int color, std::optional<TimeControl> timeControl, GameChoice choice);
+    void newGameAsChosen(); // in the Play view
+    GameChoice chosenGame() const;
+    std::optional<TimeControl> chosenClock() const; // in the Play view; nullopt for none
+    GameChoice sameGameAgain() const; // for a rematch
+    static AnyGame startOf(const GameChoice& choice);
     void rematch();
-    void loadGame(const Game& game, const PgnTags& tags, const std::string& source);
+    void loadGame(const AnyGame& game, const PgnTags& tags, const std::string& source);
+    // The game on the board, whichever of the three it is.
+    bool playingTamerlane() const { return tamerlane_.has_value(); }
+    AnyGame currentGame() const { return tamerlane_ ? AnyGame(*tamerlane_) : AnyGame(game_); }
+    void setGame(const AnyGame& game);
+    GameStatus status() const { return tamerlane_ ? tamerlane_->status() : game_.status(); }
+    Color sideToMove() const { return tamerlane_ ? tamerlane_->position().sideToMove() : game_.board().sideToMove(); }
+    int plies() const { return static_cast<int>(tamerlane_ ? tamerlane_->moves().size() : game_.moves().size()); }
+    // "12. Nf3", or "12... Nc6" for Black.
+    std::string numberedMove(int ply) const;
+    // Whether the engine may look at the position: not in Tamerlane chess, which it doesn't know, and not while a game
+    // against another person is on, which is between the two of them.
+    bool analysisAllowed() const { return !tamerlane_ && !onlineGameOn(); }
+    bool evalBarShown() const { return settings_.showEvalBar && analysisAllowed(); }
+    bool botThinking() const { return botWorker_.busy() || pendingReply_ || tamerlaneWorker_.busy() || tamerlaneReply_; }
+    void endGame(const std::function<void(AnyGame&)>& how); // by resigning or the clock
     void playMove(Move move, std::optional<int> thinkMs, bool animate);
+    // Charges the mover's clock for a move, starts the other's, and passes the move on in an online game. False if the
+    // match won't have the move now, and then it mustn't be played.
+    bool finishTurn(Color mover, const std::string& move, std::optional<int> thinkMs, Clock::time_point now);
     // A move the player picked on the board: played now or, with "Confirm moves" on, shown on the board until they
     // say yes (confirmProposed) or no (cancelProposed).
     void playOrPropose(Move move, bool animate);
@@ -148,8 +210,8 @@ private:
     int clockRemaining(Color c) const;
     bool clockRunning() const;
     bool humanToMove() const;
-    bool live() const { return viewPly_ == static_cast<int>(game_.moves().size()); }
-    const Board& viewedBoard() const { return positions_[viewPly_]; }
+    bool live() const { return viewPly_ == plies(); }
+    const Board& viewedBoard() const { return positions_[tamerlane_ ? 0 : viewPly_]; }
     void setView(int ply, bool animate);
     const PieceSet& pieceSet() const { return pieceSets_[pieceSetIndex_]; }
     // Finds the bundled and the user's piece sets again, and reloads their files.
@@ -170,7 +232,43 @@ private:
     void restoreAutosave();
     std::uint64_t gameKey() const;
 
+    // ---- Tamerlane chess (gui/app_tamerlane.cpp) ----
+    void playTamerlaneMove(tamerlane::Move move, std::optional<int> thinkMs, bool animate);
+    void proposeTamerlaneMove(tamerlane::Move move, bool animate);
+    void animateTamerlaneMove(tamerlane::Move move, int ply);
+    void drawTamerlaneArea(ImVec2 pos, ImVec2 size);
+    void drawTamerlaneBoard(ImDrawList* draw, const TamerlaneGeometry& g);
+    void handleTamerlaneInput(const TamerlaneGeometry& g);
+    // What `by` has taken, as small pieces. False if that's nothing.
+    bool drawTamerlaneCaptures(ImDrawList* draw, ImVec2 at, float icon, float room, Color by, const Theme& icons);
+    void drawTamerlanePieceList();
+    const tamerlane::Position& viewedTamerlane() const { return tamerlane_->positions()[static_cast<std::size_t>(viewPly_)]; }
+
+    // ---- Playing online (gui/app_online.cpp) ----
+    bool onlineMatch() const { return online_ && online_->started; }
+    bool onlineGameOn() const { return onlineMatch() && !status().isOver(); }
+    std::string onlineName() const; // the other player's
+    void pollOnline();
+    void showOnlineGame(); // takes over the match's game
+    void endOnline(const std::string& why, ImVec4 color);
+    void leaveOnline(bool resigning = true);
+    // For anything that would replace the game on the board. If an online game is on, asks the player first and does
+    // `then` once they agree; then this returns true. Otherwise ends any finished match and returns false.
+    bool askToLeaveOnline(std::function<void()> then);
+    void onlineRematch();
+    void offerDraw();
+    std::function<void()> wakeUp() const;
+    void drawOnlineSection();
+    // A question from the other player, or news of the connection, over their strip.
+    void drawOnlineCard(ImVec2 pos, float width, float height);
+
     // ---- Files and clipboard ----
+    bool writeGame(const std::filesystem::path& path, std::string* error) const;
+    // Opens the first game in PGN text; throws PgnError. Returns how many games the text has.
+    int openPgn(const std::string& text, const std::string& source);
+    // A position as FEN text, of whichever game it belongs to. Throws, saying what's wrong with it.
+    static AnyGame positionFromText(const std::string& text);
+    std::string gameText(bool times) const;
     void openFileDialog();
     void saveFileDialog();
     void openPath(const std::filesystem::path& path);
@@ -246,7 +344,7 @@ private:
     void drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float height, Color color);
     void drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size);
     void drawPromotionPicker(ImDrawList* draw, const BoardGeometry& g);
-    void drawConfirmButtons(ImDrawList* draw, const BoardGeometry& g);
+    void drawConfirmButtons(ImDrawList* draw, const ConfirmButtons& b, const std::string& move);
     void drawTutorCard(const BoardGeometry& g);
     void drawGameOverCard(const BoardGeometry& g);
     void handleBoardInput(const BoardGeometry& g);
@@ -255,6 +353,9 @@ private:
     enum class ArrowStyle { Solid, Dashed, FromRing };
     void drawArrow(ImDrawList* draw, const BoardGeometry& g, const Arrow& a, ImU32 color,
                    ArrowStyle style = ArrowStyle::Solid);
+    // The same between the middles of two squares of size `sq`, on any board.
+    static void drawArrow(ImDrawList* draw, ImVec2 from, ImVec2 to, float sq, ImU32 color, ArrowStyle style);
+    void drawCheck(ImDrawList* draw, ImVec2 center, float sq); // the glow under a king in check, and its ripple
     // `text` cut to `maxWidth` with an ellipsis, at a character boundary, in the current font.
     static std::string fitText(const std::string& text, float maxWidth);
 
@@ -291,6 +392,7 @@ private:
     ImFont* monoFont_ = nullptr;
 
     Game game_;
+    std::optional<tamerlane::Game> tamerlane_; // the game on the board, if it's Tamerlane chess. game_ is then unused
     std::array<Side, 2> sides_;
     std::array<std::string, 2> names_; // from a loaded file; otherwise names come from the sides
     std::string event_ = "Casual game";
@@ -314,7 +416,18 @@ private:
     std::filesystem::path openFile_; // the file the game came from or was saved to
 
     MoveInput input_;
-    std::optional<BoardGeometry> lastBoard_; // as drawn on the last frame
+    std::optional<BoardGeometry> lastBoard_; // as drawn on the last frame, or lastTamerlane_
+    std::optional<TamerlaneGeometry> lastTamerlane_;
+    TamerlaneInput tamerlaneInput_;
+    std::optional<tamerlane::Move> tamerlaneProposed_;
+    struct TamerlaneAnimation {
+        tamerlane::Move move;
+        Clock::time_point start;
+        int ply = -1;
+    };
+    std::optional<TamerlaneAnimation> tamerlaneAnimation_;
+    std::vector<tamerlane::Move> tamerlaneArrows_; // from a square to another, or itself for a circle
+    tamerlane::Square tamerlaneArrowStart_ = tamerlane::NO_SQUARE;
     struct Premove {
         Square from = NO_SQUARE;
         Square to = NO_SQUARE;
@@ -335,6 +448,8 @@ private:
     std::optional<int> pendingPieceSet_; // chosen this frame, switched to at the start of the next
     bool rescanPieceSets_ = false;
     BotWorker botWorker_;
+    TamerlaneBotWorker tamerlaneWorker_;
+    std::optional<TamerlaneBotWorker::Reply> tamerlaneReply_;
     std::uint64_t ticket_ = 1; // bumped whenever the game changes under a thinking bot
     std::optional<BotWorker::Reply> pendingReply_;
     Clock::time_point botStarted_;
@@ -358,10 +473,21 @@ private:
     View view_ = View::Play;
     PanelTab panelTab_ = PanelTab::Problems;
     bool focusPanelTab_ = false;
+    std::unique_ptr<Online> online_;
+    bool onlinePaused_ = false; // the other player is away, so the clocks wait
+    char joinText_[160] = {};
+    char nameText_[41] = {};
+    std::function<void()> leaveThen_; // what the player wanted to do instead of the online game
+    bool openLeave_ = false;
+
+    int newGameVariant_ = 0;
+    Glide newGameVariantGlide_;
+    Glide tamerlaneSetupGlide_;
     int newGameOpponent_ = 2;
     int newGameColor_ = 0;
     int newGameClock_ = 0;
     Glide newGameColorGlide_;
+    Glide onlineColorGlide_;
     Glide newGameClockGlide_;
     Glide opponentGlide_{Glide::Curve::EaseOut};
     Glide activityGlide_{Glide::Curve::EaseOut};

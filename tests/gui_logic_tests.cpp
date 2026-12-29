@@ -183,6 +183,24 @@ TEST(gui_settings_round_trip) {
     CHECK(parseSettings(serializeSettings(AppSettings{})) == AppSettings{});
 }
 
+TEST(gui_settings_for_variants_and_online_play) {
+    AppSettings s;
+    s.variant = "tamerlane";
+    s.chess960Start = 518;
+    s.tamerlaneSetup = 2;
+    s.playerName = "Björn 対局";
+    s.onlinePort = 5000;
+    CHECK(parseSettings(serializeSettings(s)) == s);
+    s.playerName = "two\nlines = 1";
+    CHECK_EQ(parseSettings(serializeSettings(s)).playerName, std::string("two lines = 1"));
+    const AppSettings out = parseSettings("chess960_start = 960\ntamerlane_setup = 3\nonline_port = 70000\n");
+    CHECK_EQ(out.chess960Start, 959);
+    CHECK_EQ(out.tamerlaneSetup, 2);
+    CHECK_EQ(out.onlinePort, 65535);
+    CHECK_EQ(parseSettings("chess960_start = -5\nonline_port = 0\n").onlinePort, 1);
+    CHECK_EQ(parseSettings("chess960_start = often\n").chess960Start, -1);
+}
+
 TEST(gui_settings_survive_bad_files) {
     // Empty, junk, unknown keys and out-of-range values all leave usable settings.
     CHECK(parseSettings("") == AppSettings{});

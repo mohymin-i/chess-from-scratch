@@ -24,6 +24,11 @@ The chess engine is in place, and the first version of the graphical app is play
 - **Export for analysis:** games, positions and comparison tables in the formats other chess software reads (see
   below).
 
+- **Variants:** Chess960, and Tamerlane chess, the 112-square great chess of Timur's court, both with bots to play against.
+  See [docs/VARIANTS.md](docs/VARIANTS.md).
+
+- **Playing online:** a game with a friend, app to app. See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
+
 - **Desktop app:** a board in a VS Code style workbench, with GitHub and VS Code themes, light and dark (see
   below).
 
@@ -100,6 +105,10 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
   too.
 - Play any of the six bots or a friend, with or without a clock, then review the game: accuracy, mistakes in the
   Problems panel, and the engine's choice for each.
+- Play Chess960 or Tamerlane chess instead of standard chess: pick the game at the top of the Play view. In Chess960, castle by
+  moving the king onto its rook. In Tamerlane chess, rest the mouse on a piece to see how it moves.
+- Play a friend on another computer: one of you presses Invite a friend and sends the invitation, the other pastes it and
+  joins. It works on the same network, over a VPN, or with a forwarded port; there's no server in between yet.
 - The game in progress is saved after every move and comes back when the app reopens. Games save as PGN in the
   app's data folder and show in the Games view; PGN and FEN files can also be opened, dropped on the window or
   pasted.

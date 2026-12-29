@@ -21,17 +21,32 @@
 //
 //   scale = 1.0                     makes the pieces bigger or smaller (0.5 to 1.5)
 //
+// A set can also bring the pieces that only Tamerlane chess has (ExtraPiece), as wZ, bZ and so on: images and sprite
+// sets as image files, fonts as characters. Any that are missing are drawn like the built-in ones.
+//
 // A folder with the twelve image files and no pieces.ini is accepted too, named after the folder.
 #ifndef CHESS_FROM_SCRATCH_PIECE_SET_H
 #define CHESS_FROM_SCRATCH_PIECE_SET_H
 
 #include <array>
+#include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 #include "piece.h"
+#include "tamerlane.h"
+
+// The pieces of Tamerlane chess that standard chess doesn't have. Its king, rook, knight and pawns look like the ones
+// everybody knows, and so does the picket, which moves much like a bishop, unless a set has its own.
+enum class ExtraPiece : std::uint8_t { Prince, AdventitiousKing, General, Vizier, Giraffe, Picket, Elephant, Camel, WarEngine };
+inline constexpr int NUM_EXTRA_PIECES = 9;
+
+// Every piece a set can have: White's six and Black's six, then White's extra ones and Black's.
+inline constexpr int NUM_STANDARD_SLOTS = 12;
+inline constexpr int NUM_PIECE_SLOTS = NUM_STANDARD_SLOTS + 2 * NUM_EXTRA_PIECES;
 
 enum class PieceSetKind { BuiltIn, Images, Sprite, Font };
 
@@ -46,16 +61,17 @@ struct PieceSet {
     bool bundled = false; // shipped with the app, as opposed to added by the user
     float scale = 1.0f;
 
-    // Images: the file for each piece, by pieceSetIndex(). Sprite and font: the one file.
-    std::array<std::filesystem::path, 12> files;
+    // Images: the file for each piece, by pieceSetIndex() or extraPieceIndex(). Sprite and font: the one file. The files
+    // of extra pieces can be empty.
+    std::array<std::filesystem::path, NUM_PIECE_SLOTS> files;
     std::filesystem::path file;
     // Sprite: which piece type each column holds, and whether White's row is on top.
     std::array<PieceType, 6> columns{PieceType::King, PieceType::Queen, PieceType::Rook,
                                      PieceType::Bishop, PieceType::Knight, PieceType::Pawn};
     bool whiteOnTop = true;
-    // Font: the characters (UTF-8) for each piece; either may be empty.
-    std::array<std::string, 12> fills;
-    std::array<std::string, 12> glyphs;
+    // Font: the characters (UTF-8) for each piece; either may be empty, and both for an extra piece.
+    std::array<std::string, NUM_PIECE_SLOTS> fills;
+    std::array<std::string, NUM_PIECE_SLOTS> glyphs;
 
     // Reasons the set can't be used. Empty means it can.
     std::vector<std::string> problems;
@@ -66,8 +82,22 @@ struct PieceSet {
 // 0-5 White king, queen, rook, bishop, knight, pawn; 6-11 the same for Black.
 int pieceSetIndex(Piece piece);
 Piece pieceFromSetIndex(int index);
-// "wK", "bN" and so on: the file names image sets use.
+// 12 and up.
+int extraPieceIndex(ExtraPiece piece, Color color);
+// "wK", "bN", "wZ" and so on: the file names image sets use.
 std::string pieceCode(Piece piece);
+std::string pieceCode(int index);
+
+// How a piece of Tamerlane chess is drawn: as one a set has to have (`standard`), or as one it may have (`extra`), with
+// `standard` to fall back on for the picket. A pawn is the usual pawn with an emblem: the piece it's named after,
+// which is the one it becomes, except that the pawn of kings becomes a prince. The pawn of pawns has a mark for each trip.
+struct PieceLook {
+    std::optional<PieceType> standard;
+    std::optional<ExtraPiece> extra;
+    std::optional<tamerlane::Kind> emblem;
+    int trips = 0;
+};
+PieceLook pieceLook(tamerlane::Kind kind);
 
 // A character written as itself ("♔") or as a code point ("U+2654"), as UTF-8. Empty if it's neither.
 std::string parsePieceGlyph(std::string_view text);

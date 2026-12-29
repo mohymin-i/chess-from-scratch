@@ -1,8 +1,20 @@
 #include "board_view.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 #include "attacks.h"
+
+namespace {
+// Where castling with `move` takes the king, for the two ways moves say so: its own square there, or the rook's.
+Square castlingLanding(Move move) {
+    return makeSquare(fileOf(move.to()) > fileOf(move.from()) ? 6 : 2, rankOf(move.from()));
+}
+// Is it clear that a king put down on `to` means this castling move?
+bool castlesTo(Move m, Square from, Square to) {
+    return m.isCastle() && m.from() == from && castlingLanding(m) == to && std::abs(fileOf(from) - fileOf(to)) >= 2;
+}
+} // namespace
 
 float BoardGeometry::squareX(Square sq) const {
     const int col = flipped ? 7 - fileOf(sq) : fileOf(sq);
@@ -28,6 +40,7 @@ Bitboard MoveInput::targets(const MoveList& legal) const {
     if (selected_ == NO_SQUARE) return out;
     for (const Move m : legal) {
         if (m.from() == selected_) out |= squareBit(m.to());
+        if (castlesTo(m, selected_, castlingLanding(m))) out |= squareBit(castlingLanding(m));
     }
     return out;
 }
@@ -35,7 +48,7 @@ Bitboard MoveInput::targets(const MoveList& legal) const {
 MoveInput::Outcome MoveInput::tryMove(const MoveList& legal, Square from, Square to) {
     const Move* found = nullptr;
     for (const Move& m : legal) {
-        if (m.from() == from && m.to() == to) found = &m;
+        if ((m.from() == from && m.to() == to) || (!found && castlesTo(m, from, to))) found = &m;
     }
     if (!found) return Outcome::None;
     selected_ = NO_SQUARE;
@@ -72,6 +85,15 @@ Bitboard premoveTargets(const Board& board, Square from) {
             Bitboard targets = kingAttacks(from);
             const int homeRank = us == Color::White ? 0 : 7;
             const std::uint8_t rights = board.castlingRights();
+            if (board.isChess960()) {
+                if (rights & (us == Color::White ? WHITE_KINGSIDE : BLACK_KINGSIDE)) {
+                    targets |= squareBit(board.castlingSquares(us, true).rookFrom);
+                }
+                if (rights & (us == Color::White ? WHITE_QUEENSIDE : BLACK_QUEENSIDE)) {
+                    targets |= squareBit(board.castlingSquares(us, false).rookFrom);
+                }
+                return targets;
+            }
             if (from == makeSquare(4, homeRank)) {
                 if (rights & (us == Color::White ? WHITE_KINGSIDE : BLACK_KINGSIDE)) {
                     targets |= squareBit(makeSquare(6, homeRank));
@@ -198,17 +220,20 @@ void MoveInput::reset() {
 }
 
 ConfirmButtons confirmButtons(const BoardGeometry& g, Square to) {
-    const float sq = g.squareSize();
+    return confirmButtons(g.x, g.y, g.size, g.squareSize(), g.squareX(to), g.squareY(to));
+}
+
+ConfirmButtons confirmButtons(float boardX, float boardY, float boardWidth, float sq, float squareX, float squareY) {
     ConfirmButtons b;
     b.radius = sq * 0.36f;
     const float apart = sq * 0.42f;  // from the middle of the pair to each center
     const float margin = sq * 0.06f; // to the board's edge and to the destination square
     const float edge = apart + b.radius + margin;
-    const float middle = std::clamp(g.squareX(to) + sq / 2, g.x + edge, g.x + g.size - edge);
+    const float middle = std::clamp(squareX + sq / 2, boardX + edge, boardX + boardWidth - edge);
     b.acceptX = middle - apart;
     b.cancelX = middle + apart;
-    const float top = g.squareY(to);
-    const bool topRow = top < g.y + sq / 2;
+    const float top = squareY;
+    const bool topRow = top < boardY + sq / 2;
     b.y = topRow ? top + sq + margin + b.radius : top - margin - b.radius;
     return b;
 }

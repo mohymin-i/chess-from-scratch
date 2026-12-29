@@ -25,6 +25,9 @@ _The planned pull requests for this project, in the order they should land. Writ
 - **Milestone 6:** #55-#57 (review, accuracy, human-like weak bots, practice positions), #58 (tutor mode, judged as a
   game review would, before the bot starts thinking), #59 (autosave), #60 (measured bot ratings) and #61 (move
   confirmation, pre-moves, takebacks, choosing your color, three hints a game, arrows and circles).
+- **Not in the plan:** Chess960 and Tamerlane chess (see [VARIANTS.md](VARIANTS.md)), and playing online, app to app (see
+  [MULTIPLAYER.md](MULTIPLAYER.md)). What online play still needs: a server that pairs players up, so nobody has to
+  set up a network, encryption with it, and time that's kept somewhere neither player controls.
 - **Not started:** #33 and #34 (piece-set creator, font export) and #36-#38 (theme files, image boards, theme editor).
   #50 (opening book) and #62 (UCI) wait on decisions.
 

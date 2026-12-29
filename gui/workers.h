@@ -9,6 +9,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <thread>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "bot.h"
 #include "game.h"
 #include "search.h"
+#include "tamerlane_search.h"
 
 // How deep the app's game reviews search. The tutor goes as deep, so the two rarely differ: mostly on moves near the
 // line between an inaccuracy and a mistake, where two reviews of the same game can differ as well.
@@ -48,6 +50,34 @@ private:
     std::atomic<bool> stop_{false};
     std::atomic<bool> done_{false};
     Reply reply_;
+};
+
+// The same for Tamerlane chess, which has an engine of its own.
+class TamerlaneBotWorker {
+public:
+    struct Reply {
+        tamerlane::Move move;
+        std::uint64_t ticket = 0;
+    };
+
+    TamerlaneBotWorker() = default;
+    TamerlaneBotWorker(const TamerlaneBotWorker&) = delete;
+    TamerlaneBotWorker& operator=(const TamerlaneBotWorker&) = delete;
+    ~TamerlaneBotWorker() { cancel(); }
+
+    // `level` is a bot's level, 1 to 6.
+    void start(const tamerlane::Game& game, int level, std::optional<int> clockMs, int incrementMs, std::uint64_t ticket);
+    std::optional<Reply> poll();
+    void cancel();
+    bool busy() const { return thread_.joinable(); }
+
+private:
+    std::thread thread_;
+    std::atomic<bool> stop_{false};
+    std::atomic<bool> done_{false};
+    Reply reply_;
+    std::unique_ptr<tamerlane::Searcher> searcher_; // made on first use, for its memory
+    std::mt19937_64 random_{std::random_device{}()};
 };
 
 // Analysis of one position, deeper and deeper until stopped or out of budget, for the eval bar and the engine
