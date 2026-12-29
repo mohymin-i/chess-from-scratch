@@ -2116,8 +2116,10 @@ void App::drawModals() {
                                           : opposite(game_.board().sideToMove()))
                                .c_str());
         ImGui::Spacing();
-        ImGui::PushStyleColor(ImGuiCol_Button, t.danger);
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, withAlpha(t.danger, 0.85f));
+        // Darker than the danger color, which is too light for white text on some themes.
+        const ImVec4 dangerButton = mix(t.danger, ImVec4(0, 0, 0, 1), 0.25f);
+        ImGui::PushStyleColor(ImGuiCol_Button, dangerButton);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, withAlpha(dangerButton, 0.85f));
         ImGui::PushStyleColor(ImGuiCol_Text, t.buttonText);
         if (ImGui::Button("Resign", ImVec2(px(110), 0))) {
             resign();
