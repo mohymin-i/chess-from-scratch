@@ -5,10 +5,13 @@
 #include <cstdlib>
 
 #include "board_view.h"
+#include "hints.h"
 #include "motion.h"
 #include "settings.h"
 #include "sound_synth.h"
+#include "search.h"
 #include "test_framework.h"
+#include "wording.h"
 
 namespace {
 Board fen(const char* text) { return Board::fromFen(text); }
@@ -127,6 +130,36 @@ TEST(gui_material_balance) {
     CHECK_EQ(materialBalance(fen("4k3/pp6/8/8/8/8/8/4K3 w - - 0 1")), -2);
 }
 
+TEST(gui_confirm_buttons_sit_by_the_destination) {
+    for (const bool flipped : {false, true}) {
+        const BoardGeometry g{100, 50, 800, flipped};
+        const float sq = g.squareSize();
+        for (int s = 0; s < 64; ++s) {
+            const auto to = static_cast<Square>(s);
+            const ConfirmButtons b = confirmButtons(g, to);
+            // Whole circles inside the board, apart from each other, yes on the left.
+            CHECK(b.acceptX - b.radius >= g.x);
+            CHECK(b.cancelX + b.radius <= g.x + g.size);
+            CHECK(b.y - b.radius >= g.y);
+            CHECK(b.y + b.radius <= g.y + g.size);
+            CHECK(b.cancelX - b.acceptX > 2 * b.radius);
+            // Never over the destination, where the piece now stands.
+            CHECK(b.y + b.radius <= g.squareY(to) || b.y - b.radius >= g.squareY(to) + sq);
+            CHECK(b.hit(g.squareX(to) + sq / 2, g.squareY(to) + sq / 2) == ConfirmButtons::Hit::None);
+            CHECK(b.hit(b.acceptX, b.y) == ConfirmButtons::Hit::Accept);
+            CHECK(b.hit(b.cancelX, b.y) == ConfirmButtons::Hit::Cancel);
+            CHECK(b.hit((b.acceptX + b.cancelX) / 2, b.y) == ConfirmButtons::Hit::None); // the gap between them
+        }
+    }
+    // Above the destination, except on the top row as shown.
+    const BoardGeometry white{0, 0, 800, false};
+    CHECK(confirmButtons(white, E4).y < white.squareY(E4));
+    CHECK(confirmButtons(white, E8).y > white.squareY(E8) + white.squareSize());
+    const BoardGeometry black{0, 0, 800, true};
+    CHECK(confirmButtons(black, E1).y > black.squareY(E1) + black.squareSize());
+    CHECK(confirmButtons(black, E8).y < black.squareY(E8));
+}
+
 TEST(gui_settings_round_trip) {
     AppSettings s;
     s.theme = "VS Code Dark+";
@@ -139,6 +172,8 @@ TEST(gui_settings_round_trip) {
     s.sound = false;
     s.volume = 35;
     s.premoves = false;
+    s.confirmMoves = true;
+    s.tutor = true;
     s.opponent = "Human";
     s.color = 2;
     s.timeControl = "300+3";
@@ -253,6 +288,35 @@ TEST(gui_premove_input) {
     CHECK_EQ(in.move().from(), G8);
 }
 
+TEST(gui_piece_held_for_a_premove_carries_on_when_the_opponent_moves) {
+    // White is thinking; Black holds a knight. White plays Nf3, and the drop after it is a normal move.
+    const Board b = fen("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2");
+    const Board after = fen("rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b KQkq - 1 2");
+    MoveInput in;
+    in.pressPremove(b, Color::Black, G8);
+    in.carryOnAsMove(after);
+    CHECK(!in.premoving());
+    CHECK(in.dragging());
+    CHECK_EQ(in.selected(), G8);
+    CHECK(in.release(legalMoves(after), F6) == MoveInput::Outcome::Move);
+    CHECK_EQ(in.move().from(), G8);
+    // Dropped where only a pre-move could go, it snaps back.
+    in.reset();
+    in.pressPremove(b, Color::Black, D8);
+    in.carryOnAsMove(after);
+    CHECK(in.release(legalMoves(after), D1) == MoveInput::Outcome::None);
+    // If White's move captured the held piece, there's nothing left to hold.
+    const Board captured = fen("rnbqkbQr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 0 2");
+    in.reset();
+    in.pressPremove(b, Color::Black, G8);
+    in.carryOnAsMove(captured);
+    CHECK(!in.dragging());
+    CHECK(!in.premoving());
+    CHECK_EQ(in.selected(), NO_SQUARE);
+    in.carryOnAsMove(after); // nor when nothing was held
+    CHECK_EQ(in.selected(), NO_SQUARE);
+}
+
 TEST(gui_geometry_and_input_edge_cases) {
     // Zero and negative board sizes never return a square.
     const BoardGeometry empty{10, 20, 0, false};
@@ -322,6 +386,80 @@ TEST(gui_settings_bool_variants_and_bounds) {
     CHECK(!off.highlightLastMove);
     CHECK(!off.animateMoves);
     CHECK(!settingsPath().empty() || std::getenv("HOME") == nullptr);
+}
+
+// ---- Hints ----
+
+TEST(gui_hints_show_the_piece_then_the_move) {
+    const Move e4(E2, E4, MoveFlag::DoublePawnPush);
+    Hints h;
+    CHECK_EQ(h.left(), Hints::PER_GAME);
+    CHECK(h.canAsk(1));
+    // Asking in a new position needs the engine first, and shows and costs nothing yet.
+    CHECK(!h.ask(1));
+    CHECK_EQ(h.used(), 0);
+    CHECK(h.step(1) == Hints::Step::None);
+    CHECK(h.move(1).isNull());
+    h.give(1, e4);
+    CHECK_EQ(h.used(), 1);
+    CHECK(h.step(1) == Hints::Step::Piece);
+    CHECK(h.move(1) == e4);
+    // Asking again shows the move, at no extra cost, and then there's nothing more to show.
+    CHECK(h.ask(1));
+    CHECK(h.step(1) == Hints::Step::Move);
+    CHECK(h.ask(1));
+    CHECK(h.step(1) == Hints::Step::Move);
+    CHECK_EQ(h.used(), 1);
+    // It belongs to its position only.
+    CHECK(h.step(2) == Hints::Step::None);
+    CHECK(h.move(2).isNull());
+}
+
+TEST(gui_hints_stay_paid_for_after_a_takeback) {
+    const Move e4(E2, E4, MoveFlag::DoublePawnPush);
+    const Move nf3(G1, F3);
+    Hints h;
+    h.give(1, e4);
+    h.hide();
+    CHECK(h.step(1) == Hints::Step::None);
+    h.give(2, nf3);
+    CHECK_EQ(h.used(), 2);
+    // Back to the first position: its hint is free, and starts from the piece again.
+    CHECK(h.ask(1));
+    CHECK(h.step(1) == Hints::Step::Piece);
+    CHECK(h.move(1) == e4);
+    CHECK(h.step(2) == Hints::Step::None);
+    h.give(1, e4); // the same position twice costs once
+    CHECK_EQ(h.used(), 2);
+}
+
+TEST(gui_hints_run_out) {
+    const Move e4(E2, E4, MoveFlag::DoublePawnPush);
+    Hints h;
+    for (int i = 1; i <= Hints::PER_GAME; ++i) h.give(static_cast<std::uint64_t>(i), e4);
+    CHECK_EQ(h.left(), 0);
+    CHECK(!h.canAsk(99));
+    h.give(99, e4);
+    CHECK_EQ(h.used(), Hints::PER_GAME);
+    CHECK(h.move(99).isNull());
+    CHECK(h.canAsk(1)); // already paid for
+}
+
+TEST(gui_hints_restore_the_count_from_a_save) {
+    Hints h;
+    h.restore("2");
+    CHECK_EQ(h.used(), 2);
+    CHECK_EQ(h.left(), Hints::PER_GAME - 2);
+    h.restore("0");
+    CHECK_EQ(h.used(), 0);
+    for (const char* bad : {"", "two", "2x", " 2", "-1"}) {
+        h.restore(bad);
+        CHECK_EQ(h.used(), 0);
+    }
+    h.restore("250");
+    CHECK_EQ(h.left(), 0);
+    h.restore("99999999999999999999"); // doesn't fit an int: unreadable
+    CHECK_EQ(h.used(), 0);
 }
 
 // ---- Motion: easings, the gliding highlight and hold to confirm ----
@@ -567,4 +705,23 @@ TEST(gui_window_fits_the_display) {
     CHECK(fitWindow(1440, 900, 2.0f, {1920, 984}) == (WindowSize{1920, 920}));
     // A display that doesn't say how big it is doesn't limit anything.
     CHECK(fitWindow(760, 560, 1.5f, {0, 0}) == (WindowSize{1140, 840}));
+}
+
+TEST(gui_wording_says_who_is_better) {
+    CHECK_EQ(verdictText(0), std::string("Even"));
+    CHECK_EQ(verdictText(-29), std::string("Even"));
+    CHECK_EQ(verdictText(30), std::string("White is slightly better"));
+    CHECK_EQ(verdictText(-150), std::string("Black is better"));
+    CHECK_EQ(verdictText(300), std::string("White is winning"));
+    CHECK_EQ(verdictText(search::MATE - 5), std::string("White mates in 3"));
+    CHECK_EQ(verdictText(-(search::MATE - 2)), std::string("Black mates in 1"));
+}
+
+TEST(gui_wording_explains_clocks) {
+    CHECK_EQ(clockName(300'000, 3'000), std::string("5+3"));
+    CHECK_EQ(clockName(90'000, 0), std::string("1:30+0"));
+    CHECK_EQ(clockDescription(60'000, 0), std::string("1 minute each"));
+    CHECK_EQ(clockDescription(180'000, 2'000), std::string("3 minutes each, plus 2 seconds a move"));
+    CHECK_EQ(clockDescription(90'000, 1'000), std::string("1 minute 30 seconds each, plus 1 second a move"));
+    CHECK_EQ(clockDescription(30'000, 0), std::string("30 seconds each"));
 }

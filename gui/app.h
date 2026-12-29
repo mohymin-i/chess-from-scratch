@@ -40,6 +40,7 @@
 #include "board_view.h"
 #include "bot.h"
 #include "game.h"
+#include "hints.h"
 #include "imgui.h"
 #include "motion.h"
 #include "pgn.h"
@@ -48,6 +49,7 @@
 #include "settings.h"
 #include "sound.h"
 #include "theme.h"
+#include "tutor.h"
 #include "workers.h"
 
 class App {
@@ -102,6 +104,12 @@ private:
         bool operator==(const Arrow&) const = default;
     };
 
+    struct TurnClock {
+        std::array<int, 2> remaining{}; // remaining_, turnStart_ and clockStarted_ as they were
+        Clock::time_point start;
+        bool started = false;
+    };
+
     struct Toast {
         std::string text;
         ImVec4 color;
@@ -119,6 +127,11 @@ private:
     void rematch();
     void loadGame(const Game& game, const PgnTags& tags, const std::string& source);
     void playMove(Move move, std::optional<int> thinkMs, bool animate);
+    // A move the player picked on the board: played now or, with "Confirm moves" on, shown on the board until they
+    // say yes (confirmProposed) or no (cancelProposed).
+    void playOrPropose(Move move, bool animate);
+    void confirmProposed();
+    void cancelProposed();
     void startMoveAnimation(const Board& before, Move move, int ply, Clock::time_point now);
     void cancelPendingPlay();
     void afterGameChanged(); // rebuild caches, restart engines, autosave
@@ -171,7 +184,33 @@ private:
     // ---- Analysis ----
     void startReview();
     void updateAnalysis();
+    // What the analysis has found about the position on the board, if anything yet. The position can change partway
+    // through a frame, by a key or a move, and the results still there are then about the one before.
+    std::optional<AnalysisWorker::Info> currentAnalysis() const;
     void toggleEvalBar();
+    void stopUnusedAnalysis(); // unless the evaluation bar or a hint is waiting for it
+    // A hint for the player to move: the piece first, then the move. The engine thinks for a moment before a new one.
+    void askHint();
+    bool canAskHint() const;
+    void updateHint();
+    void stopHint(); // gives up on the one being worked out, which then costs nothing
+    const Hints& hintsToMove() const { return hints_[static_cast<int>(game_.board().sideToMove())]; }
+    Hints::Step hintStep() const { return hintsToMove().step(hintKey()); }
+    // Tells apart the positions of one game, and the same position reached again later: the engine judges a repeat
+    // differently, since it's a step towards a draw. Taking a move back gives the same key again.
+    static std::uint64_t positionKey(const Board& board, int ply) {
+        return board.hash() ^ (static_cast<std::uint64_t>(ply + 1) << 48);
+    }
+    std::uint64_t hintKey() const { return positionKey(game_.board(), static_cast<int>(game_.moves().size())); }
+    void showHintToast();
+    // Tutor mode (tutor.h): the player's move is looked at before the bot gets its turn, and a clear mistake brings an
+    // offer to take it back. The bot and both clocks wait until that's settled, by takeback() or playOn().
+    void startTutor(const Board& before, Move move, const TurnClock& turn);
+    void updateTutor();
+    void playOn();
+    void toggleTutor();
+    // "You used 2 hints and 1 tutor tip", for a game where either player had any help; otherwise empty.
+    std::string assistanceText() const;
 
     // ---- Interface ----
     const Theme& theme() const;
@@ -207,9 +246,15 @@ private:
     void drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float height, Color color);
     void drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size);
     void drawPromotionPicker(ImDrawList* draw, const BoardGeometry& g);
+    void drawConfirmButtons(ImDrawList* draw, const BoardGeometry& g);
+    void drawTutorCard(const BoardGeometry& g);
     void drawGameOverCard(const BoardGeometry& g);
     void handleBoardInput(const BoardGeometry& g);
-    void drawArrow(ImDrawList* draw, const BoardGeometry& g, const Arrow& a, ImU32 color);
+    // Arrows with different meanings differ in shape, not only in color: the player's are solid, the engine's is
+    // dashed, and a hint's or the tutor's starts at a ring around the piece to move.
+    enum class ArrowStyle { Solid, Dashed, FromRing };
+    void drawArrow(ImDrawList* draw, const BoardGeometry& g, const Arrow& a, ImU32 color,
+                   ArrowStyle style = ArrowStyle::Solid);
     // `text` cut to `maxWidth` with an ellipsis, at a character boundary, in the current font.
     static std::string fitText(const std::string& text, float maxWidth);
 
@@ -275,6 +320,9 @@ private:
         Square to = NO_SQUARE;
     };
     std::optional<Premove> premove_;
+    std::optional<Move> proposed_; // picked but not played yet: waiting for the player's yes
+    Board proposedBoard_;          // the position it would lead to, shown meanwhile
+    double proposedAt_ = -1e9;     // ImGui time its buttons appear
     std::optional<Animation> animation_;
     std::vector<Arrow> arrows_;
     Square arrowStart_ = NO_SQUARE;
@@ -298,6 +346,14 @@ private:
     std::optional<GameAnalysis> review_;
     double reviewShownAt_ = -1e9; // ImGui time the latest review arrived, as its results fade up
     std::uint64_t reviewKey_ = 0;
+    std::array<Hints, 2> hints_; // each player's
+    bool hintThinking_ = false;
+    Clock::time_point hintAsked_;
+    double hintShownAt_ = -1e9; // ImGui time, for its fade
+    Tutor tutor_;
+    TutorWorker tutorWorker_;
+    TurnClock turnBefore_;       // the turn the move being looked at was played in, for taking it back
+    double tutorShownAt_ = -1e9; // ImGui time the offer appears
 
     View view_ = View::Play;
     PanelTab panelTab_ = PanelTab::Problems;

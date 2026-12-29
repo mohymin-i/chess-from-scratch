@@ -25,7 +25,8 @@
 
 struct BotSettings {
     std::string name;
-    std::string description;
+    std::string tagline;     // how it plays, short enough for one line in a list
+    std::string description; // a sentence more
     int level = 0;        // 1 (weakest) to 6 (strongest) for the built-in bots
     int approxRating = 0; // Elo from bot-vs-bot games with Pebble pinned at 1100 (docs/BOTS.md); approximate
 

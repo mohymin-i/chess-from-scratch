@@ -6,10 +6,11 @@
 
 namespace {
 
-BotSettings make(int level, std::string name, std::string description, int rating) {
+BotSettings make(int level, std::string name, std::string tagline, std::string description, int rating) {
     BotSettings s;
     s.level = level;
     s.name = std::move(name);
+    s.tagline = std::move(tagline);
     s.description = std::move(description);
     s.approxRating = rating;
     return s;
@@ -24,8 +25,8 @@ std::vector<BotSettings> makeBuiltIns() {
     // Level 1. Three plies plus full capture resolution: it spots forks, pins and hanging pieces, and won't give
     // its own pieces away. It loses on purpose only by settling for decent moves over the best ones.
     BotSettings pebble = make(1, "Pebble",
-                              "Thinks three moves ahead and punishes loose pieces, but often settles for a decent "
-                              "move instead of the best one. A real game for new players.",
+                              "Punishes loose pieces, misses a lot",
+                              "Thinks three moves ahead. Good for new players.",
                               1100);
     pebble.maxDepth = 3;
     pebble.maxNodes = 80'000;
@@ -41,8 +42,8 @@ std::vector<BotSettings> makeBuiltIns() {
     bots.push_back(pebble);
 
     BotSettings juniper = make(2, "Juniper",
-                               "Sees four moves ahead and plays sensible, developing chess. Makes the occasional "
-                               "inaccuracy you can take advantage of.",
+                               "Sensible, with the odd slip",
+                               "Thinks four moves ahead and develops its pieces well.",
                                1550);
     juniper.maxDepth = 4;
     juniper.maxNodes = 200'000;
@@ -56,8 +57,8 @@ std::vector<BotSettings> makeBuiltIns() {
     bots.push_back(juniper);
 
     BotSettings corvid = make(3, "Corvid",
-                              "A sharp tactician that loves active pieces. Calculates six moves deep and rarely "
-                              "slips.",
+                              "Sharp tactics, rarely slips",
+                              "Thinks six moves ahead and loves active pieces.",
                               2000);
     corvid.maxDepth = 6;
     corvid.maxNodes = 600'000;
@@ -71,8 +72,8 @@ std::vector<BotSettings> makeBuiltIns() {
     bots.push_back(corvid);
 
     BotSettings bastion = make(4, "Bastion",
-                               "A patient positional player: solid pawns, a safe king, and slow squeezes. Very hard "
-                               "to trick.",
+                               "Patient, solid, hard to trick",
+                               "Keeps its king safe and squeezes slowly.",
                                2400);
     bastion.maxDepth = 9;
     bastion.maxNodes = 1'000'000;
@@ -86,8 +87,8 @@ std::vector<BotSettings> makeBuiltIns() {
     bots.push_back(bastion);
 
     BotSettings tempest = make(5, "Tempest",
-                               "Aggressive and relentless. Goes after your king and avoids quiet draws. Plays its "
-                               "best move every time.",
+                               "Attacks your king, always plays its best",
+                               "Avoids quiet draws and never slips on purpose.",
                                2800);
     tempest.maxNodes = 300'000; // about 0.1 s a move on a 2020 laptop
     tempest.openingVarietyPlies = 8;
@@ -100,8 +101,8 @@ std::vector<BotSettings> makeBuiltIns() {
     bots.push_back(tempest);
 
     BotSettings zenith = make(6, "Zenith",
-                              "Full strength: the deepest search and the most time. Varies its first few moves, then "
-                              "plays the best move it can find.",
+                              "Full strength",
+                              "Searches the deepest and takes the most time.",
                               3250); // provisional: see docs/BOTS.md
     zenith.moveTimeMs = 3000;
     zenith.openingVarietyPlies = 6;

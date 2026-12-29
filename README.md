@@ -88,15 +88,25 @@ shows the review's problems, the engine's line and the PGN. The status bar shows
 running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
 
 - Click or drag to move; right-drag draws arrows. Arrow keys step through the game. While a bot thinks you can
-  pre-move: the move shows in red and is played the moment the bot has moved, if it's legal then (right-click or
-  Escape cancels it; it can be turned off in Settings).
+  pre-move: the move's squares are framed in red (orange in the color-blind themes) and it's played the moment the
+  bot has moved, if it's legal then (right-click or Escape cancels it; it can be turned off in Settings).
+- To guard against slips of the mouse, turn on Confirm moves in Settings: a move then waits on the board until you
+  click its tick (or press Enter), and Escape or a click elsewhere takes it back.
+- Stuck? Press `H` for a hint: first which piece to move, then, if you ask again, where to. Each player gets three a
+  game, and the game is marked as played with hints, in the app and in its PGN.
+- To learn as you play, turn on Tutor mode in Settings: after a clear mistake against a bot (what a game review would
+  call a mistake or a blunder), it shows what the move cost you and what was better, and offers to take it back. Enter
+  takes it back, Escape plays on, and the bot and both clocks wait meanwhile. Games where the tutor spoke up are marked
+  too.
 - Play any of the six bots or a friend, with or without a clock, then review the game: accuracy, mistakes in the
   Problems panel, and the engine's choice for each.
 - The game in progress is saved after every move and comes back when the app reopens. Games save as PGN in the
-  app's data folder and show in the Explorer view; PGN and FEN files can also be opened, dropped on the window or
+  app's data folder and show in the Games view; PGN and FEN files can also be opened, dropped on the window or
   pasted.
-- Themes: GitHub Dark (the default), GitHub Light, VS Code Dark+ and VS Code Light+, with a choice of board colors
-  and an interface size setting. The evaluation bar is off by default so it never spoils a game.
+- Themes: GitHub Dark (the default), GitHub Light, VS Code Dark+ and VS Code Light+, plus GitHub Dark Colorblind and
+  GitHub Light Colorblind, which don't rely on telling red from green. There's a choice of board colors, and Settings
+  says so if a highlight is hard to see on the ones you pick. There's also an interface size setting. The evaluation
+  bar is off by default so it never spoils a game.
 - Five piece sets: Classic (drawn in code), Celtic and Chessnut (SVG), and the DejaVu and Noto chess fonts. You can
   add your own as images, a sprite sheet or a chess font; see [docs/PIECE_SETS.md](docs/PIECE_SETS.md), which also
   lists the bundled sets' authors and licenses.
@@ -110,7 +120,7 @@ compared side by side in a spreadsheet:
 
 | What | Format | Details |
 |---|---|---|
-| Games | PGN | Standard tags, `TimeControl` (`"300+3"`), `Termination` (`"normal"`, `"time forfeit"`), `Date`/`UTCDate`/`UTCTime`; `SetUp`/`FEN` for custom starts; many games in one file |
+| Games | PGN | Standard tags, `TimeControl` (`"300+3"`), `Termination` (`"normal"`, `"time forfeit"`), `Date`/`UTCDate`/`UTCTime`; `SetUp`/`FEN` for custom starts; `WhiteHints`/`BlackHints` when a player used hints and `WhiteTutorTips`/`BlackTutorTips` when the tutor spoke up; many games in one file |
 | Time | PGN comments | `[%clk 0:04:58]` clock after each move and `[%emt 0:00:05]` time spent; both are read back on import, and Lichess-style files with only `[%clk]` get their move times worked out |
 | Analysis | PGN | `[%eval 0.35]` / `[%eval #-3]` from white's side, `$6` `$2` `$4` for ?! ? ??, a comment like "Mistake. Nf3 was best." and the better line as a variation |
 | Positions | FEN, EPD | FEN for any move; EPD sets with `bm`, `am`, `ce`, `dm`, `id`, `c0`, `hmvc`, `fmvn` (for example, just the positions before your mistakes) |

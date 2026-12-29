@@ -65,11 +65,13 @@ std::string serializeSettings(const AppSettings& s) {
     out << "animate = " << b(s.animateMoves) << '\n';
     out << "auto_queen = " << b(s.autoQueen) << '\n';
     out << "premoves = " << b(s.premoves) << '\n';
+    out << "confirm_moves = " << b(s.confirmMoves) << '\n';
     out << "sound = " << b(s.sound) << '\n';
     out << "volume = " << s.volume << '\n';
     out << "eval_bar = " << b(s.showEvalBar) << '\n';
     out << "instant_bots = " << b(s.instantBotMoves) << '\n';
     out << "confirm_resign = " << b(s.confirmResign) << '\n';
+    out << "tutor = " << b(s.tutor) << '\n';
     out << "opponent = " << oneLine(s.opponent) << '\n';
     out << "color = " << s.color << '\n';
     out << "time_control = " << oneLine(s.timeControl) << '\n';
@@ -106,11 +108,13 @@ AppSettings parseSettings(std::string_view text) {
         else if (key == "animate") parseBool(value, s.animateMoves);
         else if (key == "auto_queen") parseBool(value, s.autoQueen);
         else if (key == "premoves") parseBool(value, s.premoves);
+        else if (key == "confirm_moves") parseBool(value, s.confirmMoves);
         else if (key == "sound") parseBool(value, s.sound);
         else if (key == "volume") parseInt(value, s.volume, 0, 100);
         else if (key == "eval_bar") parseBool(value, s.showEvalBar);
         else if (key == "instant_bots") parseBool(value, s.instantBotMoves);
         else if (key == "confirm_resign") parseBool(value, s.confirmResign);
+        else if (key == "tutor") parseBool(value, s.tutor);
         else if (key == "opponent") s.opponent = value;
         else if (key == "color") parseInt(value, s.color, 0, 2);
         else if (key == "time_control") s.timeControl = value;
