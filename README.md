@@ -76,7 +76,7 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
 - Play any of the six bots or a friend, with or without a clock, then review the game: accuracy, mistakes in the
   Problems panel, and the engine's choice for each.
 - The game in progress is saved after every move and comes back when the app reopens. Games save as PGN in the
-  app's data folder and show in the Explorer view; PGN and FEN files can also be opened, dropped on the window or
+  app's data folder and show in the Games view; PGN and FEN files can also be opened, dropped on the window or
   pasted.
 - Themes: GitHub Dark (the default), GitHub Light, VS Code Dark+ and VS Code Light+, plus GitHub Dark Colorblind and
   GitHub Light Colorblind, which don't rely on telling red from green. There's a choice of board colors, and Settings

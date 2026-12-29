@@ -711,12 +711,12 @@ void App::copyPgn() {
     options.tags = currentTags();
     options.timeControl = timeControl_;
     SDL_SetClipboardText(toPgn(game_, options).c_str());
-    notify("Copied the game as PGN", theme().info);
+    notify("Game copied (PGN)", theme().info);
 }
 
 void App::copyFen() {
     SDL_SetClipboardText(viewedBoard().toFen().c_str());
-    notify("Copied the position as FEN", theme().info);
+    notify("Position copied (FEN)", theme().info);
 }
 
 void App::pasteFromClipboard() {
@@ -744,7 +744,7 @@ void App::pasteFromClipboard() {
         }
     } catch (const PgnError&) {
     }
-    notify("The clipboard holds neither a FEN position nor a PGN game", theme().warning);
+    notify("The clipboard has no chess game or position (PGN or FEN)", theme().warning);
 }
 
 // ---------- Analysis ----------
@@ -822,7 +822,7 @@ void App::updateHint() {
     if (info->pv.empty()) {
         if (!info->finished) return;
         stopHint(); // it ran out of time before finding anything, which costs nothing
-        notify("The engine couldn't find a hint for this position", theme().warning);
+        notify("No hint found for this position", theme().warning);
         return;
     }
     // Deep enough to trust, or as deep as it gets in about a second.
@@ -853,9 +853,8 @@ void App::showHintToast() {
         return;
     }
     const char* piece = NAMES[static_cast<int>(board.pieceAt(move.from())->type)];
-    const int left = hints.left();
-    notify(std::string("Hint: look at the ") + piece + " on " + squareToString(move.from()) + ". Press H to see the move. " +
-               (left == 0 ? "No hints" : std::to_string(left) + (left == 1 ? " hint" : " hints")) + " left.",
+    notify(std::string("Hint: look at the ") + piece + " on " + squareToString(move.from()) +
+               ". Press H again for the move.",
            theme().info);
 }
 

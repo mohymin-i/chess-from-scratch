@@ -5,6 +5,8 @@
 #include <cstdio>
 
 #include "app.h"
+#include "type_scale.h"
+#include "wording.h"
 #include "movegen.h"
 #include "pieces.h"
 #include "san.h"
@@ -47,9 +49,9 @@ std::string App::fitText(const std::string& text, float maxWidth) {
 
 void App::drawBoardArea(ImVec2 pos, ImVec2 size) {
     ImDrawList* draw = ImGui::GetWindowDrawList();
-    const float margin = px(16);
-    const float stripH = std::round(px(46));
-    const float evalW = settings_.showEvalBar ? std::round(px(16)) : 0;
+    const float margin = px(10);
+    const float stripH = std::round(px(50));
+    const float evalW = settings_.showEvalBar ? std::round(px(26)) : 0;
     const float evalGap = settings_.showEvalBar ? px(10) : 0;
     const float availW = size.x - 2 * margin - evalW - evalGap;
     const float availH = size.y - 2 * margin - 2 * stripH;
@@ -158,21 +160,21 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
 
     // Coordinates inside the edge squares, in the opposite square color, as most sites draw them.
     if (settings_.showCoordinates) {
-        ImGui::PushFont(nullptr, std::max(9.0f, sq / scale_ * 0.19f));
+        ImGui::PushFont(nullptr, std::max(sq / scale_ * 0.2f, std::min(type::MARK, sq / scale_ * 0.3f)));
         for (int i = 0; i < 8; ++i) {
             const int file = g.flipped ? 7 - i : i;
             const Square fileSq = makeSquare(file, g.flipped ? 7 : 0);
             const char fileChar[2] = {static_cast<char>('a' + file), 0};
             const bool fileLight = (fileOf(fileSq) + rankOf(fileSq)) % 2 == 1;
             const ImVec2 fs = ImGui::CalcTextSize(fileChar);
-            draw->AddText(ImVec2(g.squareX(fileSq) + sq - fs.x - sq * 0.06f, g.y + g.size - fs.y - sq * 0.02f),
+            draw->AddText(ImVec2(g.squareX(fileSq) + sq - fs.x - sq * 0.03f, g.y + g.size - fs.y),
                           toU32(fileLight ? dark : light), fileChar);
 
             const int rank = g.flipped ? i : 7 - i;
             const Square rankSq = makeSquare(g.flipped ? 7 : 0, rank);
             const char rankChar[2] = {static_cast<char>('1' + rank), 0};
             const bool rankLight = (fileOf(rankSq) + rankOf(rankSq)) % 2 == 1;
-            draw->AddText(ImVec2(g.x + sq * 0.06f, g.squareY(rankSq) + sq * 0.03f), toU32(rankLight ? dark : light),
+            draw->AddText(ImVec2(g.x + sq * 0.04f, g.squareY(rankSq) + sq * 0.02f), toU32(rankLight ? dark : light),
                           rankChar);
         }
         ImGui::PopFont();
@@ -529,7 +531,7 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
     draw->AddText(ImVec2(x, cy - lineH + px(1)), toU32(t.text), name.c_str());
     float nameEnd = x + ImGui::CalcTextSize(name.c_str()).x;
     const auto badge = [&](const std::string& text) {
-        ImGui::PushFont(nullptr, 11.0f);
+        ImGui::PushFont(nullptr, type::SMALL);
         const ImVec2 bs = ImGui::CalcTextSize(text.c_str());
         const ImVec2 b0(nameEnd + px(8), cy - lineH + px(1) + (lineH - bs.y) / 2 - px(1));
         draw->AddRect(b0, ImVec2(b0.x + bs.x + px(12), b0.y + bs.y + px(2)), toU32(t.textMuted), px(20), ImDrawFlags_None, 1.0f);
@@ -573,15 +575,18 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
         const int lead = materialBalance(board) * (color == Color::White ? 1 : -1);
         if (lead > 0) {
             const std::string text = "+" + std::to_string(lead);
-            ImGui::PushFont(nullptr, 12.0f);
+            ImGui::PushFont(nullptr, type::SMALL);
             draw->AddText(ImVec2(cx + icon * 0.4f, iy + (icon - ImGui::GetTextLineHeight()) / 2), toU32(t.textMuted),
                           text.c_str());
             ImGui::PopFont();
         } else if (cx == x - icon * 0.15f) {
-            ImGui::PushFont(nullptr, 12.0f);
-            const char* label = side.human() ? (sides_[1 - static_cast<int>(color)].human() ? "Player" : "Human")
-                                             : builtInBots()[side.bot].description.c_str();
-            const std::string shown = fitText(label, width - avatar - px(140));
+            ImGui::PushFont(nullptr, type::SMALL);
+            const std::string label = !side.human()          ? builtInBots()[side.bot].tagline
+                                      : color == Color::White ? "Playing white"
+                                                              : "Playing black";
+            const float right = timeControl_ ? px(120) : toMove ? px(95) : 0; // the clock, or whose turn it is
+            const float room = width - avatar - px(10) - right;
+            const std::string shown = ImGui::CalcTextSize(label.c_str()).x <= room ? label : ""; // whole, or not at all
             draw->AddText(ImVec2(x, iy + (icon - ImGui::GetTextLineHeight()) / 2), toU32(t.textMuted), shown.c_str());
             ImGui::PopFont();
         }
@@ -591,7 +596,7 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
     if (timeControl_) {
         const int ms = clockRemaining(color);
         const std::string text = formatClockTime(ms);
-        ImGui::PushFont(monoFont_, 19.0f);
+        ImGui::PushFont(monoFont_, type::CLOCK);
         const ImVec2 ts = ImGui::CalcTextSize("00:00.0");
         const float boxW = ts.x + px(20);
         const float boxH = ts.y + px(10);
@@ -616,8 +621,12 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
         draw->AddText(ImVec2(c1.x - tw - px(10), cy - ts.y / 2), toU32(fg), text.c_str());
         ImGui::PopFont();
     } else if (toMove) {
-        // Without a clock, a small dot marks whose turn it is.
-        draw->AddCircleFilled(ImVec2(pos.x + width - px(8), cy), px(5), toU32(t.success), 16);
+        // Without a clock, this says whose turn it is.
+        const bool vsBot = !sides_[1 - static_cast<int>(color)].human();
+        const std::string turn = side.human() && vsBot ? "Your turn" : "To move";
+        const ImVec2 ts = ImGui::CalcTextSize(turn.c_str());
+        draw->AddText(ImVec2(pos.x + width - ts.x, cy - ts.y / 2), toU32(t.text), turn.c_str());
+        draw->AddCircleFilled(ImVec2(pos.x + width - ts.x - px(12), cy), px(4), toU32(t.success), 16);
     }
 }
 
@@ -653,8 +662,8 @@ void App::drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size) {
     if (known) {
         char buf[16];
         if (search::isMateScore(score)) std::snprintf(buf, sizeof buf, "M%d", std::abs(search::mateInMoves(score)));
-        else std::snprintf(buf, sizeof buf, "%.1f", std::abs(score) / 100.0);
-        ImGui::PushFont(monoFont_, 9.5f);
+        else std::snprintf(buf, sizeof buf, std::abs(score) < 995 ? "%.1f" : "%.0f", std::abs(score) / 100.0);
+        ImGui::PushFont(monoFont_, type::MARK);
         const ImVec2 ts = ImGui::CalcTextSize(buf);
         const bool whiteAhead = score >= 0;
         // The number sits at the end of the leading side's color.
@@ -665,7 +674,7 @@ void App::drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size) {
     }
     if (ImGui::IsMouseHoveringRect(pos, p1)) {
         if (known) {
-            ImGui::SetTooltip("%s  depth %d", score >= 0 ? "White is better" : "Black is better", info->depth);
+            ImGui::SetTooltip("%s", verdictText(score).c_str());
         } else {
             ImGui::SetTooltip("Analyzing...");
         }
@@ -698,8 +707,8 @@ void App::drawTutorCard(const BoardGeometry& g) {
     const ImVec2 pad(px(16), px(12));
     const float w = std::clamp(g.size - px(16), px(280), px(380)); // it may stick out past a very small board
     const float gap = px(4);
-    const float buttonH = px(28);
-    ImGui::PushFont(nullptr, 16.0f);
+    const float buttonH = px(34);
+    ImGui::PushFont(nullptr, type::HEADING);
     const float headH = ImGui::GetTextLineHeight();
     ImGui::PopFont();
     const float adviceH = ImGui::CalcTextSize(advice.c_str(), nullptr, false, w - 2 * pad.x).y;
@@ -720,7 +729,7 @@ void App::drawTutorCard(const BoardGeometry& g) {
     ImGui::PopStyleVar(3);
     ImGui::PopStyleColor(2);
     ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, gap));
-    ImGui::PushFont(nullptr, 16.0f);
+    ImGui::PushFont(nullptr, type::HEADING);
     ImGui::TextColored(blunder ? t.danger : t.warning, "%s", headline.c_str());
     ImGui::PopFont();
     ImGui::PushTextWrapPos(0);
@@ -783,7 +792,7 @@ void App::drawGameOverCard(const BoardGeometry& g) {
     } else {
         headline = status.result == GameResult::WhiteWins ? "White wins" : "Black wins";
     }
-    ImGui::PushFont(nullptr, 20.0f);
+    ImGui::PushFont(nullptr, type::HEADING);
     ImGui::TextUnformatted(headline.c_str());
     ImGui::PopFont();
     ImGui::SameLine(ImGui::GetContentRegionAvail().x + ImGui::GetCursorPosX() - ImGui::GetFrameHeight() + px(4));
@@ -799,7 +808,7 @@ void App::drawGameOverCard(const BoardGeometry& g) {
         d->AddLine(ImVec2(c.x - k, c.y - k), ImVec2(c.x + k, c.y + k), ImGui::GetColorU32(t.textMuted), px(1.5f));
         d->AddLine(ImVec2(c.x - k, c.y + k), ImVec2(c.x + k, c.y - k), ImGui::GetColorU32(t.textMuted), px(1.5f));
     }
-    ImGui::TextColored(t.textMuted, "%s \xc2\xb7 %s", statusText().c_str(), resultToken(status).c_str());
+    ImGui::TextColored(t.textMuted, "%s", statusText().c_str());
     if (const std::string help = assistanceText(); !help.empty()) {
         ImGui::PushTextWrapPos(0);
         ImGui::TextColored(t.textMuted, "%s", help.c_str());
@@ -808,13 +817,13 @@ void App::drawGameOverCard(const BoardGeometry& g) {
     ImGui::Spacing();
     ImGui::Spacing();
     const float bw = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
-    if (primaryButton("Rematch", ImVec2(bw, px(30)))) rematch();
+    if (primaryButton("Rematch", ImVec2(bw, px(36)))) rematch();
     ImGui::SameLine();
-    if (ImGui::Button("Review", ImVec2(bw, px(30)))) {
+    if (ImGui::Button("Review", ImVec2(bw, px(36)))) {
         gameOverDismissed_ = true;
         startReview();
     }
-    if (ImGui::Button("New game...", ImVec2(-1, px(28)))) {
+    if (ImGui::Button("New game...", ImVec2(-1, px(34)))) {
         gameOverDismissed_ = true;
         view_ = View::Play;
         settings_.showSideBar = true;
