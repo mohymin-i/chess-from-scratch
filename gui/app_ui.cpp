@@ -576,6 +576,9 @@ void App::frame() {
     const float mainW = full.x - activityW - sideW;
     float panelH = settings_.showPanel ? std::round(px(static_cast<float>(settings_.panelHeight))) : 0;
     panelH = std::min(panelH, bodyH * 0.6f);
+    // In a short window the board comes first: the panel gives way, down to its tabs, before the board gets tiny.
+    const float boardNeeds = px(388); // the tab, the breadcrumbs, both players and a small board
+    if (panelH > 0) panelH = std::min(panelH, std::max(px(40), bodyH - boardNeeds));
 
     drawActivityBar(origin, ImVec2(activityW, bodyH));
     if (sideW > 0) drawSideBar(ImVec2(origin.x + activityW, origin.y), ImVec2(sideW, bodyH));
