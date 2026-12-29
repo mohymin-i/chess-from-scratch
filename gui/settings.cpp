@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <sstream>
 
 #include "savegame.h"
@@ -121,6 +122,16 @@ AppSettings parseSettings(std::string_view text) {
         else if (key == "window_height") parseInt(value, s.windowHeight, 480, 10000);
     }
     return s;
+}
+
+WindowSize fitWindow(int width, int height, float scale, WindowSize usable) {
+    const auto scaled = [scale](int points) {
+        return static_cast<int>(std::lround(static_cast<float>(points) * scale));
+    };
+    WindowSize size{scaled(width), scaled(height)};
+    if (usable.width > 0) size.width = std::min(size.width, usable.width);
+    if (usable.height > 0) size.height = std::min(size.height, std::max(1, usable.height - scaled(TITLE_BAR_HEIGHT)));
+    return size;
 }
 
 std::filesystem::path settingsPath() {

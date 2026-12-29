@@ -8,6 +8,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON) # lets VS Code IntelliSense see the real compiler flags
 
 option(CHESS_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+# For a self-contained app (the release packages): download SDL3 and SDL3_image and link them in statically.
+option(CHESS_BUNDLE_SDL "Build SDL3 and SDL3_image from source and link them into the app" OFF)
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     add_compile_options(-Wall -Wextra -Wpedantic)
@@ -15,12 +17,24 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
         add_link_options(-fsanitize=address,undefined)
     endif()
+elseif (MSVC)
+    # /utf-8: the sources are UTF-8, which Visual Studio otherwise only assumes for files with a byte order mark.
+    add_compile_options(/W3 /utf-8)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS) # getenv and other standard functions it calls deprecated
+    if (CHESS_SANITIZE)
+        message(FATAL_ERROR "CHESS_SANITIZE needs GCC or Clang")
+    endif()
+    # A self-contained app has the C++ runtime linked in too, so it doesn't need Microsoft's redistributable.
+    if (CHESS_BUNDLE_SDL)
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
 endif()
 
 # Game logic lives in a library so anything built later and the tests share exactly the same code.
 add_library(chess_core
         src/board.cpp
         src/fen.cpp
+        src/paths.cpp
         src/move.cpp
         src/movegen.cpp
         src/game.cpp
@@ -108,8 +122,6 @@ target_sources(chess_tests PRIVATE tests/gui_logic_tests.cpp tests/piece_set_tes
 target_compile_definitions(chess_tests PRIVATE CHESS_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
 
 option(CHESS_GUI "Build the graphical app if SDL3 is available" ON)
-# For a self-contained app (the release packages): download SDL3 and SDL3_image and link them in statically.
-option(CHESS_BUNDLE_SDL "Build SDL3 and SDL3_image from source and link them into the app" OFF)
 if (CHESS_GUI)
     include(FetchContent)
     if (CHESS_BUNDLE_SDL)
@@ -135,7 +147,8 @@ if (CHESS_GUI)
         # Third-party code: don't hold it to this project's warning flags.
         target_compile_options(imgui PRIVATE -w)
 
-        add_executable(chess_gui MACOSX_BUNDLE
+        # WIN32 and MACOSX_BUNDLE: a windowed app rather than a console program. Each only matters on its own system.
+        add_executable(chess_gui WIN32 MACOSX_BUNDLE
                 gui/main.cpp
                 gui/app.cpp
                 gui/app_ui.cpp
@@ -162,6 +175,9 @@ if (CHESS_GUI)
                 MACOSX_BUNDLE_COPYRIGHT "Copyright (c) 2026 Mohymin Islam. MIT License.")
         target_compile_definitions(chess_gui PRIVATE CHESS_VERSION="${PROJECT_VERSION}")
         target_link_libraries(chess_gui PRIVATE chess_ui imgui)
+        if (MINGW AND CHESS_BUNDLE_SDL)
+            target_link_options(chess_gui PRIVATE -static) # the C++ runtime too, as with Visual Studio above
+        endif()
         # SDL3_image reads piece sets made of image files (SVG, PNG and more). Without it the app still builds, with
         # the built-in and font piece sets only.
         if (SDL3_image_FOUND)
@@ -193,7 +209,7 @@ if (CHESS_GUI)
 
         # `cpack` (roadmap #54): the app, its piece sets and the licenses of everything in it, as the "app" install
         # component (libwebp has install rules of its own, which the packages leave out). cpack makes a disk image on
-        # macOS and a .tar.gz on Linux; see "Releases" in the README.
+        # macOS, a .zip on Windows and a .tar.gz on Linux; see "Releases" in the README.
         if (APPLE)
             install(TARGETS chess_gui BUNDLE DESTINATION . COMPONENT app) # the piece sets are inside the bundle
         else()
@@ -216,7 +232,11 @@ if (CHESS_GUI)
             set(CPACK_GENERATOR DragNDrop)
             set(CPACK_PACKAGE_FILE_NAME "chess-from-scratch-${PROJECT_VERSION}-macos")
         else()
-            set(CPACK_GENERATOR TGZ)
+            if (WIN32)
+                set(CPACK_GENERATOR ZIP)
+            else()
+                set(CPACK_GENERATOR TGZ)
+            endif()
             string(TOLOWER "chess-from-scratch-${PROJECT_VERSION}-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}"
                     CPACK_PACKAGE_FILE_NAME)
         endif()

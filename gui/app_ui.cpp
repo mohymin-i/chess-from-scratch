@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "app.h"
+#include "paths.h"
 #include "pieces.h"
 #include "san.h"
 #include "savegame.h"
@@ -763,7 +764,7 @@ void App::drawExplorerView() {
         std::error_code ec;
         if (!dir.empty() && std::filesystem::is_directory(dir, ec)) {
             for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-                const std::string ext = entry.path().extension().string();
+                const std::string ext = pathToUtf8(entry.path().extension());
                 if (entry.is_regular_file() && (ext == ".pgn" || ext == ".fen")) explorerFiles_.push_back(entry.path());
             }
         }
@@ -776,7 +777,7 @@ void App::drawExplorerView() {
         ImGui::TextUnformatted(gameTitle().c_str());
         ImGui::TextColored(t.textMuted, "%s \xc2\xb7 %d moves", statusText().c_str(),
                            static_cast<int>((game_.moves().size() + 1) / 2));
-        if (!openFile_.empty()) ImGui::TextColored(t.textMuted, "%s", openFile_.filename().string().c_str());
+        if (!openFile_.empty()) ImGui::TextColored(t.textMuted, "%s", pathToUtf8(openFile_.filename()).c_str());
         ImGui::Unindent(px(8));
         ImGui::Spacing();
     }
@@ -789,16 +790,16 @@ void App::drawExplorerView() {
         }
         for (const auto& path : explorerFiles_) {
             const bool current = path == openFile_;
-            ImGui::PushID(path.string().c_str());
+            ImGui::PushID(pathToUtf8(path).c_str());
             const ImVec2 p = ImGui::GetCursorScreenPos();
             if (ImGui::Selectable("##file", current, 0, ImVec2(0, ImGui::GetTextLineHeight() + px(4)))) openPath(path);
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", path.string().c_str());
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", pathToUtf8(path).c_str());
             ImDrawList* d = ImGui::GetWindowDrawList();
             const float h = ImGui::GetTextLineHeight() + px(4);
             // A small file glyph, then the name without its extension.
             d->AddRect(ImVec2(p.x + px(6), p.y + h * 0.18f), ImVec2(p.x + px(16), p.y + h * 0.82f),
                        toU32(t.accent), px(1.5f), 0, px(1.4f));
-            d->AddText(ImVec2(p.x + px(24), p.y + px(2)), toU32(t.text), path.stem().string().c_str());
+            d->AddText(ImVec2(p.x + px(24), p.y + px(2)), toU32(t.text), pathToUtf8(path.stem()).c_str());
             ImGui::PopID();
         }
         ImGui::Spacing();
@@ -1146,7 +1147,7 @@ void App::drawSettingsView() {
     }
     if (sectionHeader("FILES", false)) {
         ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(t.textMuted, "Games are saved in %s", gamesFolder().string().c_str());
+        ImGui::TextColored(t.textMuted, "Games are saved in %s", pathToUtf8(gamesFolder()).c_str());
         ImGui::TextColored(t.textMuted, "The game in progress is saved after every move and restored at launch.");
         ImGui::PopTextWrapPos();
         ImGui::Spacing();
@@ -1583,9 +1584,12 @@ void App::drawStatusBar(ImVec2 pos, ImVec2 size) {
 void App::showFolder(const std::filesystem::path& folder) {
     std::error_code ec;
     std::filesystem::create_directories(folder, ec);
+#ifdef _WIN32
+    SDL_OpenURL(pathToUtf8(folder).c_str()); // Windows opens folders by their plain path
+#else
     // A file URL, with everything but unreserved characters and slashes percent-encoded ("Application Support").
     std::string url = "file://";
-    for (const unsigned char c : folder.generic_string()) {
+    for (const unsigned char c : pathToUtf8(folder)) {
         if (std::isalnum(c) || c == '/' || c == '-' || c == '_' || c == '.' || c == '~') {
             url += static_cast<char>(c);
         } else {
@@ -1596,6 +1600,7 @@ void App::showFolder(const std::filesystem::path& folder) {
         }
     }
     SDL_OpenURL(url.c_str());
+#endif
 }
 
 void App::drawPieceSetPicker() {

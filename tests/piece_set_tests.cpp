@@ -1,9 +1,11 @@
 // Piece sets: reading manifests, finding sets, and the messages for broken ones. No window needed.
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <random>
 
+#include "paths.h"
 #include "piece_set.h"
 #include "test_framework.h"
 
@@ -226,6 +228,24 @@ TEST(pieces_finding_sets) {
     CHECK_EQ(sets[2].id, std::string("zeta"));
     CHECK_EQ(sets[3].id, std::string("mine"));
     CHECK(!sets[3].bundled);
+}
+
+TEST(pieces_folder_and_file_names_in_any_script) {
+    TempDir user;
+    const std::string name = "\xe5\xaf\xbe\xe5\xb1\x80"; // 対局
+    const fs::path folder = user.path() / pathFromUtf8(name);
+    writeImageSet(folder, ".png");
+    write(folder / pathFromUtf8(name + ".png"), "x");
+    write(folder / "pieces.ini", "file.wK = " + name + ".png\n");
+    const std::vector<PieceSet> sets = findPieceSets({}, {user.path()});
+    CHECK_EQ(sets.size(), std::size_t{2});
+    CHECK(sets[1].usable());
+    CHECK_EQ(sets[1].id, name);
+    CHECK_EQ(pathToUtf8(sets[1].files[0].filename()), name + ".png");
+
+    // A manifest saved in another encoding is reported, not a crash.
+    write(folder / "pieces.ini", "file.wK = caf\xe9.png\n");
+    CHECK(!loadPieceSet(folder, false).usable());
 }
 
 TEST(pieces_bundled_sets_are_complete) {

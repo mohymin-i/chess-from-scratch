@@ -238,6 +238,7 @@ private:
     SDL_Window* window_;
     AppSettings settings_;
     float displayScale_ = 1;
+    WindowSize openedSize_; // the window's size at launch
     float scale_ = 1; // displayScale_ * settings_.uiScale
     bool styleDirty_ = true;
     bool quit_ = false;

@@ -7,6 +7,7 @@
 #include <optional>
 #include <system_error>
 
+#include "paths.h"
 #include "savegame.h"
 
 namespace fs = std::filesystem;
@@ -171,7 +172,7 @@ bool isPieceImageExtension(const std::string& extension) {
 PieceSet loadPieceSet(const fs::path& folder, bool bundled) {
     PieceSet set;
     set.folder = folder;
-    set.id = folder.filename().string();
+    set.id = pathToUtf8(folder.filename());
     set.name = set.id;
     set.bundled = bundled;
     set.kind = PieceSetKind::Images;
@@ -229,8 +230,8 @@ PieceSet loadPieceSet(const fs::path& folder, bool bundled) {
 
     const auto checkFile = [&](const std::string& name) -> fs::path {
         // Only plain file names: a set can't point outside its own folder.
-        const fs::path p(name);
-        if (name.empty() || p.has_parent_path() || p.is_absolute() || name == "." || name == "..") {
+        const fs::path p = pathFromUtf8(name);
+        if (p.empty() || p.has_parent_path() || p.is_absolute() || name == "." || name == "..") {
             set.problems.push_back("\"" + name + "\" should be a file name in the set's folder");
             return {};
         }
@@ -250,7 +251,7 @@ PieceSet loadPieceSet(const fs::path& folder, bool bundled) {
                 const std::string code = pieceCode(pieceFromSetIndex(i));
                 if (auto v = take("file." + lower(code))) {
                     const fs::path p = checkFile(*v);
-                    if (!p.empty() && !isPieceImageExtension(p.extension().string())) {
+                    if (!p.empty() && !isPieceImageExtension(pathToUtf8(p.extension()))) {
                         set.problems.push_back(*v + " isn't a supported image (svg, png, webp, jpg or bmp)");
                     }
                     set.files[i] = p;
@@ -269,7 +270,7 @@ PieceSet loadPieceSet(const fs::path& folder, bool bundled) {
         case PieceSetKind::Sprite: {
             if (auto v = take("file")) {
                 set.file = checkFile(*v);
-                if (!set.file.empty() && !isPieceImageExtension(set.file.extension().string())) {
+                if (!set.file.empty() && !isPieceImageExtension(pathToUtf8(set.file.extension()))) {
                     set.problems.push_back(*v + " isn't a supported image (svg, png, webp, jpg or bmp)");
                 }
             } else {
@@ -303,7 +304,7 @@ PieceSet loadPieceSet(const fs::path& folder, bool bundled) {
         case PieceSetKind::Font: {
             if (auto v = take("file")) {
                 set.file = checkFile(*v);
-                const std::string ext = lower(set.file.extension().string());
+                const std::string ext = lower(pathToUtf8(set.file.extension()));
                 if (!set.file.empty() && ext != ".ttf" && ext != ".otf") {
                     set.problems.push_back(*v + " isn't a TrueType or OpenType font (.ttf or .otf)");
                 }
@@ -352,7 +353,7 @@ std::vector<PieceSet> findPieceSets(const std::vector<fs::path>& bundledFolders,
         std::vector<PieceSet> found;
         for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
             if (!it->is_directory(ec)) continue;
-            const std::string id = it->path().filename().string();
+            const std::string id = pathToUtf8(it->path().filename());
             if (id.empty() || id.front() == '.') continue;
             if (std::any_of(sets.begin(), sets.end(), [&](const PieceSet& s) { return s.id == id; })) continue;
             found.push_back(loadPieceSet(it->path(), bundled));

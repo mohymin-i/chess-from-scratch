@@ -85,12 +85,20 @@ void pushScriptedDrags(const App& app, SDL_Window* window, const std::vector<Scr
     }
 }
 
+// Says why the app can't start, in a message box as well: a Windows app has no console to print to.
+void reportStartupFailure(const char* what) {
+    const std::string message = std::string(what) + ": " + SDL_GetError();
+    std::fprintf(stderr, "%s\n", message.c_str());
+    if (std::getenv("CHESS_GUI_SCREENSHOT")) return; // scripted: nobody is there to close the box
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Chess from Scratch", message.c_str(), nullptr);
+}
+
 } // namespace
 
 int main(int, char**) {
     SDL_SetAppMetadata("Chess from Scratch", "1.0", "io.github.mohymin-i.chess-from-scratch");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
-        std::fprintf(stderr, "Couldn't start SDL: %s\n", SDL_GetError());
+        reportStartupFailure("Couldn't start SDL");
         return 1;
     }
 
@@ -99,23 +107,42 @@ int main(int, char**) {
         if (const std::optional<std::string> text = readWholeFile(path)) settings = parseSettings(*text);
     }
 
+    // SDL window coordinates are already in points on macOS; elsewhere the content scale says how big a point is.
+#ifdef __APPLE__
+    const float uiScale = 1.0f;
+#else
+    const float displayScale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+    const float uiScale = displayScale > 0 ? displayScale : 1.0f;
+#endif
+    SDL_Rect usable{};
+    if (!SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable)) usable = {};
+    const WindowSize size = fitWindow(settings.windowWidth, settings.windowHeight, uiScale, {usable.w, usable.h});
+    const WindowSize smallest = fitWindow(760, 560, uiScale, {usable.w, usable.h});
+
     const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    SDL_Window* window = SDL_CreateWindow("Chess from Scratch", settings.windowWidth, settings.windowHeight, flags);
+    SDL_Window* window = SDL_CreateWindow("Chess from Scratch", size.width, size.height, flags);
     if (!window) {
-        std::fprintf(stderr, "Couldn't open a window: %s\n", SDL_GetError());
+        reportStartupFailure("Couldn't open a window");
         SDL_Quit();
         return 1;
     }
-    SDL_SetWindowMinimumSize(window, 760, 560);
+    SDL_SetWindowMinimumSize(window, smallest.width, smallest.height);
     SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
     if (!renderer) {
-        std::fprintf(stderr, "Couldn't create a renderer: %s\n", SDL_GetError());
+        reportStartupFailure("Couldn't create a renderer");
         SDL_DestroyWindow(window);
         SDL_Quit();
         return 1;
     }
     SDL_SetRenderVSync(renderer, 1);
-    SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    if (usable.w > 0 && usable.h > 0) {
+        // In the middle of the usable area. The position is the contents' corner, so the title bar goes above it.
+        const int titleBar = static_cast<int>(TITLE_BAR_HEIGHT * uiScale);
+        SDL_SetWindowPosition(window, usable.x + (usable.w - size.width) / 2,
+                              usable.y + titleBar + std::max(0, usable.h - titleBar - size.height) / 2);
+    } else {
+        SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
     SDL_ShowWindow(window);
 
     IMGUI_CHECKVERSION();
@@ -126,13 +153,6 @@ int main(int, char**) {
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer3_Init(renderer);
 
-    // SDL window coordinates are already in points on macOS; elsewhere the content scale says how big a point is.
-#ifdef __APPLE__
-    const float uiScale = 1.0f;
-#else
-    const float displayScale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
-    const float uiScale = displayScale > 0 ? displayScale : 1.0f;
-#endif
     // For development and documentation screenshots:
     //   CHESS_GUI_SCREENSHOT=file.bmp   save the window to the file after CHESS_GUI_FRAMES frames (default 45), then quit
     //   CHESS_GUI_COMMAND="name;name"  run command-palette commands at startup, e.g. "Game: Review Game"

@@ -4,10 +4,12 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <ctime>
 #include <random>
 
 #include "movegen.h"
+#include "paths.h"
 #include "san.h"
 #include "savegame.h"
 
@@ -64,6 +66,7 @@ std::string trimmed(std::string_view s) {
 App::App(SDL_Window* window, AppSettings settings, float displayScale)
     : window_(window), settings_(std::move(settings)), displayScale_(displayScale) {
     scale_ = displayScale_ * settings_.uiScale;
+    SDL_GetWindowSize(window_, &openedSize_.width, &openedSize_.height);
     newGameOpponent_ = 0;
     for (int i = 0; i < static_cast<int>(builtInBots().size()); ++i) {
         if (builtInBots()[i].name == settings_.opponent) newGameOpponent_ = i + 1;
@@ -94,9 +97,11 @@ void App::shutdown() {
     int w = 0;
     int h = 0;
     SDL_GetWindowSize(window_, &w, &h);
-    if (!(SDL_GetWindowFlags(window_) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)) && w > 0 && h > 0) {
-        settings_.windowWidth = w;
-        settings_.windowHeight = h;
+    // Only a size the player chose: a window made smaller to fit this display opens at full size on a bigger one.
+    const bool resized = WindowSize{w, h} != openedSize_;
+    if (!(SDL_GetWindowFlags(window_) & (SDL_WINDOW_MAXIMIZED | SDL_WINDOW_FULLSCREEN)) && resized && w > 0 && h > 0) {
+        settings_.windowWidth = static_cast<int>(std::lround(static_cast<float>(w) / displayScale_));
+        settings_.windowHeight = static_cast<int>(std::lround(static_cast<float>(h) / displayScale_));
     }
     saveSettings();
     autosave();
@@ -315,9 +320,9 @@ void App::playMove(Move move, std::optional<int> thinkMs, bool animate) {
 
 void App::scanPieceSets() {
     std::vector<std::filesystem::path> bundled;
-    if (const char* base = SDL_GetBasePath()) bundled.push_back(std::filesystem::path(base) / "assets" / "pieces");
+    if (const char* base = SDL_GetBasePath()) bundled.push_back(pathFromUtf8(base) / "assets" / "pieces");
 #ifdef CHESS_SOURCE_ASSETS
-    bundled.push_back(std::filesystem::path(CHESS_SOURCE_ASSETS) / "pieces"); // running from the build folder
+    bundled.push_back(pathFromUtf8(CHESS_SOURCE_ASSETS) / "pieces"); // running from the build folder
 #endif
     const std::string current = pieceSets_.empty() ? std::string("builtin") : pieceSet().id;
     pieceSets_ = findPieceSets(bundled, {userPieceSetFolder()});
@@ -547,7 +552,7 @@ void App::savePath(const std::filesystem::path& path) {
     std::string error;
     if (saveGame(game_, currentTags(), path, &error)) {
         openFile_ = path;
-        notify("Saved " + path.filename().string(), theme().success);
+        notify("Saved " + pathToUtf8(path.filename()), theme().success);
         explorerScanned_ = {};
     } else {
         notify("Couldn't save: " + error, theme().danger);
@@ -564,19 +569,19 @@ void App::saveToGamesFolder() {
         saveFileDialog();
         return;
     }
-    savePath(dir / safeFileName(fileTimestamp() + " " + gameTitle() + ".pgn"));
+    savePath(dir / pathFromUtf8(safeFileName(fileTimestamp() + " " + gameTitle() + ".pgn")));
 }
 
 void App::openPath(const std::filesystem::path& path) {
     const std::optional<std::string> text = readWholeFile(path);
     if (!text) {
-        notify("Couldn't read " + path.filename().string(), theme().danger);
+        notify("Couldn't read " + pathToUtf8(path.filename()), theme().danger);
         return;
     }
     // A FEN file holds one position.
     if (path.extension() == ".fen") {
         try {
-            loadGame(Game(Board::fromFen(trimmed(*text))), {}, path.filename().string());
+            loadGame(Game(Board::fromFen(trimmed(*text))), {}, pathToUtf8(path.filename()));
             openFile_.clear();
         } catch (const std::exception& e) {
             notify(std::string("Not a valid position: ") + e.what(), theme().danger);
@@ -586,10 +591,10 @@ void App::openPath(const std::filesystem::path& path) {
     try {
         const std::vector<PgnGame> games = parsePgn(*text);
         if (games.empty()) {
-            notify(path.filename().string() + " has no games in it", theme().warning);
+            notify(pathToUtf8(path.filename()) + " has no games in it", theme().warning);
             return;
         }
-        loadGame(games[0].game, games[0].tags, path.filename().string());
+        loadGame(games[0].game, games[0].tags, pathToUtf8(path.filename()));
         openFile_ = path;
         if (games.size() > 1) {
             notify("The file has " + std::to_string(games.size()) + " games; showing the first", theme().info);
@@ -604,7 +609,7 @@ void SDLCALL onOpenDialog(void* userdata, const char* const* files, int) {
     auto* slot = static_cast<std::pair<std::mutex*, std::optional<std::filesystem::path>*>*>(userdata);
     if (files && files[0]) {
         std::lock_guard lock(*slot->first);
-        *slot->second = std::filesystem::path(files[0]);
+        *slot->second = pathFromUtf8(files[0]);
     }
     delete slot;
 }
@@ -613,7 +618,7 @@ void SDLCALL onOpenDialog(void* userdata, const char* const* files, int) {
 void App::openFileDialog() {
     static const SDL_DialogFileFilter filters[] = {{"Chess games and positions", "pgn;fen"}, {"All files", "*"}};
     auto* slot = new std::pair<std::mutex*, std::optional<std::filesystem::path>*>(&dialogMutex_, &dialogOpen_);
-    const std::string where = gamesFolder().string();
+    const std::string where = pathToUtf8(gamesFolder());
     SDL_ShowOpenFileDialog(onOpenDialog, slot, window_, filters, 2, where.empty() ? nullptr : where.c_str(), false);
 }
 
@@ -623,7 +628,7 @@ void App::saveFileDialog() {
     const std::filesystem::path dir = gamesFolder();
     std::error_code ec;
     if (!dir.empty()) std::filesystem::create_directories(dir, ec);
-    const std::string where = dir.empty() ? "" : (dir / safeFileName(gameTitle() + ".pgn")).string();
+    const std::string where = dir.empty() ? "" : pathToUtf8(dir / pathFromUtf8(safeFileName(gameTitle() + ".pgn")));
     SDL_ShowSaveFileDialog(onOpenDialog, slot, window_, filters, 1, where.empty() ? nullptr : where.c_str());
 }
 
@@ -729,5 +734,5 @@ int App::idleWaitMs() const {
 }
 
 void App::handleEvent(const SDL_Event& event) {
-    if (event.type == SDL_EVENT_DROP_FILE && event.drop.data) openPath(std::filesystem::path(event.drop.data));
+    if (event.type == SDL_EVENT_DROP_FILE && event.drop.data) openPath(pathFromUtf8(event.drop.data));
 }

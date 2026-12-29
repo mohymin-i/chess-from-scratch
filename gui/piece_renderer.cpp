@@ -12,6 +12,7 @@
 
 #include "font_check.h"
 #include "imgui_internal.h" // ImTextCharFromUtf8
+#include "paths.h"
 #include "pieces.h"
 #include "savegame.h"
 
@@ -21,7 +22,7 @@ constexpr float FONT_REFERENCE_SIZE = 64.0f;
 constexpr long UNUSED_FRAMES = 600; // a size not drawn for this long (about 10 s at 60 fps) is freed
 
 std::string lowerExtension(const std::filesystem::path& p) {
-    std::string e = p.extension().string();
+    std::string e = pathToUtf8(p.extension());
     for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return e;
 }
@@ -81,7 +82,7 @@ const std::vector<std::string>& PieceRenderer::prepare(const PieceSet& set) { re
 const std::vector<std::string>& PieceRenderer::warnings(const PieceSet& set) { return load(set).warnings; }
 
 PieceRenderer::Loaded& PieceRenderer::load(const PieceSet& set) {
-    const std::string key = set.kind == PieceSetKind::BuiltIn ? std::string("builtin") : set.folder.string();
+    const std::string key = set.kind == PieceSetKind::BuiltIn ? std::string("builtin") : pathToUtf8(set.folder);
     if (const auto it = sets_.find(key); it != sets_.end()) return it->second;
     Loaded& loaded = sets_[key];
     loaded.kind = set.kind;
@@ -133,7 +134,7 @@ void PieceRenderer::loadImages(const PieceSet& set, Loaded& loaded) {
 #ifdef CHESS_HAS_SDL_IMAGE
     for (int i = 0; i < 12; ++i) {
         const std::filesystem::path& path = set.files[i];
-        const std::string name = path.filename().string();
+        const std::string name = pathToUtf8(path.filename());
         const std::optional<std::string> bytes = readWholeFile(path);
         if (!bytes) {
             loaded.problems.push_back("Couldn't read " + name);
@@ -172,7 +173,7 @@ void PieceRenderer::loadImages(const PieceSet& set, Loaded& loaded) {
 
 void PieceRenderer::loadSprite(const PieceSet& set, Loaded& loaded) {
 #ifdef CHESS_HAS_SDL_IMAGE
-    const std::string name = set.file.filename().string();
+    const std::string name = pathToUtf8(set.file.filename());
     SDL_Surface* sheet = nullptr;
     if (lowerExtension(set.file) == ".svg") {
         // A vector sheet is rasterized once, big enough for any board.
@@ -181,7 +182,7 @@ void PieceRenderer::loadSprite(const PieceSet& set, Loaded& loaded) {
         sheet = io ? IMG_LoadSizedSVG_IO(io, 6 * 256, 0) : nullptr;
         if (io) SDL_CloseIO(io);
     } else {
-        sheet = IMG_Load(set.file.string().c_str());
+        sheet = IMG_Load(pathToUtf8(set.file).c_str());
     }
     if (!sheet) {
         loaded.problems.push_back(name + " isn't an image this app can read");
@@ -224,7 +225,7 @@ void PieceRenderer::loadSprite(const PieceSet& set, Loaded& loaded) {
 }
 
 void PieceRenderer::loadFont(const PieceSet& set, Loaded& loaded) {
-    const std::string name = set.file.filename().string();
+    const std::string name = pathToUtf8(set.file.filename());
     const std::optional<std::string> bytes = readWholeFile(set.file);
     if (!bytes) {
         loaded.problems.push_back("Couldn't read " + name);
@@ -249,7 +250,7 @@ void PieceRenderer::loadFont(const PieceSet& set, Loaded& loaded) {
         loaded.problems.push_back(name + " has no character for " + list);
         return;
     }
-    if (const auto it = fonts_.find(set.file.string()); it != fonts_.end()) {
+    if (const auto it = fonts_.find(pathToUtf8(set.file)); it != fonts_.end()) {
         loaded.font = it->second;
         return;
     }
@@ -260,7 +261,7 @@ void PieceRenderer::loadFont(const PieceSet& set, Loaded& loaded) {
     std::snprintf(config.Name, sizeof config.Name, "%s", set.name.c_str());
     loaded.font = ImGui::GetIO().Fonts->AddFontFromMemoryTTF(copy, static_cast<int>(bytes->size()), 0.0f, &config);
     if (!loaded.font) loaded.problems.push_back("Couldn't load " + name);
-    else fonts_[set.file.string()] = loaded.font;
+    else fonts_[pathToUtf8(set.file)] = loaded.font;
 }
 
 void PieceRenderer::measureFont(const PieceSet& set, Loaded& loaded) {

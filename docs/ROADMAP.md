@@ -16,10 +16,10 @@ _The planned pull requests for this project, in the order they should land. Writ
 - **Milestone 5:** #41-#49: evaluation v1 and v2, search with move ordering, a transposition table, pruning and
   reductions, background thinking, six bots (see [BOTS.md](BOTS.md)), and the testing harness (`chess_bench` for
   speed and a bench signature, `chess_ratings` for matches with error margins). #51 except the hint button.
-- **Tooling:** CI on macOS and Linux (#5); property tests that feed damaged FEN and PGN to the parsers (#52 without
+- **Tooling:** CI on macOS, Linux and Windows (#5); property tests that feed damaged FEN and PGN to the parsers (#52 without
   libFuzzer); benchmarks with performance floors (#53 without a coverage report); packaging and releases (#54: a
-  universal macOS disk image and a Linux `.tar.gz` with SDL linked in, drafted as a GitHub release when a version tag
-  is pushed; the Mac app is signed ad hoc, not notarized).
+  universal macOS disk image, a Windows `.zip` and a Linux `.tar.gz` with SDL linked in, drafted as a GitHub release
+  when a version tag is pushed; the Mac app is signed ad hoc, not notarized, and the Windows one isn't signed).
 - **Milestone 6:** #55-#57 (review, accuracy, human-like weak bots, practice positions), #59 (autosave), #60
   (measured bot ratings) and part of #61 (pre-moves, takebacks, choosing your color, arrows and circles).
 - **Not started:** #33 and #34 (piece-set creator, font export), #36-#38 (theme files, image boards, theme editor),

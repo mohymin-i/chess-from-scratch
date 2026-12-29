@@ -1,4 +1,5 @@
 // Extreme and unusual situations that cut across modules.
+#include <algorithm>
 #include <climits>
 #include <string>
 

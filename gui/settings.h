@@ -41,7 +41,7 @@ struct AppSettings {
     bool showPanel = true;
     int sideBarWidth = 300;
     int panelHeight = 190;
-    int windowWidth = 1440;
+    int windowWidth = 1440; // at 100% display scale; see fitWindow
     int windowHeight = 900;
 
     bool operator==(const AppSettings&) const = default;
@@ -49,6 +49,20 @@ struct AppSettings {
 
 std::string serializeSettings(const AppSettings& settings);
 AppSettings parseSettings(std::string_view text);
+
+struct WindowSize {
+    int width = 0;
+    int height = 0;
+    bool operator==(const WindowSize&) const = default;
+};
+
+// The room to leave above a window for its title bar, at 100% display scale.
+constexpr int TITLE_BAR_HEIGHT = 32;
+
+// How big to open a window of width x height (at 100%) on a display with the given scale (2 for 200%): scaled up so
+// its contents fit as they would at 100%, but no bigger than fits `usable`, the display without its taskbar or dock,
+// under a title bar. A zero in `usable` means that side isn't known, so it isn't limited.
+WindowSize fitWindow(int width, int height, float scale, WindowSize usable);
 
 // settings.ini in appDataDirectory(); empty if there's no home folder.
 std::filesystem::path settingsPath();

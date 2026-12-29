@@ -1,7 +1,8 @@
 name: Release
 
-# Builds the app as a self-contained package for macOS (a disk image with a universal app) and Linux (a .tar.gz).
-# Pushing a tag like v0.1.0 also creates a draft GitHub release with both attached, to check and publish by hand.
+# Builds the app as a self-contained package for macOS (a disk image with a universal app), Windows (a .zip) and Linux
+# (a .tar.gz). Pushing a tag like v0.1.0 also creates a draft GitHub release with all of them attached, to check and
+# publish by hand.
 # Pull requests that change the build only build the packages, so a packaging break shows up before a release; the
 # packages are kept as the run's artifacts for a week.
 on:
@@ -32,6 +33,12 @@ jobs:
           - name: Linux
             os: ubuntu-24.04
             script: scripts/package-linux.sh
+          - name: Windows
+            os: windows-latest
+            script: scripts/package-windows.sh
+    defaults:
+      run:
+        shell: bash
     steps:
       - uses: actions/checkout@v4
 

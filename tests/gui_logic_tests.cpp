@@ -555,3 +555,16 @@ TEST(gui_hold_to_confirm_forgets_a_press_while_off_screen) {
     CHECK(!hold.update(true, 21.0));
     CHECK(hold.fill(21.0) < 0.1f);
 }
+
+TEST(gui_window_fits_the_display) {
+    // At 100% on a big screen: as saved.
+    CHECK(fitWindow(1440, 900, 1.0f, {1920, 1032}) == (WindowSize{1440, 900}));
+    // Scaled with the display, so there's as much room for the board as at 100%.
+    CHECK(fitWindow(1440, 900, 2.0f, {3840, 2064}) == (WindowSize{2880, 1800}));
+    CHECK(fitWindow(1440, 900, 1.25f, {2560, 1380}) == (WindowSize{1800, 1125}));
+    // Never bigger than fits, with the title bar (32 at 100%) still on the screen.
+    CHECK(fitWindow(1440, 900, 1.0f, {1366, 728}) == (WindowSize{1366, 696}));
+    CHECK(fitWindow(1440, 900, 2.0f, {1920, 984}) == (WindowSize{1920, 920}));
+    // A display that doesn't say how big it is doesn't limit anything.
+    CHECK(fitWindow(760, 560, 1.5f, {0, 0}) == (WindowSize{1140, 840}));
+}

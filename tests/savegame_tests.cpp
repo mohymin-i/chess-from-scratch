@@ -3,6 +3,7 @@
 #include <random>
 #include <string>
 
+#include "paths.h"
 #include "savegame.h"
 #include "test_framework.h"
 
@@ -35,7 +36,22 @@ int filesIn(const fs::path& dir) {
     return n;
 }
 
-#if !defined(_WIN32)
+#if defined(_WIN32)
+// Sets %APPDATA% for the rest of the scope, then puts the old value back. An empty value removes the variable.
+class AppDataOverride {
+public:
+    explicit AppDataOverride(const wchar_t* value) {
+        if (const wchar_t* old = _wgetenv(L"APPDATA")) old_ = old;
+        _wputenv_s(L"APPDATA", value);
+    }
+    ~AppDataOverride() { _wputenv_s(L"APPDATA", old_.c_str()); }
+    AppDataOverride(const AppDataOverride&) = delete;
+    AppDataOverride& operator=(const AppDataOverride&) = delete;
+
+private:
+    std::wstring old_;
+};
+#else
 // Sets an environment variable for the rest of the scope, then puts the old value back.
 class EnvOverride {
 public:
@@ -143,7 +159,59 @@ TEST(savegame_failures_are_reported_not_thrown) {
     }
 }
 
-#if !defined(_WIN32)
+// Names in scripts the system's legacy code page may not have. Windows' own path conversions garble these or throw.
+TEST(savegame_file_names_in_any_script) {
+    const std::string name = "\xe5\xaf\xbe\xe5\xb1\x80 \xe2\x99\x9e"; // 対局 ♞
+    CHECK_EQ(pathToUtf8(pathFromUtf8(name + ".pgn")), name + ".pgn");
+    CHECK_EQ(pathToUtf8(pathFromUtf8(name + ".pgn").stem()), name);
+
+    TempDir dir;
+    const fs::path file = dir.path() / pathFromUtf8(name) / pathFromUtf8(name + ".pgn");
+    std::string error;
+    CHECK(!loadSavedGame(file, &error).has_value());
+    CHECK(error.find(name + ".pgn") != std::string::npos); // the message names the file, and nothing threw
+    Game game;
+    CHECK(game.playUci("e2e4"));
+    CHECK(saveGame(game, {}, file, &error));
+    const std::optional<SavedGame> loaded = loadSavedGame(file);
+    CHECK(loaded && loaded->game.moves() == game.moves());
+    // It's really called that on the disk.
+    for (const auto& entry : fs::directory_iterator(file.parent_path())) {
+        CHECK_EQ(pathToUtf8(entry.path().filename()), name + ".pgn");
+    }
+    CHECK_EQ(filesIn(file.parent_path()), 1);
+
+    // Text that isn't UTF-8 (say, from a hand-edited pieces.ini) must not throw. What it becomes depends on the system.
+    (void)pathToUtf8(pathFromUtf8("caf\xe9.png"));
+    CHECK(pathFromUtf8("").empty());
+}
+
+TEST(savegame_failed_write_leaves_the_target_alone) {
+    TempDir dir;
+    // The final rename can't replace a folder, even an empty one, and must not delete it to make room.
+    const fs::path folder = dir.path() / "empty-folder";
+    fs::create_directories(folder);
+    std::string error;
+    CHECK(!writeFileAtomically(folder, "data", &error));
+    CHECK(fs::is_directory(folder));
+    CHECK_EQ(filesIn(dir.path()), 1); // no temporary file either
+}
+
+#if defined(_WIN32)
+TEST(savegame_app_data_directory) {
+    {
+        const AppDataOverride appData(L"C:\\Users\\\u5bfe\u5c40\\AppData\\Roaming"); // a user called 対局
+        CHECK_EQ(pathToUtf8(appDataDirectory()),
+                 std::string("C:\\Users\\\xe5\xaf\xbe\xe5\xb1\x80\\AppData\\Roaming\\Chess from Scratch"));
+        CHECK_EQ(autosavePath().filename(), fs::path("autosave.pgn"));
+    }
+    {
+        const AppDataOverride none(L"");
+        CHECK(appDataDirectory().empty());
+        CHECK(autosavePath().empty());
+    }
+}
+#else
 TEST(savegame_app_data_directory) {
     {
         EnvOverride home("HOME", "/Users/someone");

@@ -1,6 +1,7 @@
 // The board area of the editor: player strips with clocks, the board itself, the evaluation bar, the promotion
 // picker and the game-over card.
 #include <algorithm>
+#include <cctype>
 #include <cmath>
 #include <cstdio>
 
@@ -280,7 +281,8 @@ void App::handleBoardInput(const BoardGeometry& g) {
     const Square over = g.squareAt(mouse.x, mouse.y);
     const MoveList& legal = game_.legalMoves();
     const bool canMove = live() && humanToMove() && !input_.promotionPending();
-    const std::optional<Color> premover = live() ? premoveSide() : std::nullopt;
+    std::optional<Color> premover;
+    if (live()) premover = premoveSide();
 
     const auto finish = [&](MoveInput::Outcome outcome, bool animate) {
         if (outcome == MoveInput::Outcome::NeedsPromotion && settings_.autoQueen) {
