@@ -5,6 +5,7 @@
 #include <cstdio>
 
 #include "app.h"
+#include "contrast.h"
 #include "type_scale.h"
 #include "wording.h"
 #include "movegen.h"
@@ -158,8 +159,12 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         }
     }
 
-    // Coordinates inside the edge squares, in the opposite square color, as most sites draw them.
+    // Coordinates inside the edge squares, in black or white, whichever is easier to read on that square.
     if (settings_.showCoordinates) {
+        const auto ink = [](const ImVec4& square) {
+            const Rgba c = readableOn({square.x, square.y, square.z, 1});
+            return toU32(ImVec4(c.r, c.g, c.b, 0.85f));
+        };
         ImGui::PushFont(nullptr, std::max(sq / scale_ * 0.2f, std::min(type::MARK, sq / scale_ * 0.3f)));
         for (int i = 0; i < 8; ++i) {
             const int file = g.flipped ? 7 - i : i;
@@ -168,13 +173,13 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
             const bool fileLight = (fileOf(fileSq) + rankOf(fileSq)) % 2 == 1;
             const ImVec2 fs = ImGui::CalcTextSize(fileChar);
             draw->AddText(ImVec2(g.squareX(fileSq) + sq - fs.x - sq * 0.03f, g.y + g.size - fs.y),
-                          toU32(fileLight ? dark : light), fileChar);
+                          ink(fileLight ? light : dark), fileChar);
 
             const int rank = g.flipped ? i : 7 - i;
             const Square rankSq = makeSquare(g.flipped ? 7 : 0, rank);
             const char rankChar[2] = {static_cast<char>('1' + rank), 0};
             const bool rankLight = (fileOf(rankSq) + rankOf(rankSq)) % 2 == 1;
-            draw->AddText(ImVec2(g.x + sq * 0.04f, g.squareY(rankSq) + sq * 0.02f), toU32(rankLight ? dark : light),
+            draw->AddText(ImVec2(g.x + sq * 0.04f, g.squareY(rankSq) + sq * 0.02f), ink(rankLight ? light : dark),
                           rankChar);
         }
         ImGui::PopFont();
