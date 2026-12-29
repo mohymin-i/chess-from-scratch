@@ -2,8 +2,6 @@
 
 [![CI](https://github.com/mohymin-i/chess-from-scratch/actions/workflows/ci.yml/badge.svg)](https://github.com/mohymin-i/chess-from-scratch/actions/workflows/ci.yml)
 
-Built entirely by Mohymin Islam, computer science student at the University of Michigan. 
-
 ## Progress
 
 The chess engine is in place, and the first version of the graphical app is playable.
@@ -33,20 +31,6 @@ The chess engine is in place, and the first version of the graphical app is play
   below).
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the full plan.
-
-## Download
-
-Ready-made builds are on the [Releases page](https://github.com/mohymin-i/chess-from-scratch/releases): a disk image
-for macOS 11 or later (one app for Apple silicon and Intel Macs), a `.zip` for 64-bit Windows 10 or later and a
-`.tar.gz` for 64-bit Linux. None of them needs anything else installed.
-
-- **macOS:** open the disk image and drag the app to Applications. The app isn't notarized by Apple (that takes a paid
-  developer account), so the first time, macOS won't open it: go to System Settings, then Privacy & Security, and
-  click **Open Anyway** near the bottom.
-- **Windows:** unpack the whole folder and run `chess-from-scratch.exe` in it. The app isn't signed (that takes a paid
-  certificate), so the first time, Windows may say it protected your PC: click **More info**, then **Run anyway**.
-- **Linux:** unpack it and run `./chess-from-scratch` in the folder. It needs X11 or Wayland, glibc 2.38 and the C++
-  library from GCC 13 or newer: Ubuntu 24.04, Debian 13, Fedora 39 or later.
 
 ## Running the app
 
