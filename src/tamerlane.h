@@ -294,6 +294,8 @@ bool isTamerlanePgn(std::string_view text);
 struct SavedGame {
     Game game;
     PgnTags tags;
+    // Whether the text has more than this game as toPgn would write it: another game after it, or comments.
+    bool extras = false;
 };
 SavedGame parsePgn(std::string_view text); // throws PgnError
 

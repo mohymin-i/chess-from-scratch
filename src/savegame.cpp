@@ -1,14 +1,17 @@
 #include "savegame.h"
 
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 #include <system_error>
 #include <thread>
 
 #include "paths.h"
+#include "tamerlane.h"
 
 namespace fs = std::filesystem;
 
@@ -102,17 +105,60 @@ std::optional<std::string> readWholeFile(const fs::path& path) {
     return buffer.str();
 }
 
-bool saveGame(const Game& game, const PgnTags& tags, const fs::path& path, std::string* error) {
-    // These describe the game itself, so they always come from `game`. The tags of a loaded save are the natural
-    // thing to pass back in, and theirs are stale: an old Result ("*") would bring a resigned game back as still
-    // going, and an old FEN would replay the moves from the wrong position and make the save unreadable.
+fs::path unusedPath(const fs::path& wanted) {
+    fs::path path = wanted;
+    std::error_code ec;
+    for (int n = 2; fs::exists(path, ec); ++n) {
+        fs::path name = wanted.stem();
+        name += " (" + std::to_string(n) + ")";
+        name += wanted.extension();
+        path = wanted.parent_path() / name;
+    }
+    return path;
+}
+
+bool safeToReplace(const fs::path& path) {
+    std::error_code ec;
+    if (!fs::exists(path, ec)) return !ec;
+    const std::optional<std::string> text = readWholeFile(path);
+    if (!text) return false;
+    try {
+        if (tamerlane::isTamerlanePgn(*text)) return !tamerlane::parsePgn(*text).extras;
+        const std::vector<PgnGame> games = parsePgn(*text);
+        return games.size() == 1 && !games[0].extras;
+    } catch (const PgnError&) {
+        return false;
+    }
+}
+
+PgnTags tagsToKeep(const PgnTags& tags) {
+    // An opened file's own are stale as soon as the game goes on: an old Result ("*") would bring a resigned game back
+    // as still going, and an old FEN would replay the moves from the wrong position and make the save unreadable.
+    constexpr std::string_view FROM_THE_GAME[] = {"Result", "Termination", "SetUp",   "FEN",
+                                                  "Variant", "Arrangement", "Position"};
     PgnTags kept;
-    for (const auto& [name, value] : tags) {
-        if (name != "Result" && name != "Termination" && name != "SetUp" && name != "FEN" && name != "Variant") {
-            kept.emplace_back(name, value);
+    for (const auto& tag : tags) {
+        if (std::find(std::begin(FROM_THE_GAME), std::end(FROM_THE_GAME), tag.first) == std::end(FROM_THE_GAME)) {
+            kept.push_back(tag);
         }
     }
-    return writeFileAtomically(path, toPgn(game, kept), error);
+    return kept;
+}
+
+void setTag(PgnTags& tags, std::string_view name, std::string value) {
+    for (auto& [n, v] : tags) {
+        if (n == name) {
+            v = std::move(value);
+            return;
+        }
+    }
+    tags.emplace_back(name, std::move(value));
+}
+
+std::string savedGameText(const Game& game, const PgnTags& tags) { return toPgn(game, tagsToKeep(tags)); }
+
+bool saveGame(const Game& game, const PgnTags& tags, const fs::path& path, std::string* error) {
+    return writeFileAtomically(path, savedGameText(game, tags), error);
 }
 
 std::optional<SavedGame> loadSavedGame(const fs::path& path, std::string* error) {

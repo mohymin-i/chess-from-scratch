@@ -96,7 +96,7 @@ void reportStartupFailure(const char* what) {
 
 } // namespace
 
-int main(int, char**) {
+int main(int argc, char** argv) {
     SDL_SetAppMetadata("Chess from Scratch", "1.0", "io.github.mohymin-i.chess-from-scratch");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         reportStartupFailure("Couldn't start SDL");
@@ -185,6 +185,9 @@ int main(int, char**) {
                 start = end + 1;
             }
         }
+        // A game to open, as when a file is opened with the app. Anything starting with a dash is meant as an option,
+        // which there are none of.
+        if (argc > 1 && argv[1][0] != '-') app.openFile(argv[1]);
         if (const char* online = std::getenv("CHESS_GUI_ONLINE")) {
             const std::string text = online;
             if (text.rfind("host:", 0) == 0) app.hostOnline(text.substr(5));

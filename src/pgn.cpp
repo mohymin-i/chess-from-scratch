@@ -57,6 +57,28 @@ std::optional<std::string_view> commandValue(std::string_view comment, std::stri
     return std::nullopt;
 }
 
+// Whether a comment holds nothing but how long the move took, with or without the clock: what toPgn writes back.
+bool onlyTimes(std::string_view comment) {
+    const std::optional<std::string_view> emt = commandValue(comment, "emt");
+    if (!emt || !parseClock(*emt)) return false;
+    for (std::size_t at = 0; at < comment.size();) {
+        if (std::isspace(static_cast<unsigned char>(comment[at]))) {
+            ++at;
+        } else if (comment.substr(at).starts_with("[%emt") || comment.substr(at).starts_with("[%clk")) {
+            at = comment.find(']', at);
+            if (at == std::string_view::npos) return false;
+            ++at;
+        } else {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool isBlank(std::string_view text) {
+    return std::all_of(text.begin(), text.end(), [](char c) { return std::isspace(static_cast<unsigned char>(c)) != 0; });
+}
+
 bool isResult(std::string_view token) {
     return token == "1-0" || token == "0-1" || token == "1/2-1/2" || token == "*";
 }
@@ -128,10 +150,13 @@ public:
             } else if (c == '{') {
                 const std::string_view body = readComment();
                 if (hasMoves_) applyComment(body);
+                if (!isBlank(body) && !(hasMoves_ && onlyTimes(body))) current_.extras = true;
             } else if (c == ';' || (c == '%' && atLineStart())) {
                 skipLine(); // a ';' comment, or a '%' escape line: both run to the end of the line
+                current_.extras = true;
             } else if (c == '(') {
                 skipVariation();
+                current_.extras = true;
             } else if (c == ')') {
                 fail("')' without a matching '('");
             } else if (c == '}') {
@@ -139,6 +164,7 @@ public:
             } else if (c == ']') {
                 fail("']' outside a tag");
             } else if (c == '$') {
+                current_.extras = true;
                 ++pos_;
                 while (pos_ < text_.size() && std::isdigit(static_cast<unsigned char>(text_[pos_]))) ++pos_;
             } else {
@@ -146,6 +172,7 @@ public:
             }
         }
         if (hasMoves_ || !current_.tags.empty()) finishGame("");
+        else if (current_.extras && !games_.empty()) games_.back().extras = true; // a comment after the last result
         return std::move(games_);
     }
 
@@ -266,11 +293,15 @@ private:
         }
         while (!token.empty() && token.front() == '.') token.remove_prefix(1); // "..." on its own
         if (token.empty()) return;
+        if (token.find_first_of("!?") != std::string_view::npos) current_.extras = true; // "Nf3!", which is read as Nf3
         if (token.find_first_not_of("!?") == std::string_view::npos) return; // annotation like "!?" on its own
         // "exf6 e.p." written with a space, and evaluation symbols written out ("+-", "-+", "=", "+/-"). A lone "--"
         // is left alone: it's a null move, which can't be skipped without getting the side to move wrong.
         if (token == "e.p." || token == "ep") return;
-        if (token != "--" && token.find_first_not_of("+-=/") == std::string_view::npos) return;
+        if (token != "--" && token.find_first_not_of("+-=/") == std::string_view::npos) {
+            current_.extras = true;
+            return;
+        }
 
         Game& game = startedGame();
         if (game.status().isOver()) fail("move " + std::string(token) + " after the game is already over");

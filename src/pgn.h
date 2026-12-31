@@ -75,6 +75,9 @@ struct PgnGame {
     std::optional<TimeControl> timeControl; // from the TimeControl tag
     // The [%clk] value after each move, parallel to game.moves(); nullopt where the file didn't say.
     std::vector<std::optional<int>> clocks;
+    // Whether the text had something about this game that isn't kept here, so writing the game back would lose it:
+    // comments, variations, annotation glyphs, evaluations, or clocks without the time each move took.
+    bool extras = false;
 
     // The value of a tag, or "" if it's missing.
     std::string tag(std::string_view name) const;

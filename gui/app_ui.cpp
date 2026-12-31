@@ -1329,7 +1329,8 @@ void App::drawSettingsView() {
         ImGui::Spacing();
     }
     if (sectionHeader("Files")) {
-        caption("Your game is saved after every move.", t);
+        caption("Your game is saved after every move, and comes back when the app reopens.", t);
+        toggle("Keep every game", settings_.keepGames, "Saves a game in Games when another takes its place");
         if (const std::filesystem::path folder = gamesFolder(); !folder.empty()) {
             if (ImGui::Button("Show saved games")) showFolder(folder);
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) tip(pathToUtf8(folder));
@@ -1373,14 +1374,14 @@ void App::drawEditor(ImVec2 pos, ImVec2 size) {
     iconKnight(d, ImVec2(pos.x + px(18), pos.y + tabH / 2), px(18), toU32(t.accent), toU32(t.tabActive), t);
     d->AddText(ImVec2(pos.x + px(32), pos.y + (tabH - ImGui::GetTextLineHeight()) / 2), toU32(t.text),
                tabLabel.c_str());
-    // A dot like VS Code's unsaved marker while a game is in progress and not saved to a file.
-    if (openFile_.empty() && plies() > 0) {
+    // A dot like VS Code's unsaved marker while the game has moves that aren't saved to a file.
+    if (unsaved_ && plies() > 0) {
         d->AddCircleFilled(ImVec2(pos.x + tabW - px(14), pos.y + tabH / 2), px(4), toU32(t.textMuted));
     }
 
     // Breadcrumbs: where in the game the board is.
     const float crumbY = pos.y + tabH;
-    std::string crumbs = event_; // the tab above already names the players
+    std::string crumbs = eventName(); // the tab above already names the players
     if (viewPly_ > 0) {
         crumbs += "  \xe2\x80\xba  " + numberedMove(viewPly_ - 1);
     } else {

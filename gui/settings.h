@@ -40,6 +40,7 @@ struct AppSettings {
     std::string variant = "standard"; // a variantKey()
     int chess960Start = -1;           // the start position's number, or -1 for a random one each game
     int tamerlaneSetup = 0;           // a tamerlane::Setup
+    bool keepGames = true;            // a game that another one replaces is saved in the games folder first
 
     // Playing online.
     std::string playerName;     // what the other player sees; empty until the player gives one

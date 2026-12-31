@@ -78,6 +78,7 @@ std::string serializeSettings(const AppSettings& s) {
     out << "variant = " << oneLine(s.variant) << '\n';
     out << "chess960_start = " << s.chess960Start << '\n';
     out << "tamerlane_setup = " << s.tamerlaneSetup << '\n';
+    out << "keep_games = " << b(s.keepGames) << '\n';
     out << "player_name = " << oneLine(s.playerName) << '\n';
     out << "online_port = " << s.onlinePort << '\n';
     out << "side_bar = " << b(s.showSideBar) << '\n';
@@ -126,6 +127,7 @@ AppSettings parseSettings(std::string_view text) {
         else if (key == "variant") s.variant = value;
         else if (key == "chess960_start") parseInt(value, s.chess960Start, -1, 959);
         else if (key == "tamerlane_setup") parseInt(value, s.tamerlaneSetup, 0, 2);
+        else if (key == "keep_games") parseBool(value, s.keepGames);
         else if (key == "player_name") s.playerName = value;
         else if (key == "online_port") parseInt(value, s.onlinePort, 1, 65535);
         else if (key == "side_bar") parseBool(value, s.showSideBar);

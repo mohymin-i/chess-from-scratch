@@ -229,14 +229,16 @@ void App::pollOnline() {
         switch (e->kind) {
             case Kind::GameStarted: {
                 const bool first = !o.started;
+                if (first || o.session.game()->plies() == 0) keepGame(); // not when the same game goes on
                 o.started = true;
                 o.retryUntil = {};
                 onlinePaused_ = false;
-                event_ = "Online game";
+                if (first || o.session.game()->plies() == 0) tags_ = newGameTags("Online game");
                 hints_ = {};
                 tutor_ = {};
                 review_.reset();
                 openFile_.clear();
+                savedText_.clear();
                 showOnlineGame();
                 flipped_ = o.session.myColor() == Color::Black;
                 for (const Color c : {Color::White, Color::Black}) {
