@@ -410,6 +410,7 @@ private:
     void drawExplorerView();
     void drawPlayView();
     void drawReviewView();
+    void drawEvalGraph(float height); // the review's: who was winning, move by move
     void drawSettingsView();
     void drawEditor(ImVec2 pos, ImVec2 size);
     void drawMovesColumn(ImVec2 pos, ImVec2 size);
@@ -454,6 +455,7 @@ private:
     // A placeholder for a value still loading: a rounded line `w` wide, laid out like a line of text in the current
     // font (or `lineH` tall). With motion on, a soft sheen at screen x `sheen` passes over it.
     void skeletonLine(float w, float sheen, float lineH = 0);
+    void skeletonBox(ImVec2 p0, ImVec2 p1, float sheen); // the same, of any size and anywhere
     // A soft accent ring around the last item while it's being typed in, in place of a hard outline.
     void focusRing();
     // Dear ImGui's checkbox, except that the tick springs in when ticked. True when it was clicked.

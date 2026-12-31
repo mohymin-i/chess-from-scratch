@@ -6,6 +6,10 @@
 
 #include "theme.h"
 
+// The two sides in the evaluation bar and graph: the same in every theme, since they stand for the pieces.
+inline constexpr ImVec4 WHITE_SHARE{0.93f, 0.93f, 0.92f, 1};
+inline constexpr ImVec4 BLACK_SHARE{0.17f, 0.17f, 0.18f, 1};
+
 // A tooltip that wraps, so a sentence doesn't stretch across the window.
 void tip(const std::string& text);
 // A short explanation under a control, smaller and quieter than the control itself.

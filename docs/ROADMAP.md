@@ -2,7 +2,7 @@
 
 _The planned pull requests for this project, in the order they should land. Written 2026-11-23._
 
-**Where things stand (updated 2026-12-18):**
+**Where things stand (updated 2026-12-30):**
 - **Done:** Milestones 0 and 2, and Milestone 1 apart from the rest of #20. #19 was done another way: sliders use
   kindergarten bitboards (8 KB of compile-time tables, no magic numbers to search for), which give the speed it was
   after. #20 is done in part: pinned pieces are found once per position, so most moves skip the legality test, but
@@ -22,9 +22,9 @@ _The planned pull requests for this project, in the order they should land. Writ
   libFuzzer); benchmarks with performance floors (#53 without a coverage report); packaging and releases (#54: a
   universal macOS disk image, a Windows `.zip` and a Linux `.tar.gz` with SDL linked in, drafted as a GitHub release
   when a version tag is pushed; the Mac app is signed ad hoc, not notarized, and the Windows one isn't signed).
-- **Milestone 6:** #55-#57 (review, accuracy, human-like weak bots, practice positions), #58 (tutor mode, judged as a
-  game review would, before the bot starts thinking), #59 (autosave, and keeping games that another
-  one replaces), #60 (measured bot ratings) and #61 (move confirmation, pre-moves, takebacks, choosing your color,
+- **Milestone 6:** #55-#57 (review with a graph of the winning chances, accuracy, human-like weak bots, practice
+  positions), #58 (tutor mode, judged as a game review would, before the bot starts thinking), #59 (autosave, and
+  keeping games that another one replaces), #60 (measured bot ratings) and #61 (move confirmation, pre-moves, takebacks, choosing your color,
   three hints a game, arrows and circles).
 - **Not in the plan:** Chess960 and Tamerlane chess (see [VARIANTS.md](VARIANTS.md)), and playing online, app to app (see
   [MULTIPLAYER.md](MULTIPLAYER.md)). What online play still needs: a server that pairs players up, so nobody has to

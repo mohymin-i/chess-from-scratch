@@ -11,6 +11,7 @@
 
 #include "app.h"
 #include "chess960.h"
+#include "eval_graph.h"
 #include "palette.h"
 #include "paths.h"
 #include "pieces.h"
@@ -414,7 +415,6 @@ void App::focusRing() {
 }
 
 void App::skeletonLine(float w, float sheen, float lineH) {
-    const Theme& t = theme();
     const float textH = ImGui::GetTextLineHeight();
     const float h = lineH > 0 ? lineH : textH;
     const ImVec2 pos = ImGui::GetCursorScreenPos();
@@ -422,7 +422,11 @@ void App::skeletonLine(float w, float sheen, float lineH) {
     // As tall as lowercase letters, in the middle of the line, with ragged widths given by the caller.
     const float barH = std::round(textH * 0.5f);
     const ImVec2 p0(pos.x, std::round(pos.y + (h - barH) / 2));
-    const ImVec2 p1(pos.x + w, p0.y + barH);
+    skeletonBox(p0, ImVec2(pos.x + w, p0.y + barH), sheen);
+}
+
+void App::skeletonBox(ImVec2 p0, ImVec2 p1, float sheen) {
+    const Theme& t = theme();
     ImDrawList* d = ImGui::GetWindowDrawList();
     d->AddRectFilled(p0, p1, ImGui::GetColorU32(withAlpha(t.text, t.dark ? 0.09f : 0.08f)), px(3));
     if (!motionOn()) return;
@@ -1131,6 +1135,17 @@ void App::drawReviewView() {
             ImGui::PopID();
         }
         ImGui::Spacing();
+        const float graphH = px(88);
+        if (loading) {
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float graphW = ImGui::GetContentRegionAvail().x;
+            ImGui::Dummy(ImVec2(graphW, graphH));
+            skeletonBox(p, ImVec2(p.x + graphW, p.y + graphH), sheen);
+        } else {
+            drawEvalGraph(graphH);
+        }
+        caption("White's winning chances", t);
+        ImGui::Spacing();
         if (ImGui::BeginTable("##summary", 3, ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("", ImGuiTableColumnFlags_WidthStretch, 2.0f);
             ImGui::TableSetupColumn("White", ImGuiTableColumnFlags_WidthStretch, 1.0f);
@@ -1233,6 +1248,89 @@ void App::drawReviewView() {
         if (checkbox("Evaluation bar", on)) toggleEvalBar();
         caption("Who's winning, and the engine's best move", t,
                 ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x);
+    }
+}
+
+void App::drawEvalGraph(float height) {
+    const Theme& t = theme();
+    const std::vector<float> chances = whiteChances(s_.game, *s_.review);
+    // On whole pixels, so the thin lines are the same all along, and a pixel inside the frame, clear of its corners.
+    const ImVec2 at = ImGui::GetCursorScreenPos();
+    const ImVec2 frame0(std::round(at.x), std::round(at.y));
+    const ImVec2 frame1(std::round(at.x + ImGui::GetContentRegionAvail().x), std::round(at.y + height));
+    const ImVec2 p0(frame0.x + 1, frame0.y + 1);
+    const ImVec2 p1(frame1.x - 1, frame1.y - 1);
+    const EvalGraph g{p0.x, p0.y, p1.x - p0.x, p1.y - p0.y, plies()};
+    ImGui::InvisibleButton("##evalGraph", ImVec2(frame1.x - at.x, height));
+    if (chances.empty()) return;
+
+    // Mistakes and blunders have the same icons as in the lists of moves. The worst go on top.
+    std::vector<int> marked;
+    for (const MoveQuality quality : {MoveQuality::Mistake, MoveQuality::Blunder}) {
+        for (std::size_t i = 0; i + 1 < chances.size(); ++i) {
+            if (s_.review->moves[i].quality == quality) marked.push_back(static_cast<int>(i) + 1);
+        }
+    }
+
+    // Pressing goes to the move under the mouse, and dragging runs through the game.
+    const ImVec2 mouse = ImGui::GetIO().MousePos;
+    const bool pressed = ImGui::IsItemActive();
+    std::optional<int> hovered;
+    if (pressed && ImGui::IsMouseDragging(ImGuiMouseButton_Left)) hovered = g.plyAt(mouse.x);
+    else if (pressed || ImGui::IsItemHovered()) hovered = g.pick(mouse.x, mouse.y, chances, marked, px(7));
+    if (pressed && *hovered != s_.viewPly) setView(*hovered, false);
+
+    // White's share under the line and Black's over it, as in the evaluation bar.
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    const ImU32 white = ImGui::GetColorU32(WHITE_SHARE);
+    const auto point = [&](int ply) {
+        return ImVec2(g.plyX(ply), g.chanceY(chances[static_cast<std::size_t>(ply)]));
+    };
+    const int last = static_cast<int>(chances.size()) - 1;
+    d->AddRectFilled(frame0, frame1, ImGui::GetColorU32(BLACK_SHARE), px(2));
+    // One slice for each move. Smoothed edges would leave a seam between two slices, so only the line on top has them.
+    const ImDrawListFlags flags = d->Flags;
+    d->Flags &= ~ImDrawListFlags_AntiAliasedFill;
+    for (int ply = 0; ply < last; ++ply) {
+        const ImVec2 a = point(ply);
+        const ImVec2 b = point(ply + 1);
+        d->AddQuadFilled(a, b, ImVec2(b.x, p1.y), ImVec2(a.x, p1.y), white);
+    }
+    d->Flags = flags;
+    for (int ply = 0; ply <= last; ++ply) d->PathLineTo(point(ply));
+    d->PathStroke(white, ImDrawFlags_None, px(1.5f));
+    const float middle = std::round(g.chanceY(50));
+    d->AddRectFilled(ImVec2(p0.x, middle), ImVec2(p1.x, middle + 1), ImGui::GetColorU32(t.textMuted));
+    d->AddRect(frame0, frame1, ImGui::GetColorU32(t.border), px(2));
+
+    // The side bar's color goes around everything drawn on top, so it shows on White's share and on Black's.
+    const ImU32 ring = ImGui::GetColorU32(t.sideBar);
+    const auto upright = [&](int ply, const ImVec4& color) {
+        const float w = std::max(1.0f, std::round(px(2)));
+        const float x = std::round(g.plyX(ply) - w / 2);
+        d->AddRectFilled(ImVec2(x - 1, p0.y), ImVec2(x + w + 1, p1.y), ring);
+        d->AddRectFilled(ImVec2(x, p0.y), ImVec2(x + w, p1.y), ImGui::GetColorU32(color));
+    };
+    if (hovered && *hovered != s_.viewPly) upright(*hovered, t.textMuted);
+    upright(s_.viewPly, t.accent);
+    for (const int ply : marked) {
+        d->AddCircleFilled(point(ply), px(6.5f), ring);
+        iconSeverity(d, point(ply), px(11), s_.review->moves[static_cast<std::size_t>(ply) - 1].quality, t);
+    }
+    if (s_.viewPly <= last && std::find(marked.begin(), marked.end(), s_.viewPly) == marked.end()) {
+        d->AddCircleFilled(point(s_.viewPly), px(6), ring);
+        d->AddCircleFilled(point(s_.viewPly), px(4), ImGui::GetColorU32(t.accent));
+    }
+
+    if (hovered) {
+        std::string text = "Start of the game";
+        if (*hovered > 0) {
+            const std::size_t move = static_cast<std::size_t>(*hovered) - 1;
+            text = numberedMove(*hovered - 1);
+            if (move < s_.review->moves.size()) text += qualityGlyph(s_.review->moves[move].quality);
+        }
+        if (*hovered <= last) text += "\n" + chancesText(chances[static_cast<std::size_t>(*hovered)]);
+        tip(text);
     }
 }
 
