@@ -710,6 +710,7 @@ void App::drawMenuBar() {
             else resign();
         }
         if (ImGui::MenuItem("Rematch", nullptr, false, over)) rematch();
+        if (ImGui::MenuItem("Play from Here", nullptr, false, plies() > 0 && canPlayFromHere())) playFromHere();
         ImGui::Separator();
         if (ImGui::MenuItem("Review Game", nullptr, false, plies() > 0 && analysisAllowed())) startReview();
         if (practice_ ? ImGui::MenuItem("Stop Practicing")
@@ -1009,6 +1010,10 @@ void App::drawPlayView() {
     }
     ImGui::Spacing();
     if (primaryButton("Start game", ImVec2(-1, px(38)))) newGameAsChosen();
+    if (plies() > 0 && canPlayFromHere()) {
+        if (ImGui::Button("Play from this position", ImVec2(-1, px(34)))) playFromHere();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) tip("A new game that starts as the board is now");
+    }
     ImGui::Spacing();
     ImGui::Spacing();
     if (sectionHeader("Play online", online_ != nullptr)) {
@@ -1520,10 +1525,27 @@ void App::drawEditor(ImVec2 pos, ImVec2 size) {
     d->AddText(ImVec2(pos.x + px(16), crumbY + (crumbH - ImGui::GetTextLineHeight()) / 2), toU32(t.textMuted),
                crumbs.c_str());
     if (!live()) {
-        const std::string back = "Earlier position \xc2\xb7 press End to return";
-        const float w = ImGui::CalcTextSize(back.c_str()).x;
-        d->AddText(ImVec2(pos.x + size.x - w - px(16), crumbY + (crumbH - ImGui::GetTextLineHeight()) / 2),
-                   toU32(t.warning), back.c_str());
+        const char* play = "Play from here";
+        const float w = ImGui::CalcTextSize(play).x + 2 * px(8);
+        const float room = size.x - px(16) - ImGui::CalcTextSize(crumbs.c_str()).x - px(12) - w - px(12) - px(16);
+        // Where it's tight the notice gets shorter, and then the button goes: the Game menu has it too.
+        const char* back = "Earlier position \xc2\xb7 press End to return";
+        const bool shorter = ImGui::CalcTextSize(back).x > room && ImGui::CalcTextSize("Earlier position").x <= room;
+        if (shorter) back = "Earlier position";
+        const float x = pos.x + size.x - ImGui::CalcTextSize(back).x - px(16);
+        d->AddText(ImVec2(x, crumbY + (crumbH - ImGui::GetTextLineHeight()) / 2), toU32(t.warning), back);
+        const float left = x - px(12) - w;
+        if (ImGui::CalcTextSize(back).x <= room && canPlayFromHere()) {
+            const float h = std::round(ImGui::GetTextLineHeight() + px(6));
+            ImGui::SetCursorScreenPos(ImVec2(left, crumbY + std::round((crumbH - h) / 2)));
+            ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(8), px(3)));
+            const bool pressed = ImGui::Button(play, ImVec2(w, h));
+            ImGui::PopStyleVar();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+                tip("Starts a new game from this position, against the opponent and with the clock chosen in Play");
+            }
+            if (pressed) playFromHere();
+        }
     }
     ImGui::PopFont();
 
@@ -2056,6 +2078,7 @@ void App::buildCommands() {
         newGameAsChosen();
     });
     add("Game: Rematch", "", [this] { rematch(); });
+    add("Game: Play from Here", "", [this] { playFromHere(); });
     add("Game: Take Back", keys(true, false, "Z"), [this] { takeback(); });
     add("Game: Hint", "H", [this] { askHint(); });
     add("Game: Toggle Tutor Mode", "", [this] {
