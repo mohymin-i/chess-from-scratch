@@ -116,7 +116,7 @@ void App::leaveOnline(bool resigning) {
 }
 
 bool App::askToLeaveOnline(std::function<void()> then) {
-    if (!onlineMatch()) return false; // one that's still waiting for the other player can go on waiting
+    if (!online_ || !online_->started) return false; // one that's still waiting for the other player can go on waiting
     if (!onlineGameOn()) {
         leaveOnline();
         return false;
@@ -232,7 +232,7 @@ void App::pollOnline() {
         switch (e->kind) {
             case Kind::GameStarted: {
                 const bool first = !o.started;
-                endPractice();
+                backToGame();
                 if (first || o.session.game()->plies() == 0) keepGame(); // not when the same game goes on
                 o.started = true;
                 o.retryUntil = {};

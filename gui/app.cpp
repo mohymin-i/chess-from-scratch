@@ -115,7 +115,7 @@ void App::shutdown() {
     analysisWorker_.cancel();
     reviewWorker_.cancel();
     tutorWorker_.cancel();
-    endPractice(); // so that the game is what gets saved
+    backToGame(); // so that the game is what gets saved
     int w = 0;
     int h = 0;
     SDL_GetWindowSize(window_, &w, &h);
@@ -164,7 +164,9 @@ std::string App::playerName(Color c) const {
     return c == Color::White ? "White" : "Black";
 }
 
-std::string App::gameTitle() const { return playerName(Color::White) + " vs " + playerName(Color::Black); }
+std::string App::gameTitle() const {
+    return setup_ ? "New position" : playerName(Color::White) + " vs " + playerName(Color::Black);
+}
 
 std::uint64_t App::gameKey() const {
     return s_.game.board().hash() ^ (static_cast<std::uint64_t>(s_.game.moves().size()) * 0x9E3779B97F4A7C15ULL) ^
@@ -299,14 +301,21 @@ std::optional<TimeControl> App::chosenClock() const {
     return clock && clock->baseMs > 0 ? clock : std::nullopt;
 }
 
-void App::newGameAsChosen() { newGame(newGameOpponent_, newGameColor_, chosenClock(), chosenGame()); }
+void App::newGameAsChosen() {
+    if (setup_) playSetup();
+    else newGame(newGameOpponent_, newGameColor_, chosenClock(), chosenGame());
+}
 
 AnyGame App::gameFromHere() const {
     return s_.tamerlane ? AnyGame(tamerlane::Game(viewedTamerlane())) : AnyGame(Game(viewedBoard()));
 }
 
 void App::playFromHere() {
-    if (busyPracticing()) return;
+    if (setup_) {
+        playSetup();
+        return;
+    }
+    if (busyElsewhere()) return;
     if (!canPlayFromHere()) {
         notify("The game is over in this position", theme().info);
         return;
@@ -318,7 +327,7 @@ void App::playFromHere() {
 
 void App::newGame(int opponent, int color, std::optional<TimeControl> timeControl, GameChoice choice) {
     if (askToLeaveOnline([=, this] { newGame(opponent, color, timeControl, choice); })) return;
-    endPractice();
+    backToGame();
     keepGame();
     cancelPendingPlay();
     reviewWorker_.cancel();
@@ -360,7 +369,7 @@ void App::newGame(int opponent, int color, std::optional<TimeControl> timeContro
 }
 
 void App::rematch() {
-    endPractice();
+    backToGame();
     if (onlineMatch()) {
         onlineRematch();
         return;
@@ -377,7 +386,7 @@ void App::rematch() {
 
 void App::loadGame(const AnyGame& game, const PgnTags& tags, const std::string& source) {
     if (askToLeaveOnline([=, this] { loadGame(game, tags, source); })) return;
-    endPractice();
+    backToGame();
     keepGame();
     cancelPendingPlay();
     reviewWorker_.cancel();
@@ -586,6 +595,10 @@ void App::setView(int ply, bool animate) {
 }
 
 void App::takeback() {
+    if (setup_) {
+        undoSetup();
+        return;
+    }
     if (practice_ && !proposed_) {
         practiceAgain();
         return;
@@ -625,7 +638,7 @@ void App::takeback() {
 }
 
 void App::offerDraw() {
-    if (busyPracticing()) return;
+    if (busyElsewhere()) return;
     if (onlineGameOn()) {
         offerDrawOnline();
         return;
@@ -664,7 +677,7 @@ void App::agreeDraw() {
 }
 
 void App::resign() {
-    if (status().isOver() || busyPracticing()) return;
+    if (status().isOver() || busyElsewhere()) return;
     if (onlineMatch()) {
         if (!online_->session.resign()) notify("You can resign once " + onlineName() + " is back", theme().info);
         return; // pollOnline() shows the result
@@ -685,7 +698,7 @@ void App::endGame(const std::function<void(AnyGame&)>& how) {
 }
 
 bool App::humanToMove() const {
-    if (practice_ && practice_->queue.step() != Practice::Step::Trying) return false;
+    if (setup_ || (practice_ && practice_->step() != Practice::Step::Trying)) return false;
     return !status().isOver() && s_.sides[static_cast<int>(sideToMove())].human();
 }
 
@@ -932,7 +945,7 @@ AnyGame App::positionFromText(const std::string& text) {
 }
 
 void App::autosave() {
-    if (practice_) return; // the game itself is saved already, and this isn't it
+    if (aside_) return; // the game itself is saved already, and this isn't it
     s_.unsaved = fileText() != s_.savedText;
     const std::filesystem::path path = autosavePath();
     if (path.empty()) return;
@@ -1008,7 +1021,7 @@ std::filesystem::path App::gamesFolder() const {
 }
 
 void App::savePath(const std::filesystem::path& path) {
-    endPractice(); // the save dialog was opened for the game
+    backToGame(); // the save dialog was opened for the game
     std::string error;
     if (writeGame(path, &error)) {
         s_.openFile = path;
@@ -1028,7 +1041,7 @@ std::filesystem::path App::newGameFile() const {
 }
 
 void App::saveToGamesFolder() {
-    if (busyPracticing()) return;
+    if (busyElsewhere()) return;
     if (!s_.openFile.empty()) {
         std::error_code ec;
         if (!s_.unsaved && std::filesystem::exists(s_.openFile, ec)) {
@@ -1096,7 +1109,7 @@ void App::openFileDialog() {
 }
 
 void App::saveFileDialog() {
-    if (busyPracticing()) return;
+    if (busyElsewhere()) return;
     static const SDL_DialogFileFilter filters[] = {{"PGN game", "pgn"}};
     auto* slot = new std::pair<std::mutex*, std::optional<std::filesystem::path>*>(&dialogMutex_, &dialogSave_);
     const std::filesystem::path dir = gamesFolder();
@@ -1144,7 +1157,7 @@ void App::writeExport(const std::filesystem::path& path, const ExportFile& file)
 }
 
 void App::exportAnnotatedGame() {
-    if (busyPracticing()) return;
+    if (busyElsewhere()) return;
     if (!s_.review) {
         notify("Review the game first: the export has what the review found", theme().info);
         return;
@@ -1153,7 +1166,7 @@ void App::exportAnnotatedGame() {
 }
 
 void App::exportMistakes() {
-    if (busyPracticing()) return;
+    if (busyElsewhere()) return;
     if (!s_.review) {
         notify("Review the game first, to find the mistakes", theme().info);
         return;
@@ -1187,7 +1200,10 @@ void App::copyPgn() {
 }
 
 void App::copyFen() {
-    SDL_SetClipboardText((s_.tamerlane ? viewedTamerlane().toText() : viewedBoard().toFen()).c_str());
+    const std::string text = setup_         ? setup_->editor.fen()
+                             : s_.tamerlane ? viewedTamerlane().toText()
+                                            : viewedBoard().toFen();
+    SDL_SetClipboardText(text.c_str());
     notify(s_.tamerlane ? "Position copied" : "Position copied (FEN)", theme().info);
 }
 
@@ -1198,6 +1214,11 @@ void App::pasteFromClipboard() {
     if (text.empty()) {
         notify("The clipboard is empty", theme().warning);
         return;
+    }
+    if (setup_) {
+        bool read = false;
+        changeSetup([&](PositionEditor& e) { read = e.setFen(text); });
+        if (read) return;
     }
     try {
         loadGame(positionFromText(text), {}, "");
@@ -1226,7 +1247,7 @@ void App::pasteFromClipboard() {
 // ---------- Analysis ----------
 
 void App::startReview() {
-    if (busyPracticing()) return;
+    if (busyElsewhere()) return;
     if (!analysisAllowed()) {
         notify(s_.tamerlane ? "Reviews are for standard chess and Chess960" : "You can review the game once it's over",
                theme().info);
@@ -1368,7 +1389,7 @@ void App::updateTutor() {
     const std::optional<MoveAnalysis> verdict = tutorWorker_.poll();
     if (!verdict) return;
     if (practice_) {
-        practice_->queue.judge(*verdict);
+        practice_->judge(*verdict);
         return;
     }
     if (!s_.tutor.judge(*verdict)) {
@@ -1409,6 +1430,7 @@ std::string App::assistanceText() const {
 }
 
 std::string App::statusText() const {
+    if (setup_) return "Setting up a position";
     const GameStatus s = status();
     switch (s.reason) {
         case GameEndReason::Checkmate:

@@ -53,6 +53,10 @@ std::string App::fitText(const std::string& text, float maxWidth) {
 }
 
 void App::drawBoardArea(ImVec2 pos, ImVec2 size) {
+    if (setup_) {
+        drawSetupArea(pos, size);
+        return;
+    }
     if (s_.tamerlane) {
         drawTamerlaneArea(pos, size);
         return;
@@ -90,9 +94,8 @@ void App::drawBoardArea(ImVec2 pos, ImVec2 size) {
     drawGameOverCard(g);
 }
 
-void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
+void App::drawSquares(ImDrawList* draw, const BoardGeometry& g) {
     const Theme& t = theme();
-    const Board& board = proposed_ ? proposedBoard_ : viewedBoard();
     const float sq = g.squareSize();
     const ImVec4 light = lightSquareColor();
     const ImVec4 dark = darkSquareColor();
@@ -101,13 +104,49 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     draw->AddRect(ImVec2(g.x - 1, g.y - 1), ImVec2(g.x + g.size + 1, g.y + g.size + 1), toU32(t.boardBorder),
                   0, 0, 1.0f);
 
-    // Squares, then highlights on top.
     for (int s = 0; s < 64; ++s) {
         const auto square = static_cast<Square>(s);
         const ImVec2 p(g.squareX(square), g.squareY(square));
         const bool isLight = (fileOf(square) + rankOf(square)) % 2 == 1;
         draw->AddRectFilled(p, ImVec2(p.x + sq, p.y + sq), toU32(isLight ? light : dark));
     }
+}
+
+void App::drawCoordinates(ImDrawList* draw, const BoardGeometry& g) {
+    const float sq = g.squareSize();
+    const ImVec4 light = lightSquareColor();
+    const ImVec4 dark = darkSquareColor();
+    // Coordinates inside the edge squares, in black or white, whichever is easier to read on that square.
+    if (!settings_.showCoordinates) return;
+    const auto ink = [](const ImVec4& square) {
+        const Rgba c = readableOn({square.x, square.y, square.z, 1});
+        return toU32(ImVec4(c.r, c.g, c.b, 0.85f));
+    };
+    ImGui::PushFont(nullptr, std::max(sq / scale_ * 0.2f, std::min(type::MARK, sq / scale_ * 0.3f)));
+    for (int i = 0; i < 8; ++i) {
+        const int file = g.flipped ? 7 - i : i;
+        const Square fileSq = makeSquare(file, g.flipped ? 7 : 0);
+        const char fileChar[2] = {static_cast<char>('a' + file), 0};
+        const bool fileLight = (fileOf(fileSq) + rankOf(fileSq)) % 2 == 1;
+        const ImVec2 fs = ImGui::CalcTextSize(fileChar);
+        draw->AddText(ImVec2(g.squareX(fileSq) + sq - fs.x - sq * 0.03f, g.y + g.size - fs.y),
+                      ink(fileLight ? light : dark), fileChar);
+
+        const int rank = g.flipped ? i : 7 - i;
+        const Square rankSq = makeSquare(g.flipped ? 7 : 0, rank);
+        const char rankChar[2] = {static_cast<char>('1' + rank), 0};
+        const bool rankLight = (fileOf(rankSq) + rankOf(rankSq)) % 2 == 1;
+        draw->AddText(ImVec2(g.x + sq * 0.04f, g.squareY(rankSq) + sq * 0.02f), ink(rankLight ? light : dark),
+                      rankChar);
+    }
+    ImGui::PopFont();
+}
+
+void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
+    const Theme& t = theme();
+    const Board& board = proposed_ ? proposedBoard_ : viewedBoard();
+    const float sq = g.squareSize();
+    drawSquares(draw, g); // highlights go on top
     const auto tint = [&](Square s, const ImVec4& c) {
         if (s == NO_SQUARE) return;
         const ImVec2 p(g.squareX(s), g.squareY(s));
@@ -157,31 +196,7 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         }
     }
 
-    // Coordinates inside the edge squares, in black or white, whichever is easier to read on that square.
-    if (settings_.showCoordinates) {
-        const auto ink = [](const ImVec4& square) {
-            const Rgba c = readableOn({square.x, square.y, square.z, 1});
-            return toU32(ImVec4(c.r, c.g, c.b, 0.85f));
-        };
-        ImGui::PushFont(nullptr, std::max(sq / scale_ * 0.2f, std::min(type::MARK, sq / scale_ * 0.3f)));
-        for (int i = 0; i < 8; ++i) {
-            const int file = g.flipped ? 7 - i : i;
-            const Square fileSq = makeSquare(file, g.flipped ? 7 : 0);
-            const char fileChar[2] = {static_cast<char>('a' + file), 0};
-            const bool fileLight = (fileOf(fileSq) + rankOf(fileSq)) % 2 == 1;
-            const ImVec2 fs = ImGui::CalcTextSize(fileChar);
-            draw->AddText(ImVec2(g.squareX(fileSq) + sq - fs.x - sq * 0.03f, g.y + g.size - fs.y),
-                          ink(fileLight ? light : dark), fileChar);
-
-            const int rank = g.flipped ? i : 7 - i;
-            const Square rankSq = makeSquare(g.flipped ? 7 : 0, rank);
-            const char rankChar[2] = {static_cast<char>('1' + rank), 0};
-            const bool rankLight = (fileOf(rankSq) + rankOf(rankSq)) % 2 == 1;
-            draw->AddText(ImVec2(g.x + sq * 0.04f, g.squareY(rankSq) + sq * 0.02f), ink(rankLight ? light : dark),
-                          rankChar);
-        }
-        ImGui::PopFont();
-    }
+    drawCoordinates(draw, g);
 
     // The move being animated, if any.
     std::optional<Animation> anim = animation_;
@@ -800,7 +815,7 @@ void App::drawTutorCard(const BoardGeometry& g) {
 void App::drawGameOverCard(const BoardGeometry& g) {
     const GameStatus status = this->status();
     if (!status.isOver() || s_.gameOverDismissed || !live() || animation_ || tamerlaneAnimation_ ||
-        s_.tutor.waiting() || practice_) {
+        s_.tutor.waiting() || aside_) {
         gameOverCardShown_ = false;
         return;
     }

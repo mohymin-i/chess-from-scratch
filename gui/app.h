@@ -57,6 +57,7 @@
 #include "paths.h"
 #include "piece_renderer.h"
 #include "piece_set.h"
+#include "position_editor.h"
 #include "practice.h"
 #include "settings.h"
 #include "sound.h"
@@ -167,11 +168,21 @@ private:
         Tutor tutor;
     };
 
-    // Practicing: the queue of positions, and the game they came from, set aside meanwhile.
-    struct PracticeMode {
-        Practice queue;
-        Session away;
-        Clock::time_point started;
+    // The game while the board is used for something else: practicing its mistakes, or setting up a position.
+    struct Aside {
+        Session game;
+        Clock::time_point since;
+    };
+
+    struct SetupMode {
+        explicit SetupMode(const Board& start) : editor(start), before(start) {}
+        PositionEditor editor;
+        SetupInput input;
+        std::vector<PositionEditor> undo;
+        PositionEditor before; // the mouse button was pressed
+        int button = 0;        // the one that was
+        char fen[128] = {};    // in its text field
+        bool typing = false;   // there
     };
 
     struct Toast {
@@ -212,7 +223,7 @@ private:
     void newGameAsChosen(); // in the Play view
     // The same against the same opponent and clock, but from the position on the board, which may be an earlier one.
     void playFromHere();
-    bool canPlayFromHere() const { return !practice_ && !gameFromHere().status().isOver(); }
+    bool canPlayFromHere() const { return !aside_ && !gameFromHere().status().isOver(); }
     AnyGame gameFromHere() const; // a new one, which knows nothing of the moves that led there
     GameChoice chosenGame() const;
     std::optional<TimeControl> chosenClock() const; // in the Play view; nullopt for none
@@ -233,8 +244,8 @@ private:
     std::string numberedMove(int ply) const;
     // Whether the engine may look at the position: not in Tamerlane chess, which it doesn't know, and not while a game
     // against another person is on, which is between the two of them.
-    // Nor while practicing, where it would give the answer away.
-    bool analysisAllowed() const { return !s_.tamerlane && !onlineGameOn() && !practice_; }
+    // Nor while practicing, where it would give the answer away, or setting up a position, which may not be one yet.
+    bool analysisAllowed() const { return !s_.tamerlane && !onlineGameOn() && !aside_; }
     bool evalBarShown() const { return settings_.showEvalBar && analysisAllowed(); }
     bool botThinking() const { return botWorker_.busy() || pendingReply_ || tamerlaneWorker_.busy() || tamerlaneReply_; }
     void endGame(const std::function<void(AnyGame&)>& how); // by resigning or the clock
@@ -306,7 +317,7 @@ private:
     }
 
     // ---- Playing online (gui/app_online.cpp) ----
-    bool onlineMatch() const { return online_ && online_->started; }
+    bool onlineMatch() const { return online_ && online_->started && !aside_; } // the game on the board is one
     bool onlineGameOn() const { return onlineMatch() && !status().isOver(); }
     std::string onlineName() const; // the other player's
     void pollOnline();
@@ -390,7 +401,6 @@ private:
     std::optional<Color> practicePlayer() const;
     bool hasMistakesToPractice() const; // in the review of the game on the board
     void startPractice();
-    void endPractice(); // back to the game, if there's anything to come back from
     void showPracticePosition();
     void practiceMoved(Move move);
     void practiceAgain();
@@ -398,7 +408,19 @@ private:
     void practiceNext();
     void practiceEnter(); // the obvious next step
     void drawPracticeView();
-    bool busyPracticing(); // true, and says so, while practicing: for what's about the game that's been set aside
+    // Practicing and setting up a position set the game aside, with its clocks stopped, for one called `event`.
+    void setAside(const std::string& event);
+    void backToGame();     // if there's one to go back to
+    bool busyElsewhere();  // true, and says so, while it's set aside: for what's about that game
+
+    // ---- Setting up a position (app_setup.cpp) ----
+    void startSetup();
+    void playSetup(); // as a new game, against the opponent and with the clock chosen in the Play view
+    void changeSetup(const std::function<void(PositionEditor&)>& how); // so that it can be undone
+    void undoSetup();
+    void drawSetupArea(ImVec2 pos, ImVec2 size);
+    void drawSetupTray(ImVec2 pos, float width, float height, Color color, bool eraser); // the pieces to choose from
+    void drawSetupSection(); // in the Play view
     void playOn();
     void toggleTutor();
     // "You used 2 hints and 1 tutor tip", for a game where either player had any help; otherwise empty.
@@ -441,6 +463,8 @@ private:
     // Board area (gui/app_board.cpp).
     void drawBoardArea(ImVec2 pos, ImVec2 size);
     void drawBoard(ImDrawList* draw, const BoardGeometry& g);
+    void drawSquares(ImDrawList* draw, const BoardGeometry& g);
+    void drawCoordinates(ImDrawList* draw, const BoardGeometry& g);
     void drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float height, Color color);
     void drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size);
     void drawPromotionPicker(ImDrawList* draw, const BoardGeometry& g);
@@ -493,7 +517,9 @@ private:
     ImFont* monoFont_ = nullptr;
 
     Session s_;
-    std::optional<PracticeMode> practice_;
+    std::optional<Aside> aside_;        // while practicing or setting up a position
+    std::optional<Practice> practice_;
+    std::optional<SetupMode> setup_;
     bool gameOverCardShown_ = false; // last frame, so its pop starts when it appears
     double gameOverShownAt_ = -1e9;  // ImGui time
     int checkRipplePly_ = -1;        // the position in check whose ripple has been started, or -1
@@ -578,6 +604,8 @@ private:
     Glide newGameColorGlide_;
     Glide onlineColorGlide_;
     Glide newGameClockGlide_;
+    Glide setupSideGlide_;
+    Glide setupEnPassantGlide_;
     Glide opponentGlide_{Glide::Curve::EaseOut};
     Glide activityGlide_{Glide::Curve::EaseOut};
     Glide panelTabGlide_;

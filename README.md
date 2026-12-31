@@ -94,6 +94,9 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
   drag along it to run through the game.
 - Wonder how it could have gone? Step back to any position and press Play from here to start a new game there, against
   the opponent and with the clock chosen in the Play view.
+- Set up any position yourself: press Set up a position in the Play view, drag the pieces where you want them, say whose
+  move it is, and play it against anyone. Click a piece next to the board to put down several, right-click to take one
+  away. Your game waits meanwhile.
 - Offer a draw: a bot takes it when it stands worse, or late in a level game. Two players on one computer agree on it
   together.
 - Practice your mistakes: after a review, the positions where you went wrong come back one at a time, to find a better
