@@ -6,6 +6,7 @@
 #include <thread>
 
 #include "board_view.h"
+#include "chess960.h"
 #include "tamerlane_view.h"
 #include "test_framework.h"
 #include "variant.h"
@@ -210,4 +211,22 @@ TEST(variants_tamerlane_bot_replies_in_the_background) {
     worker.cancel();
     CHECK(std::chrono::steady_clock::now() - before < std::chrono::seconds(5));
     CHECK(!worker.busy() && !worker.poll());
+}
+
+TEST(variants_any_game_knows_whether_it_began_as_usual) {
+    CHECK(AnyGame(Game()).usualStart());
+    Game played;
+    CHECK(played.playUci("e2e4"));
+    CHECK(AnyGame(played).usualStart());                // however far it has gone
+    CHECK(!AnyGame(Game(played.board())).usualStart()); // but not one that began from there
+    for (const int number : {0, 518, 959}) CHECK(AnyGame(Game(chess960Start(number))).usualStart());
+    Game shuffled(chess960Start(0));
+    CHECK(shuffled.play(shuffled.legalMoves()[0]));
+    CHECK(!AnyGame(Game(shuffled.board())).usualStart());
+    for (const tl::Setup setup : {tl::Setup::Masculine, tl::Setup::Feminine, tl::Setup::Third}) {
+        tl::Game game(setup);
+        CHECK(AnyGame(game).usualStart());
+        CHECK(game.play(game.legalMoves()[0]));
+        CHECK(!AnyGame(tl::Game(game.position())).usualStart());
+    }
 }

@@ -189,6 +189,7 @@ private:
         Variant variant = Variant::Standard;
         int chess960Start = -1; // -1 for a random one
         tamerlane::Setup setup = tamerlane::Setup::Masculine;
+        std::optional<AnyGame> from = std::nullopt; // a game to start as this one does, whatever the rest says
     };
 
     // A match with another copy of the app (online.h), over a connection to it (net_link.h).
@@ -207,6 +208,10 @@ private:
     // ---- Games ----
     void newGame(int opponent, int color, std::optional<TimeControl> timeControl, GameChoice choice);
     void newGameAsChosen(); // in the Play view
+    // The same against the same opponent and clock, but from the position on the board, which may be an earlier one.
+    void playFromHere();
+    bool canPlayFromHere() const { return !practice_ && !gameFromHere().status().isOver(); }
+    AnyGame gameFromHere() const; // a new one, which knows nothing of the moves that led there
     GameChoice chosenGame() const;
     std::optional<TimeControl> chosenClock() const; // in the Play view; nullopt for none
     GameChoice sameGameAgain() const; // for a rematch

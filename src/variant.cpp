@@ -2,6 +2,8 @@
 
 #include <exception>
 
+#include "chess960.h"
+
 namespace {
 constexpr std::string_view NAMES[NUM_VARIANTS] = {"Standard chess", "Chess960", "Tamerlane chess"};
 constexpr std::string_view KEYS[NUM_VARIANTS] = {"standard", "chess960", "tamerlane"};
@@ -31,6 +33,15 @@ Variant AnyGame::variant() const {
 
 std::string AnyGame::startText() const {
     return standard() ? standard()->startingBoard().toFen() : tamerlane()->positions().front().toText();
+}
+
+bool AnyGame::usualStart() const {
+    if (const Game* game = standard()) {
+        const Board& start = game->startingBoard();
+        return start.isChess960() ? chess960Number(start).has_value() : start.toFen() == Board().toFen();
+    }
+    const ::tamerlane::Position& start = tamerlane()->positions().front();
+    return start.toText() == ::tamerlane::Position::start(start.setup()).toText();
 }
 
 Color AnyGame::sideToMove() const {

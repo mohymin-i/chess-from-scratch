@@ -265,7 +265,9 @@ App::GameChoice App::chosenGame() const {
 
 App::GameChoice App::sameGameAgain() const {
     GameChoice c = chosenGame();
-    c.variant = currentGame().variant();
+    const AnyGame game = currentGame();
+    c.variant = game.variant();
+    if (!game.usualStart()) c.from = game;
     if (s_.tamerlane) c.setup = s_.tamerlane->positions().front().setup();
     // A random start means a new one each game, rematches too.
     if (c.variant == Variant::Chess960 && c.chess960Start >= 0) {
@@ -275,6 +277,10 @@ App::GameChoice App::sameGameAgain() const {
 }
 
 AnyGame App::startOf(const GameChoice& choice) {
+    if (choice.from) {
+        if (const Game* game = choice.from->standard()) return AnyGame(Game(game->startingBoard()));
+        return AnyGame(tamerlane::Game(choice.from->tamerlane()->positions().front()));
+    }
     switch (choice.variant) {
         case Variant::Tamerlane: return AnyGame(tamerlane::Game(choice.setup));
         case Variant::Chess960: {
@@ -294,6 +300,21 @@ std::optional<TimeControl> App::chosenClock() const {
 }
 
 void App::newGameAsChosen() { newGame(newGameOpponent_, newGameColor_, chosenClock(), chosenGame()); }
+
+AnyGame App::gameFromHere() const {
+    return s_.tamerlane ? AnyGame(tamerlane::Game(viewedTamerlane())) : AnyGame(Game(viewedBoard()));
+}
+
+void App::playFromHere() {
+    if (busyPracticing()) return;
+    if (!canPlayFromHere()) {
+        notify("The game is over in this position", theme().info);
+        return;
+    }
+    GameChoice choice = chosenGame();
+    choice.from = gameFromHere();
+    newGame(newGameOpponent_, newGameColor_, chosenClock(), choice);
+}
 
 void App::newGame(int opponent, int color, std::optional<TimeControl> timeControl, GameChoice choice) {
     if (askToLeaveOnline([=, this] { newGame(opponent, color, timeControl, choice); })) return;
@@ -330,7 +351,7 @@ void App::newGame(int opponent, int color, std::optional<TimeControl> timeContro
     tamerlaneAnimation_.reset();
     afterGameChanged();
 
-    settings_.variant = variantKey(choice.variant);
+    if (!choice.from) settings_.variant = variantKey(choice.variant);
     settings_.opponent = opponent > 0 ? builtInBots()[opponent - 1].name : "Human";
     settings_.color = color;
     settings_.timeControl = s_.timeControl ? s_.timeControl->toPgnTag() : "";

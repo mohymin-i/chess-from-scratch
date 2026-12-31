@@ -29,6 +29,8 @@ public:
 
     Variant variant() const;
     std::string startText() const;
+    // Whether it began the way games of its kind do, rather than from a position someone set up or picked.
+    bool usualStart() const;
     const Game* standard() const { return std::get_if<Game>(&game_); }
     const tamerlane::Game* tamerlane() const { return std::get_if<tamerlane::Game>(&game_); }
 
