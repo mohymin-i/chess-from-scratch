@@ -18,6 +18,7 @@ _The planned pull requests for this project, in the order they should land. Writ
   reductions, several threads for Zenith and the analysis (not in the original plan), background thinking, six bots
   (see [BOTS.md](BOTS.md)), and the testing harness (`chess_bench` for speed and a bench signature, `chess_ratings` for
   matches with error margins), and #51 (evaluation bar, best line and hints).
+- **The engine in other chess programs:** #62 (`chess_uci`, a small program that speaks UCI).
 - **Tooling:** CI on macOS, Linux and Windows (#5); property tests that feed damaged FEN and PGN to the parsers (#52 without
   libFuzzer); benchmarks with performance floors (#53 without a coverage report); packaging and releases (#54: a
   universal macOS disk image, a Windows `.zip` and a Linux `.tar.gz` with SDL linked in, drafted as a GitHub release
@@ -30,7 +31,7 @@ _The planned pull requests for this project, in the order they should land. Writ
   [MULTIPLAYER.md](MULTIPLAYER.md)). What online play still needs: a server that pairs players up, so nobody has to
   set up a network, encryption with it, and time that's kept somewhere neither player controls.
 - **Not started:** #33 and #34 (piece-set creator, font export) and #36-#38 (theme files, image boards, theme editor).
-  #50 (opening book) and #62 (UCI) wait on decisions.
+  #50 (opening book) waits on a decision.
 
 The CLI version has been scrapped, so the game is graphical.
 
@@ -375,10 +376,10 @@ ratings are approximate.
 Move confirmation (optional), premoves, takebacks against bots, choosing your color, hints (a limited number per
 game, marked as assisted), and right-click arrows and square highlights.
 
-**#62 UCI protocol for the engine** (M, decision)
+**#62 UCI protocol for the engine** (M)
 Lets the engine run inside other chess programs (En Croissant, Cute Chess) and play engine tournaments, which is
-the usual way to measure strength (#48, #60). This is an engine protocol, not a game interface, but it is a small
-command-line program, so it needs a decision given that the CLI version was scrapped.
+the usual way to measure strength (#48, #60). **Decided: yes,** as a small program of its own, `chess_uci`. The CLI
+version was scrapped as a way to play; this isn't one, but an engine protocol for other programs to use.
 
 Sources:
 [Lichess forum: why you prefer Lichess](https://lichess.org/forum/general-chess-discussion/why-you-prefer-lichess-over-chesscom-which-chesscom-features-you-miss-on-lichesscom),

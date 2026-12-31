@@ -14,6 +14,8 @@ The chess engine is in place, and the first version of the graphical app is play
   tapered evaluation: material and piece-square tables, mobility, threats and hanging pieces, king safety (attack
   units, safe checks, pawn shelter and storms), pawn structure (passed, connected, backward, isolated and doubled
   pawns, cached by pawn hash), outposts, rook files and endgame scaling.
+- **In other chess programs:** the engine also comes as a program of its own that speaks UCI, for Cute Chess, En
+  Croissant and the like (see below).
 - **Bots:** six difficulty levels with different playing styles, from a beginner-friendly but still tricky level 1
   to full strength, about 400 Elo apart, with ratings measured in bot-vs-bot matches. See [docs/BOTS.md](docs/BOTS.md).
 - **Saved games and review:** SAN and PGN (with per-move think times), and a post-game review with accuracy scores,
@@ -113,6 +115,30 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
 - Sound effects for moves, captures, castling, checks and the end of a game, with a volume setting. They're
   synthesized when the app starts (`gui/sound_synth.cpp`), so there are no audio files to ship.
 
+## The engine in other chess programs
+
+`chess_uci` is the engine without the app. It speaks the
+[Universal Chess Interface](https://backscattering.de/chess/uci/), so programs like
+[Cute Chess](https://cutechess.com) and [En Croissant](https://encroissant.org) can play against it, analyze with it and
+enter it in tournaments. It doesn't need SDL3:
+
+```sh
+cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release --parallel --target chess_uci
+```
+
+Then add `build-release/chess_uci` (`build-release\Release\chess_uci.exe` with Visual Studio) as an engine in the other
+program. It plays at full strength, without the bots' styles, and has these options:
+
+| Option | Meaning |
+|---|---|
+| `Hash` | Memory for positions it has already looked at, in MB (128) |
+| `Threads` | Threads to search with (1). More are stronger, up to the number of cores the computer has |
+| `Clear Hash` | Forgets those positions |
+| `UCI_Chess960` | Chess960 castling. The other program sets this by itself |
+
+It shows one line of play at a time (no `MultiPV`) and doesn't think while the other side does.
+
 ## Export formats
 
 Games can be exported for analysis in Lichess, ChessBase, En Croissant, Scid or any other chess program, and
@@ -153,7 +179,7 @@ The search, the online games and the app's background work use several threads. 
 ```sh
 cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCHESS_SANITIZE_THREADS=ON
 cmake --build build-tsan --target chess_tests
-for part in table_ threads_ worker_ online analysis; do ./build-tsan/chess_tests $part; done
+for part in table_ threads_ worker_ uci_ online analysis; do ./build-tsan/chess_tests $part; done
 ```
 
 If it stops with "unexpected memory mapping" on Linux, put `setarch -R` in front of the program.
@@ -165,6 +191,7 @@ What `ctest` runs:
 | Test | What it checks |
 |---|---|
 | `unit_tests` | Every module case by case, plus property tests (`tests/property_tests.cpp`): seeded random games where each position must satisfy rules like "legal moves equal the pseudo-legal moves that don't leave the king in check", "every move survives SAN, UCI and FEN round trips", "the evaluation is the same with colors flipped" and "a damaged PGN file reads or throws `PgnError`, nothing else" |
+| `uci_program` | Starts `chess_uci` and holds a short conversation with it, as another chess program would |
 | `perft_deep` (`slow`) | Move generation against published perft counts, deeper than the unit tests go |
 | `property_fuzz` (`slow`) | The property tests with 20 times the random positions |
 | `bot_matches` (`slow`) | Each bot level beats the one below it, and a whole bot game survives PGN and review |

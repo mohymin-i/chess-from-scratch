@@ -46,6 +46,7 @@ add_library(chess_core
         src/pgn.cpp
         src/eval.cpp
         src/search.cpp
+        src/uci.cpp
         src/bot.cpp
         src/chess960.cpp
         src/tamerlane.cpp
@@ -59,6 +60,11 @@ target_include_directories(chess_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 # Game review can analyze positions on several threads.
 find_package(Threads REQUIRED)
 target_link_libraries(chess_core PUBLIC Threads::Threads)
+
+# The engine as a program of its own, for chess programs that speak UCI, such as Cute Chess and En Croissant.
+add_executable(chess_uci src/uci_main.cpp)
+target_link_libraries(chess_uci PRIVATE chess_core)
+target_compile_definitions(chess_uci PRIVATE CHESS_VERSION="${PROJECT_VERSION}")
 
 # ---- Tests: run with `ctest --test-dir <build dir> --output-on-failure` ----
 enable_testing()
@@ -76,6 +82,7 @@ add_executable(chess_tests
         tests/game_tests.cpp
         tests/engine_tests.cpp
         tests/threads_tests.cpp
+        tests/uci_tests.cpp
         tests/notation_tests.cpp
         tests/analysis_tests.cpp
         tests/savegame_tests.cpp
@@ -88,6 +95,12 @@ add_executable(chess_tests
 # chess_tests links chess_core through chess_ui (below); linking both would list chess_core twice.
 
 add_test(NAME unit_tests COMMAND chess_tests)
+
+# The unit tests drive the UCI engine as a class; this runs the program itself, through its standard input and output.
+add_test(NAME uci_program
+        COMMAND ${CMAKE_COMMAND} -DPROGRAM=$<TARGET_FILE:chess_uci>
+        -DINPUT=${CMAKE_CURRENT_SOURCE_DIR}/tests/uci_program.txt
+        -P ${CMAKE_CURRENT_SOURCE_DIR}/tests/uci_program.cmake)
 
 # Deep perft takes a few seconds, so it's a separate test labeled "slow".
 # Skip it with `ctest -LE slow`; run only it with `ctest -L slow`.

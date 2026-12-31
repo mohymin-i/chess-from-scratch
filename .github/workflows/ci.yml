@@ -70,7 +70,7 @@ jobs:
       # setarch -R: GCC's ThreadSanitizer can't start when the system spreads programs over too much of the memory.
       - name: Test
         run: |
-          for part in table_ threads_ worker_ online analysis; do
+          for part in table_ threads_ worker_ uci_ online analysis; do
             setarch -R ./build/chess_tests $part
           done
 
