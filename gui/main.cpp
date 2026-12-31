@@ -93,6 +93,43 @@ void pushScriptedDrags(const App& app, SDL_Window* window, const std::vector<Scr
     }
 }
 
+// Types into whatever has the keyboard, for the CHESS_GUI_TYPE dev hook. A line break is the Enter key. `text` has to
+// last until the events have been handled.
+void pushScriptedText(SDL_Window* window, const std::string& text) {
+    SDL_Event e{};
+    if (text == "\n") {
+        for (const bool down : {true, false}) {
+            e = {};
+            e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+            e.key.windowID = SDL_GetWindowID(window);
+            e.key.scancode = SDL_SCANCODE_RETURN;
+            e.key.key = SDLK_RETURN;
+            e.key.down = down;
+            SDL_PushEvent(&e);
+        }
+        return;
+    }
+    e.type = SDL_EVENT_TEXT_INPUT;
+    e.text.windowID = SDL_GetWindowID(window);
+    e.text.text = text.c_str();
+    SDL_PushEvent(&e);
+}
+
+// Splits "20:one;40:two" into what to do and the frame to do it on. An item without a frame gets frame -1.
+std::vector<std::pair<int, std::string>> parseScript(const std::string& script) {
+    std::vector<std::pair<int, std::string>> items;
+    for (std::size_t start = 0; start <= script.size();) {
+        const std::size_t end = std::min(script.find(';', start), script.size());
+        const std::string item = script.substr(start, end - start);
+        const std::size_t digits = item.find_first_not_of("0123456789");
+        const bool timed = digits != std::string::npos && digits > 0 && item[digits] == ':';
+        if (timed) items.emplace_back(std::atoi(item.c_str()), item.substr(digits + 1));
+        else if (!item.empty()) items.emplace_back(-1, item);
+        start = end + 1;
+    }
+    return items;
+}
+
 // Says why the app can't start, in a message box as well: a Windows app has no console to print to.
 void reportStartupFailure(const char* what) {
     const std::string message = std::string(what) + ": " + SDL_GetError();
@@ -167,6 +204,7 @@ int main(int argc, char** argv) {
     //                                     given frame
     //   CHESS_GUI_DRAGS="20:e2e4;40:g1f3"  drag a piece with the mouse, starting on the given frame
     //   CHESS_GUI_DRAGS="20:120,400;40:120,400>200,400"  click a point in the window, or drag between two
+    //   CHESS_GUI_TYPE=$'30:carlsen;40:\n'  type into the text field in use, and press Enter
     //   CHESS_GUI_ONLINE="host:ABC234"  wait for another app with this join code (on online_port in settings.ini), or
     //   CHESS_GUI_ONLINE="join:127.0.0.1:29960#ABC234"  join one
     const char* screenshotPath = std::getenv("CHESS_GUI_SCREENSHOT");
@@ -180,19 +218,13 @@ int main(int argc, char** argv) {
         };
         std::vector<std::pair<int, std::string>> laterCommands; // by the frame they run on
         if (const char* commands = std::getenv("CHESS_GUI_COMMAND")) {
-            std::string list = commands;
-            for (std::size_t start = 0; start <= list.size();) {
-                const std::size_t end = std::min(list.find(';', start), list.size());
-                const std::string item = list.substr(start, end - start);
-                const std::size_t digits = item.find_first_not_of("0123456789");
-                if (digits != std::string::npos && digits > 0 && item[digits] == ':') {
-                    laterCommands.emplace_back(std::atoi(item.c_str()), item.substr(digits + 1));
-                } else {
-                    runCommand(item);
-                }
-                start = end + 1;
+            for (auto& [frame, name] : parseScript(commands)) {
+                if (frame < 0) runCommand(name);
+                else laterCommands.emplace_back(frame, std::move(name));
             }
         }
+        std::vector<std::pair<int, std::string>> typing;
+        if (const char* text = std::getenv("CHESS_GUI_TYPE")) typing = parseScript(text);
         // A game to open, as when a file is opened with the app. Anything starting with a dash is meant as an option,
         // which there are none of.
         if (argc > 1 && argv[1][0] != '-') app.openFile(argv[1]);
@@ -213,6 +245,9 @@ int main(int argc, char** argv) {
             pushScriptedDrags(app, window, drags, frameCount);
             for (const auto& [frame, name] : laterCommands) {
                 if (frame == frameCount) runCommand(name);
+            }
+            for (const auto& [frame, text] : typing) {
+                if (frame == frameCount) pushScriptedText(window, text);
             }
             while (SDL_PollEvent(&event)) {
                 busyFrames = 3;

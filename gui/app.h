@@ -47,6 +47,7 @@
 #include "exports.h"
 #include "game.h"
 #include "game_clock.h"
+#include "game_file.h"
 #include "hints.h"
 #include "imgui.h"
 #include "motion.h"
@@ -155,6 +156,7 @@ private:
         bool flipped = false;
         bool gameOverDismissed = false;
         std::filesystem::path openFile; // the file the game came from or was saved to
+        int fileGame = -1;              // which of gameFile_'s games it is, or -1
         std::string savedText;          // fileText() when the game was last read from a file or saved to one, or ""
         bool unsaved = false;           // whether it's different now
         std::optional<GameAnalysis> review;
@@ -326,9 +328,13 @@ private:
 
     // ---- Files and clipboard ----
     bool writeGame(const std::filesystem::path& path, std::string* error) const;
-    // Opens the first game in PGN text that can be read. Throws PgnError if there are games but none can. Returns how
-    // many can.
-    int openPgn(const std::string& text, const std::string& source);
+    // Opens the first game in PGN text that can be read, and lists them all in the Games view if there are more. `path`
+    // is empty for text that isn't from a file. Throws PgnError if there are games but none can be read. Returns how
+    // many there are.
+    int openPgn(const std::string& text, const std::filesystem::path& path);
+    void openFromFile(int game); // one of gameFile_'s
+    void cameFrom(const std::filesystem::path& path); // the game just loaded, so that's where it's saved
+    void drawGameFile();
     // A position as FEN text, of whichever game it belongs to. Throws, saying what's wrong with it.
     static AnyGame positionFromText(const std::string& text);
     std::string gameText(bool times) const;
@@ -582,6 +588,9 @@ private:
 
     std::deque<Toast> toasts_;
     std::vector<std::filesystem::path> explorerFiles_;
+    std::optional<GameFile> gameFile_; // the last file opened with more than one game
+    char gameFileSearch_[80] = {};
+    bool scrollToGame_ = false; // to the open one, in the list of them
     Clock::time_point explorerScanned_;
 
     std::mutex dialogMutex_;
