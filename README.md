@@ -97,7 +97,7 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
   app's data folder and show in the Games view; PGN and FEN files can also be opened, dropped on the window, pasted or
   given on the command line. A game that another one replaces is kept in the Games view too (Settings can turn that
   off). Saving a game you opened keeps its event, date and ratings, and never writes over a file that has other games,
-  comments or variations in it: you get a copy instead.
+  comments or variations in it: you get a copy instead. If a game in a file can't be read, the others still open.
 - Themes: GitHub Dark (the default), GitHub Light, VS Code Dark+ and VS Code Light+, plus GitHub Dark Colorblind and
   GitHub Light Colorblind, which don't rely on telling red from green. There's a choice of board colors, and Settings
   says so if a highlight is hard to see on the ones you pick. There's also an interface size setting. The evaluation

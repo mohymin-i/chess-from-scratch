@@ -103,6 +103,14 @@ std::string joinPgn(const std::vector<std::string>& games);
 // Throws PgnError on an illegal or unreadable move, a bad FEN tag or broken syntax.
 std::vector<PgnGame> parsePgn(std::string_view text);
 
+// The same, for files from anywhere: a game that can't be read is left out and the rest are still read. Never throws
+// PgnError. `problems` has what parsePgn would have said about each game that was left out.
+struct PgnFile {
+    std::vector<PgnGame> games;
+    std::vector<std::string> problems;
+};
+PgnFile readPgn(std::string_view text);
+
 // The PGN result token for a game's current status.
 std::string resultToken(const GameStatus& status);
 
