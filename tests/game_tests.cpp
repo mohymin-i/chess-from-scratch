@@ -44,6 +44,48 @@ TEST(game_threefold_repetition) {
     CHECK(game.status() == (GameStatus{GameResult::Draw, GameEndReason::ThreefoldRepetition}));
 }
 
+TEST(game_goes_on_when_nobody_claims_the_draw) {
+    Game game;
+    playAll(game, {"g1f3", "g8f6", "f3g1", "f6g8", "g1f3", "g8f6", "f3g1", "f6g8"});
+    CHECK(!game.playUci("e2e4")); // over, unless told otherwise
+    game.playOn();
+    CHECK(!game.status().isOver());
+    CHECK(game.playUci("g1f3"));
+    // That was for one position only. This one has been there three times as well.
+    CHECK(game.status().reason == GameEndReason::ThreefoldRepetition);
+    game.playOn();
+    CHECK(game.playUci("e7e5"));
+    CHECK(!game.status().isOver());
+
+    // Taking moves back returns to the draw, and they can be played again.
+    CHECK(game.undo());
+    CHECK(game.undo());
+    CHECK(game.status().reason == GameEndReason::ThreefoldRepetition);
+    CHECK(game.redo());
+    CHECK(game.redo());
+    CHECK_EQ(game.moves().size(), std::size_t(10));
+    CHECK(!game.status().isOver());
+
+    // The 50-move rule is the same, and the player can still lose.
+    Game rook = fromFen("4k3/8/8/8/8/8/8/R3K3 w - - 100 70");
+    CHECK(rook.status().reason == GameEndReason::FiftyMoveRule);
+    rook.playOn();
+    rook.resign(Color::Black);
+    CHECK(rook.status() == (GameStatus{GameResult::WhiteWins, GameEndReason::Resignation}));
+
+    // Nothing else can be played on after.
+    Game mated = fromFen("rnb1kbnr/pppp1ppp/8/4p3/6Pq/5P2/PPPPP2P/RNBQKBNR w KQkq - 1 3");
+    mated.playOn();
+    CHECK(mated.status().reason == GameEndReason::Checkmate);
+    Game bare = fromFen("4k3/8/8/8/8/8/8/4K1N1 w - - 0 1");
+    bare.playOn();
+    CHECK(bare.status().reason == GameEndReason::InsufficientMaterial);
+    Game resigned;
+    resigned.resign(Color::White);
+    resigned.playOn();
+    CHECK(!resigned.playUci("e2e4"));
+}
+
 // Same piece placement but different castling rights is a different position.
 TEST(game_repetition_respects_castling_rights) {
     Game game;

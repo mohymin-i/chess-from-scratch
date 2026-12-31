@@ -80,6 +80,7 @@ bool Game::play(Move move, std::optional<int> thinkTimeMs) {
     moves_.push_back(move);
     times_.push_back(thinkTimeMs && *thinkTimeMs >= 0 ? thinkTimeMs : std::nullopt);
     hashes_.push_back(board_.hash());
+    drawUnclaimed_ = false;
     redo_.clear();
     refresh();
     return true;
@@ -97,6 +98,7 @@ void Game::setMoveTime(std::size_t index, std::optional<int> thinkTimeMs) {
 bool Game::undo() {
     if (moves_.empty()) return false;
     manualEnd_.reset();
+    drawUnclaimed_ = false;
     board_.unmakeMove(moves_.back(), undos_.back());
     redo_.emplace_back(moves_.back(), times_.back());
     moves_.pop_back();
@@ -112,6 +114,7 @@ bool Game::redo() {
     const auto [move, time] = redo_.back();
     redo_.pop_back();
     auto rest = std::move(redo_);
+    playOn(); // as the players did the first time
     const bool ok = play(move, time); // clears redo_, so restore the rest afterwards
     redo_ = std::move(rest);
     return ok;
@@ -162,6 +165,7 @@ GameStatus Game::status() const {
         return {GameResult::Draw, GameEndReason::Stalemate};
     }
     if (isInsufficientMaterial(board_)) return {GameResult::Draw, GameEndReason::InsufficientMaterial};
+    if (drawUnclaimed_) return {};
     if (board_.halfmoveClock() >= 100) return {GameResult::Draw, GameEndReason::FiftyMoveRule};
     if (repetitionCount() >= 3) return {GameResult::Draw, GameEndReason::ThreefoldRepetition};
     return {};

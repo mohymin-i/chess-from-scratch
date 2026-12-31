@@ -6,6 +6,7 @@
 
 #include "analysis.h"
 #include "bot.h"
+#include "pgn.h"
 #include "test_framework.h"
 
 namespace {
@@ -318,6 +319,38 @@ TEST(analysis_on_several_threads) {
     CHECK(calls >= 1);
     CHECK(cancelled.moves.size() < 7);
     for (std::size_t i = 0; i < cancelled.moves.size(); ++i) CHECK(cancelled.moves[i].played == game.moves()[i]);
+}
+
+// Nobody claimed the draw after the third repetition, and the very next move was a blunder.
+TEST(analysis_goes_on_after_an_unclaimed_draw) {
+    const Game game = parsePgn("1. e4 e5 2. Bc4 Nc6 3. Qh5 Qe7 4. Qd1 Qd8 5. Qh5 Qe7 6. Qd1 Qd8 7. Qh5 Nf6 "
+                               "8. Qxf7# 1-0").at(0).game;
+    for (const int threads : {1, 3}) {
+        AnalysisSettings settings = shallow();
+        settings.threads = threads;
+        const GameAnalysis review = analyzeGame(game, settings);
+        CHECK_EQ(review.moves.size(), std::size_t(15));
+        if (review.moves.size() != 15) return;
+        const MoveAnalysis& blunder = review.moves[13];
+        CHECK(blunder.quality == MoveQuality::Blunder);
+        CHECK(!blunder.best.isNull());
+    }
+    // The tutor looks at one move, with the game as it was before it.
+    Game justPlayed = game;
+    justPlayed.undo();
+    Searcher searcher(8);
+    SearchLimits limits;
+    limits.maxDepth = 5;
+    const std::optional<MoveAnalysis> last = analyzeLastMove(searcher, justPlayed, limits);
+    CHECK(last && last->quality == MoveQuality::Blunder && !last->best.isNull());
+
+    // White is a queen up, but ran out of time on the third repetition: Black's last move isn't judged as a draw.
+    const std::string queenUp = "1. e4 e5 2. Nf3 Qg5 3. Nxg5 Nf6 4. Nf3 Ng8 5. Ng5 Nf6 6. Nf3 Ng8 7. Ng5 Nf6 ";
+    const auto lastChance = [&](const std::string& result) {
+        return analyzeGame(parsePgn(queenUp + result).at(0).game, shallow()).moves.back().winChanceAfter;
+    };
+    CHECK(lastChance("0-1") < 10);
+    CHECK_EQ(std::lround(lastChance("1/2-1/2")), 50L);
 }
 
 TEST(analysis_boundaries_strings_and_node_limit) {

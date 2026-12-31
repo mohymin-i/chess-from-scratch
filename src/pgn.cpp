@@ -366,6 +366,7 @@ private:
         }
 
         Game& game = startedGame();
+        game.playOn(); // there's another move, so if there was a draw to claim, nobody did
         if (game.status().isOver()) fail("move " + std::string(token) + " after the game is already over");
         const std::optional<Move> move = moveFromSan(game.board(), token);
         if (!move) {
@@ -406,6 +407,7 @@ private:
         current_.result = result;
         current_.timeControl = TimeControl::fromPgnTag(current_.tag("TimeControl"));
         deriveTimesFromClocks(current_);
+        if (result == "1-0" || result == "0-1") game.playOn(); // the same: someone resigned or ran out of time instead
         if (!game.status().isOver()) recordResult(game, result, endedOnTime(current_.tag("Termination")));
         games_.push_back(std::move(current_));
         current_ = PgnGame{};
