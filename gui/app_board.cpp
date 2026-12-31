@@ -799,7 +799,7 @@ void App::drawTutorCard(const BoardGeometry& g) {
 void App::drawGameOverCard(const BoardGeometry& g) {
     const GameStatus status = this->status();
     if (!status.isOver() || s_.gameOverDismissed || !live() || animation_ || tamerlaneAnimation_ ||
-        s_.tutor.waiting()) {
+        s_.tutor.waiting() || practice_) {
         gameOverCardShown_ = false;
         return;
     }

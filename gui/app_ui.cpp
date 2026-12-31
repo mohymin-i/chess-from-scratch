@@ -701,13 +701,17 @@ void App::drawMenuBar() {
         }
         if (ImGui::MenuItem("Hint", "H", false, canAskHint())) askHint();
         if (ImGui::MenuItem("Offer a Draw", nullptr, false, onlineGameOn())) offerDraw();
-        if (ImGui::MenuItem("Resign", nullptr, false, !over)) {
+        if (ImGui::MenuItem("Resign", nullptr, false, !over && !practice_)) {
             if (settings_.confirmResign) resignConfirm_ = true;
             else resign();
         }
         if (ImGui::MenuItem("Rematch", nullptr, false, over)) rematch();
         ImGui::Separator();
         if (ImGui::MenuItem("Review Game", nullptr, false, plies() > 0 && analysisAllowed())) startReview();
+        if (practice_ ? ImGui::MenuItem("Stop Practicing")
+                      : ImGui::MenuItem("Practice Your Mistakes", nullptr, false, s_.review.has_value())) {
+            practice_ ? endPractice() : startPractice();
+        }
         if (ImGui::MenuItem("Evaluation Bar", keys(true, false, "E").c_str(), settings_.showEvalBar)) toggleEvalBar();
         ImGui::Separator();
         if (ImGui::MenuItem("Invite a Friend", nullptr, false, !online_)) {
@@ -822,7 +826,7 @@ void App::drawSideBar(ImVec2 pos, ImVec2 size) {
     switch (view_) {
         case View::Explorer: sideBarTitle("Games"); break;
         case View::Play: sideBarTitle("Play"); break;
-        case View::Review: sideBarTitle("Review"); break;
+        case View::Review: sideBarTitle(practice_ ? "Practice" : "Review"); break;
         case View::Settings: sideBarTitle("Settings"); break;
     }
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(12), px(4)));
@@ -830,7 +834,7 @@ void App::drawSideBar(ImVec2 pos, ImVec2 size) {
     switch (view_) {
         case View::Explorer: drawExplorerView(); break;
         case View::Play: drawPlayView(); break;
-        case View::Review: drawReviewView(); break;
+        case View::Review: practice_ ? drawPracticeView() : drawReviewView(); break;
         case View::Settings: drawSettingsView(); break;
     }
     ImGui::EndChild();
@@ -1207,12 +1211,14 @@ void App::drawReviewView() {
             ImGui::PopStyleColor();
             if (ImGui::Button("Cancel")) reviewWorker_.cancel();
         } else {
+            const bool practice = hasMistakesToPractice() && primaryButton("Practice mistakes", ImVec2(-1, px(38)));
             if (ImGui::Button("Review again")) startReview();
             ImGui::SameLine();
             if (ImGui::Button("Export...")) exportAnnotatedGame();
             if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
                 tip("Save the game with this review in it, to open in other chess programs");
             }
+            if (practice) startPractice(); // last, because it takes this review off the screen
         }
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() - rise);
         ImGui::PopStyleVar(); // Alpha
@@ -1625,8 +1631,9 @@ void App::drawPanel(ImVec2 pos, ImVec2 size) {
         case PanelTab::Problems: {
             if (!s_.review && !analysisAllowed()) {
                 ImGui::TextColored(t.textMuted, "%s",
-                                   s_.tamerlane ? "Reviews are for standard chess and Chess960."
-                                              : "You can review this game once it's over.");
+                                   practice_      ? "The review is back once you're done practicing."
+                                   : s_.tamerlane ? "Reviews are for standard chess and Chess960."
+                                                  : "You can review this game once it's over.");
                 break;
             }
             if (!s_.review) {
@@ -1669,8 +1676,9 @@ void App::drawPanel(ImVec2 pos, ImVec2 size) {
         case PanelTab::Engine: {
             if (!analysisAllowed()) {
                 ImGui::TextColored(t.textMuted, "%s",
-                                   s_.tamerlane ? "The engine plays standard chess and Chess960."
-                                              : "The engine is off while you play online.");
+                                   practice_      ? "The engine is off while you practice."
+                                   : s_.tamerlane ? "The engine plays standard chess and Chess960."
+                                                  : "The engine is off while you play online.");
                 break;
             }
             if (!settings_.showEvalBar) {
@@ -1957,6 +1965,8 @@ void App::buildCommands() {
         else resign();
     });
     add("Game: Review Game", "", [this] { startReview(); });
+    add("Game: Practice Your Mistakes", "", [this] { startPractice(); });
+    add("Game: Stop Practicing", "", [this] { endPractice(); });
     add("Game: Toggle Evaluation Bar", keys(true, false, "E"), [this] { toggleEvalBar(); });
     add("Board: Flip", "F", [this] { s_.flipped = !s_.flipped; });
     add("Board: Go to Start", "Home", [this] { setView(0, false); });
@@ -2088,6 +2098,7 @@ void App::handleShortcuts() {
     if (ImGui::IsKeyPressed(ImGuiKey_H, false) && !io.KeyCtrl && !io.KeySuper) askHint();
     if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
         if (s_.tutor.offering() && live()) takeback();
+        else if (practice_ && !proposed_) practiceEnter();
         else confirmProposed();
     }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {

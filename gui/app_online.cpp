@@ -236,6 +236,7 @@ void App::pollOnline() {
         switch (e->kind) {
             case Kind::GameStarted: {
                 const bool first = !o.started;
+                endPractice();
                 if (first || o.session.game()->plies() == 0) keepGame(); // not when the same game goes on
                 o.started = true;
                 o.retryUntil = {};

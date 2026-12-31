@@ -115,6 +115,7 @@ void App::shutdown() {
     analysisWorker_.cancel();
     reviewWorker_.cancel();
     tutorWorker_.cancel();
+    endPractice(); // so that the game is what gets saved
     int w = 0;
     int h = 0;
     SDL_GetWindowSize(window_, &w, &h);
@@ -296,6 +297,7 @@ void App::newGameAsChosen() { newGame(newGameOpponent_, newGameColor_, chosenClo
 
 void App::newGame(int opponent, int color, std::optional<TimeControl> timeControl, GameChoice choice) {
     if (askToLeaveOnline([=, this] { newGame(opponent, color, timeControl, choice); })) return;
+    endPractice();
     keepGame();
     cancelPendingPlay();
     reviewWorker_.cancel();
@@ -336,6 +338,7 @@ void App::newGame(int opponent, int color, std::optional<TimeControl> timeContro
 }
 
 void App::rematch() {
+    endPractice();
     if (onlineMatch()) {
         onlineRematch();
         return;
@@ -352,6 +355,7 @@ void App::rematch() {
 
 void App::loadGame(const AnyGame& game, const PgnTags& tags, const std::string& source) {
     if (askToLeaveOnline([=, this] { loadGame(game, tags, source); })) return;
+    endPractice();
     keepGame();
     cancelPendingPlay();
     reviewWorker_.cancel();
@@ -478,7 +482,8 @@ void App::playMove(Move move, std::optional<int> thinkMs, bool animate) {
     }
     afterGameChanged();
     playMoveSound(static_cast<int>(s_.game.moves().size()) - 1);
-    startTutor(before, move, turn);
+    if (practice_) practiceMoved(move);
+    else startTutor(before, move, turn);
 }
 
 void App::scanPieceSets() {
@@ -557,6 +562,10 @@ void App::setView(int ply, bool animate) {
 }
 
 void App::takeback() {
+    if (practice_ && !proposed_) {
+        practiceAgain();
+        return;
+    }
     if (proposed_ || tamerlaneProposed_) {
         cancelProposed(); // the last thing done was picking this move, so that's what goes back
         return;
@@ -592,7 +601,7 @@ void App::takeback() {
 }
 
 void App::resign() {
-    if (status().isOver()) return;
+    if (status().isOver() || busyPracticing()) return;
     if (onlineMatch()) {
         if (!online_->session.resign()) notify("You can resign once " + onlineName() + " is back", theme().info);
         return; // pollOnline() shows the result
@@ -613,6 +622,7 @@ void App::endGame(const std::function<void(AnyGame&)>& how) {
 }
 
 bool App::humanToMove() const {
+    if (practice_ && practice_->queue.step() != Practice::Step::Trying) return false;
     return !status().isOver() && s_.sides[static_cast<int>(sideToMove())].human();
 }
 
@@ -818,6 +828,7 @@ AnyGame App::positionFromText(const std::string& text) {
 }
 
 void App::autosave() {
+    if (practice_) return; // the game itself is saved already, and this isn't it
     s_.unsaved = fileText() != s_.savedText;
     const std::filesystem::path path = autosavePath();
     if (path.empty()) return;
@@ -893,6 +904,7 @@ std::filesystem::path App::gamesFolder() const {
 }
 
 void App::savePath(const std::filesystem::path& path) {
+    endPractice(); // the save dialog was opened for the game
     std::string error;
     if (writeGame(path, &error)) {
         s_.openFile = path;
@@ -912,6 +924,7 @@ std::filesystem::path App::newGameFile() const {
 }
 
 void App::saveToGamesFolder() {
+    if (busyPracticing()) return;
     if (!s_.openFile.empty()) {
         std::error_code ec;
         if (!s_.unsaved && std::filesystem::exists(s_.openFile, ec)) {
@@ -985,6 +998,7 @@ void App::openFileDialog() {
 }
 
 void App::saveFileDialog() {
+    if (busyPracticing()) return;
     static const SDL_DialogFileFilter filters[] = {{"PGN game", "pgn"}};
     auto* slot = new std::pair<std::mutex*, std::optional<std::filesystem::path>*>(&dialogMutex_, &dialogSave_);
     const std::filesystem::path dir = gamesFolder();
@@ -1032,6 +1046,7 @@ void App::writeExport(const std::filesystem::path& path, const ExportFile& file)
 }
 
 void App::exportAnnotatedGame() {
+    if (busyPracticing()) return;
     if (!s_.review) {
         notify("Review the game first: the export has what the review found", theme().info);
         return;
@@ -1040,14 +1055,12 @@ void App::exportAnnotatedGame() {
 }
 
 void App::exportMistakes() {
+    if (busyPracticing()) return;
     if (!s_.review) {
         notify("Review the game first, to find the mistakes", theme().info);
         return;
     }
-    // Against a bot, the player's own.
-    std::optional<Color> player;
-    if (s_.sides[0].human() != s_.sides[1].human()) player = s_.sides[0].human() ? Color::White : Color::Black;
-    if (std::optional<ExportFile> file = mistakePositions(s_.game, currentTags(), *s_.review, player)) {
+    if (std::optional<ExportFile> file = mistakePositions(s_.game, currentTags(), *s_.review, practicePlayer())) {
         exportDialog(std::move(*file));
     } else {
         notify("There are no mistakes to export", theme().success);
@@ -1112,6 +1125,7 @@ void App::pasteFromClipboard() {
 // ---------- Analysis ----------
 
 void App::startReview() {
+    if (busyPracticing()) return;
     if (!analysisAllowed()) {
         notify(s_.tamerlane ? "Reviews are for standard chess and Chess960" : "You can review the game once it's over",
                theme().info);
@@ -1161,6 +1175,10 @@ bool App::canAskHint() const {
 }
 
 void App::askHint() {
+    if (practice_) {
+        notify("There are no hints here, but you can see the answer", theme().info);
+        return;
+    }
     if (!analysisAllowed()) {
         notify(s_.tamerlane ? "Hints are for standard chess and Chess960" : "There are no hints in online games",
                theme().info);
@@ -1248,6 +1266,10 @@ void App::startTutor(const Board& before, Move move, const TurnClock& turn) {
 void App::updateTutor() {
     const std::optional<MoveAnalysis> verdict = tutorWorker_.poll();
     if (!verdict) return;
+    if (practice_) {
+        practice_->queue.judge(*verdict);
+        return;
+    }
     if (!s_.tutor.judge(*verdict)) {
         s_.turnStart = Clock::now(); // the bot's time starts now, not when the look at the move did
         return;
@@ -1312,7 +1334,7 @@ std::string App::statusText() const {
 int App::idleWaitMs() const {
     const bool moving = animation_ || tamerlaneAnimation_ || animatedThisFrame_ || input_.dragging() ||
                         tamerlaneInput_.dragging() || botThinking() ||
-                        premove_ || reviewWorker_.busy() || hintThinking_ || s_.tutor.checking() || !toasts_.empty() ||
+                        premove_ || reviewWorker_.busy() || hintThinking_ || tutorWorker_.busy() || !toasts_.empty() ||
                         ImGui::IsAnyItemActive();
     if (moving) return 0;
     // The analysis updates its numbers as it deepens, and a running clock shows tenths in its last 20 seconds.
