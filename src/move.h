@@ -75,7 +75,8 @@ constexpr MoveFlag promotionFlag(PieceType type, bool capture) {
     return static_cast<MoveFlag>(8 + (capture ? 4 : 0) + (static_cast<int>(type) - 1));
 }
 
-// UCI long algebraic notation, as used by chess engines: "e2e4", "e7e8q", "e1g1" for castling.
+// UCI long algebraic notation, as used by chess engines: "e2e4", "e7e8q", "e1g1" for castling ("e1h1", the king taking
+// its own rook, in Chess960).
 // The null move is "0000".
 std::string toUci(Move move);
 

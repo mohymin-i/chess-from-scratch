@@ -1,10 +1,14 @@
 // Piece sets: reading manifests, finding sets, and the messages for broken ones. No window needed.
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <random>
 
+#include "font_encoding.h"
+#include "paths.h"
 #include "piece_set.h"
+#include "savegame.h"
 #include "test_framework.h"
 
 namespace fs = std::filesystem;
@@ -228,6 +232,24 @@ TEST(pieces_finding_sets) {
     CHECK(!sets[3].bundled);
 }
 
+TEST(pieces_folder_and_file_names_in_any_script) {
+    TempDir user;
+    const std::string name = "\xe5\xaf\xbe\xe5\xb1\x80"; // 対局
+    const fs::path folder = user.path() / pathFromUtf8(name);
+    writeImageSet(folder, ".png");
+    write(folder / pathFromUtf8(name + ".png"), "x");
+    write(folder / "pieces.ini", "file.wK = " + name + ".png\n");
+    const std::vector<PieceSet> sets = findPieceSets({}, {user.path()});
+    CHECK_EQ(sets.size(), std::size_t{2});
+    CHECK(sets[1].usable());
+    CHECK_EQ(sets[1].id, name);
+    CHECK_EQ(pathToUtf8(sets[1].files[0].filename()), name + ".png");
+
+    // A manifest saved in another encoding is reported, not a crash.
+    write(folder / "pieces.ini", "file.wK = caf\xe9.png\n");
+    CHECK(!loadPieceSet(folder, false).usable());
+}
+
 TEST(pieces_bundled_sets_are_complete) {
     // Every set that ships with the app reads cleanly and credits its author and license.
     const std::vector<PieceSet> sets = findPieceSets({fs::path(CHESS_SOURCE_ASSETS) / "pieces"}, {});
@@ -294,4 +316,93 @@ TEST(pieces_builtin_extensions_and_path_validation) {
     write(badPath / "sub" / "wK.png", "x");
     write(badPath / "pieces.ini", "type = image\nfile.wK = sub/wK.png\n");
     CHECK(mentions(loadPieceSet(badPath, false), "should be a file name in the set's folder"));
+}
+
+TEST(pieces_extra_pieces_are_optional) {
+    std::vector<std::string> codes;
+    for (int i = 0; i < NUM_PIECE_SLOTS; ++i) {
+        codes.push_back(pieceCode(i));
+        for (int j = 0; j < i; ++j) CHECK(codes[static_cast<std::size_t>(j)] != codes.back());
+    }
+    CHECK_EQ(pieceCode(extraPieceIndex(ExtraPiece::Giraffe, Color::White)), std::string("wZ"));
+    CHECK_EQ(pieceCode(extraPieceIndex(ExtraPiece::WarEngine, Color::Black)), std::string("bW"));
+
+    TempDir dir;
+    const fs::path folder = dir.path() / "set";
+    writeImageSet(folder, ".svg");
+    const int giraffe = extraPieceIndex(ExtraPiece::Giraffe, Color::White);
+    CHECK(loadPieceSet(folder, false).usable());
+    CHECK(loadPieceSet(folder, false).files[giraffe].empty());
+    write(folder / "wZ.png", "x"); // found by its name
+    write(folder / "camel.svg", "x");
+    write(folder / "pieces.ini", "file.bC = camel.svg\n");
+    const PieceSet set = loadPieceSet(folder, false);
+    CHECK(set.usable());
+    CHECK_EQ(pathToUtf8(set.files[giraffe].filename()), std::string("wZ.png"));
+    CHECK_EQ(pathToUtf8(set.files[extraPieceIndex(ExtraPiece::Camel, Color::Black)].filename()), std::string("camel.svg"));
+    // One that's named has to be there.
+    write(folder / "pieces.ini", "file.bC = dromedary.svg\n");
+    CHECK(mentions(loadPieceSet(folder, false), "dromedary.svg"));
+}
+
+TEST(pieces_every_tamerlane_piece_has_a_look) {
+    for (int i = 0; i < tamerlane::NUM_KINDS; ++i) {
+        const auto kind = static_cast<tamerlane::Kind>(i);
+        const PieceLook look = pieceLook(kind);
+        CHECK(look.standard || look.extra);
+        CHECK_EQ(look.standard == PieceType::Pawn, tamerlane::isPawn(kind));
+        CHECK_EQ(look.emblem.has_value() || look.trips > 0, tamerlane::isPawn(kind)); // pawns can be told apart
+        const bool ofKings = kind == tamerlane::Kind::PawnOfKings; // shows the king, though it becomes a prince
+        if (look.emblem) CHECK(*look.emblem == (ofKings ? tamerlane::Kind::King : tamerlane::promotesTo(kind)));
+    }
+}
+
+TEST(pieces_manifests_can_have_comments) {
+    // The examples in docs/PIECE_SETS.md.
+    TempDir dir;
+    const fs::path folder = dir.path() / "set";
+    write(folder / "f.ttf", "x");
+    write(folder / "pieces.ini",
+          "type = font          # a comment\nfile = f.ttf\nglyph.wK = k        # outline\nfill.wK = U+00E0    # its fill\n"
+          "glyph.bK = l\nfill.bK =           # empty: no fill layer\nglyph.wQ = #\n");
+    const PieceSet set = loadPieceSet(folder, false);
+    CHECK(set.usable());
+    CHECK_EQ(set.glyphs[pieceSetIndex({PieceType::King, Color::White})], std::string("k"));
+    CHECK_EQ(set.fills[pieceSetIndex({PieceType::King, Color::White})], std::string("\u00E0"));
+    CHECK(set.fills[pieceSetIndex({PieceType::King, Color::Black})].empty());
+    CHECK_EQ(set.glyphs[pieceSetIndex({PieceType::Queen, Color::White})], std::string("#")); // a character like any other
+    write(folder / "sheet#1.png", "x"); // part of the name
+    write(folder / "pieces.ini", "type = sprite\nfile = sheet#1.png\ncolumns = K Q R B N P   # the default\nwhite = top # row\n");
+    CHECK(loadPieceSet(folder, false).usable());
+}
+
+TEST(pieces_fonts_from_before_unicode) {
+    // A font's table directory with nothing but a character table, listing these (platform, encoding) pairs.
+    using Encodings = std::vector<std::pair<int, int>>;
+    const auto font = [](const Encodings& encodings) {
+        const auto u16 = [](int v) { return std::string{static_cast<char>(v >> 8), static_cast<char>(v & 0xFF)}; };
+        std::string d = u16(1) + u16(0) + u16(1) + u16(0) + u16(0) + u16(0); // version, one table
+        d += "cmap" + u16(0) + u16(0) + u16(0) + u16(28) + u16(0) + u16(100);
+        d += u16(0) + u16(static_cast<int>(encodings.size()));
+        for (const auto& [platform, encoding] : encodings) d += u16(platform) + u16(encoding) + u16(0) + u16(60);
+        return d;
+    };
+    const auto becomes = [&](const Encodings& before, const Encodings& after) {
+        std::string d = font(before);
+        acceptOldEncodings(d);
+        return d == font(after);
+    };
+    CHECK(becomes({{3, 0}}, {{3, 1}}));                 // Windows "symbol"
+    CHECK(becomes({{1, 0}}, {{3, 1}}));                 // old Macs
+    CHECK(becomes({{1, 0}, {3, 0}}, {{1, 0}, {3, 1}})); // the symbol table when there are both
+    for (const Encodings& fine : {Encodings{{0, 3}, {1, 0}}, Encodings{{1, 0}, {3, 1}}, Encodings{{3, 0}, {3, 10}}, Encodings{}}) {
+        CHECK(becomes(fine, fine));
+    }
+    // Anything else is left alone, wherever it stops.
+    const std::string whole = font({{1, 0}, {3, 0}});
+    for (std::size_t n = 0; n < whole.size(); ++n) {
+        std::string cut = whole.substr(0, n);
+        acceptOldEncodings(cut);
+        CHECK_EQ(cut.size(), n);
+    }
 }

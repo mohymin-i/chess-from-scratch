@@ -5,9 +5,13 @@
 
 #include "imgui.h"
 #include "piece.h"
+#include "piece_set.h"
 #include "theme.h"
 
 // Draws `piece` filling the square with top-left corner `at` and side `size`.
 void drawPiece(ImDrawList* draw, Piece piece, ImVec2 at, float size, const Theme& theme, float alpha = 1.0f);
+// The same for a piece only Tamerlane chess has.
+void drawExtraPiece(ImDrawList* draw, ExtraPiece piece, Color color, ImVec2 at, float size, const Theme& theme,
+                    float alpha = 1.0f);
 
 #endif // CHESS_FROM_SCRATCH_PIECES_H

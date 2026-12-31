@@ -6,14 +6,19 @@
 #include <fstream>
 #include <sstream>
 #include <system_error>
+#include <thread>
+
+#include "paths.h"
 
 namespace fs = std::filesystem;
 
 namespace {
+#if !defined(_WIN32)
 std::string envOrEmpty(const char* name) {
     const char* value = std::getenv(name);
     return value ? std::string(value) : std::string();
 }
+#endif
 
 // A name for the temporary file that won't collide with another save in progress.
 std::string tempSuffix() {
@@ -25,8 +30,8 @@ std::string tempSuffix() {
 
 fs::path appDataDirectory() {
 #if defined(_WIN32)
-    const std::string appData = envOrEmpty("APPDATA");
-    if (appData.empty()) return {};
+    const wchar_t* appData = _wgetenv(L"APPDATA"); // wide, because the user's name in it can have any characters
+    if (!appData || !*appData) return {};
     return fs::path(appData) / "Chess from Scratch";
 #elif defined(__APPLE__)
     const std::string home = envOrEmpty("HOME");
@@ -55,35 +60,35 @@ bool writeFileAtomically(const fs::path& path, std::string_view contents, std::s
     std::error_code ec;
     if (path.has_parent_path()) {
         fs::create_directories(path.parent_path(), ec);
-        if (ec) return failWith("can't create folder " + path.parent_path().string() + ": " + ec.message());
+        if (ec) return failWith("can't create folder " + pathToUtf8(path.parent_path()) + ": " + ec.message());
     }
 
     fs::path temp = path;
     temp += tempSuffix();
     {
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-        if (!out) return failWith("can't create " + temp.string());
+        if (!out) return failWith("can't create " + pathToUtf8(temp));
         out.write(contents.data(), static_cast<std::streamsize>(contents.size()));
         out.flush();
         if (!out) {
             out.close();
             fs::remove(temp, ec);
-            return failWith("couldn't write all of " + temp.string() + " (disk full?)");
+            return failWith("couldn't write all of " + pathToUtf8(temp) + " (disk full?)");
         }
     }
-    fs::rename(temp, path, ec); // replaces the target in one step on macOS and Linux
-    if (ec) {
-        // Windows won't rename over an existing file. Remove it first; this isn't atomic, but the new file is
-        // complete before the old one goes away.
-        std::error_code removeError;
-        fs::remove(path, removeError);
-        ec.clear();
+    fs::rename(temp, path, ec); // replaces the target in one step
+#if defined(_WIN32)
+    // Windows refuses while another program, such as a virus scanner, has either file open, which is usually over in a
+    // moment. Never make room by deleting the target: if the rename then failed again, both versions would be lost.
+    for (int attempt = 0; ec && attempt < 5; ++attempt) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
         fs::rename(temp, path, ec);
     }
+#endif
     if (ec) {
         std::error_code cleanup;
         fs::remove(temp, cleanup);
-        return failWith("can't replace " + path.string() + ": " + ec.message());
+        return failWith("can't replace " + pathToUtf8(path) + ": " + ec.message());
     }
     return true;
 }
@@ -103,7 +108,9 @@ bool saveGame(const Game& game, const PgnTags& tags, const fs::path& path, std::
     // going, and an old FEN would replay the moves from the wrong position and make the save unreadable.
     PgnTags kept;
     for (const auto& [name, value] : tags) {
-        if (name != "Result" && name != "Termination" && name != "SetUp" && name != "FEN") kept.emplace_back(name, value);
+        if (name != "Result" && name != "Termination" && name != "SetUp" && name != "FEN" && name != "Variant") {
+            kept.emplace_back(name, value);
+        }
     }
     return writeFileAtomically(path, toPgn(game, kept), error);
 }
@@ -114,13 +121,13 @@ std::optional<SavedGame> loadSavedGame(const fs::path& path, std::string* error)
         return std::nullopt;
     };
     const std::optional<std::string> text = readWholeFile(path);
-    if (!text) return failWith("can't read " + path.string());
+    if (!text) return failWith("can't read " + pathToUtf8(path));
     try {
         std::vector<PgnGame> games = parsePgn(*text);
-        if (games.empty()) return failWith(path.string() + " has no game in it");
+        if (games.empty()) return failWith(pathToUtf8(path) + " has no game in it");
         PgnGame& first = games.front();
         return SavedGame{std::move(first.game), std::move(first.tags)};
     } catch (const PgnError& e) {
-        return failWith(path.string() + ": " + e.what());
+        return failWith(pathToUtf8(path) + ": " + e.what());
     }
 }

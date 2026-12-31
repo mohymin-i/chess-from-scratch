@@ -29,6 +29,21 @@ SVGs are drawn at exactly the size of the square, so they stay sharp. Other imag
 use at least 128 × 128 pixels. Images should be square, with a transparent background. The app accepts other
 images but warns about them, keeps each image's proportions, and centers it on its square.
 
+### Pieces for Tamerlane chess
+
+[Tamerlane chess](VARIANTS.md#tamerlane-chess) has pieces that standard chess doesn't. Every set works with it: the king, rook,
+knight and pawns are the set's own, the picket looks like the set's bishop, and the rest are drawn like the Classic ones. A set can
+bring its own, any or all of them, with a `w` or `b` in front of these letters:
+
+| Letter | Piece | Letter | Piece | Letter | Piece |
+|---|---|---|---|---|---|
+| `S` | Prince | `V` | Vizier | `E` | Elephant |
+| `A` | Adventitious king | `Z` | Giraffe | `C` | Camel |
+| `G` | General | `T` | Picket | `W` | War engine |
+
+Image sets add files with these names (`wZ.svg`), sprite-sheet sets add them next to the sheet, and fonts list characters
+(`glyph.wZ`, `fill.wZ`).
+
 ### Sprite sheet
 
 One image holding all twelve pieces in a 6 × 2 grid:
@@ -65,11 +80,14 @@ glyph.bK = l
 fill.bK =           # empty: no fill layer
 ```
 
-The font must contain every character the set uses, or the app says which ones are missing.
+The font must contain every character the set uses, or the app says which ones are missing. TrueType and OpenType files
+work (`.ttf`, `.otf`). Older chess fonts do too, the "symbol" ones for Windows and those made for old Macs: give their pieces
+as the letters you'd type for them.
 
 ## The manifest
 
-`pieces.ini` is optional. Lines are `key = value`, and anything after `#` is a comment.
+`pieces.ini` is optional. Lines are `key = value`, and `#` starts a comment, at the start of a line or
+between spaces (so `file = set#2.png` is just a name).
 
 | Key | Meaning |
 |---|---|
@@ -77,7 +95,7 @@ The font must contain every character the set uses, or the app says which ones a
 | `author`, `license`, `source` | Shown in the picker's tooltip and in About; please fill them in for sets you share |
 | `type` | `images` (default), `sprite` or `font` |
 | `scale` | How much of the square a piece fills, 0.5 to 1.5 (default 1) |
-| `file.wK` … `file.bP` | Image sets: a different file name for that piece |
+| `file.wK` … `file.bP` | Image sets: a different file name for that piece. In image and sprite sets, `file.wZ` and so on for the Tamerlane ones |
 | `file` | Sprite and font sets: the image or font file |
 | `columns`, `white` | Sprite sets: see above |
 | `glyph.wK` …, `fill.wK` … | Font sets: see above |

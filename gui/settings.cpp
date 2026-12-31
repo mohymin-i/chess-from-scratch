@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <cmath>
 #include <sstream>
 
 #include "savegame.h"
@@ -64,14 +65,21 @@ std::string serializeSettings(const AppSettings& s) {
     out << "animate = " << b(s.animateMoves) << '\n';
     out << "auto_queen = " << b(s.autoQueen) << '\n';
     out << "premoves = " << b(s.premoves) << '\n';
+    out << "confirm_moves = " << b(s.confirmMoves) << '\n';
     out << "sound = " << b(s.sound) << '\n';
     out << "volume = " << s.volume << '\n';
     out << "eval_bar = " << b(s.showEvalBar) << '\n';
     out << "instant_bots = " << b(s.instantBotMoves) << '\n';
     out << "confirm_resign = " << b(s.confirmResign) << '\n';
+    out << "tutor = " << b(s.tutor) << '\n';
     out << "opponent = " << oneLine(s.opponent) << '\n';
     out << "color = " << s.color << '\n';
     out << "time_control = " << oneLine(s.timeControl) << '\n';
+    out << "variant = " << oneLine(s.variant) << '\n';
+    out << "chess960_start = " << s.chess960Start << '\n';
+    out << "tamerlane_setup = " << s.tamerlaneSetup << '\n';
+    out << "player_name = " << oneLine(s.playerName) << '\n';
+    out << "online_port = " << s.onlinePort << '\n';
     out << "side_bar = " << b(s.showSideBar) << '\n';
     out << "panel = " << b(s.showPanel) << '\n';
     out << "side_bar_width = " << s.sideBarWidth << '\n';
@@ -105,14 +113,21 @@ AppSettings parseSettings(std::string_view text) {
         else if (key == "animate") parseBool(value, s.animateMoves);
         else if (key == "auto_queen") parseBool(value, s.autoQueen);
         else if (key == "premoves") parseBool(value, s.premoves);
+        else if (key == "confirm_moves") parseBool(value, s.confirmMoves);
         else if (key == "sound") parseBool(value, s.sound);
         else if (key == "volume") parseInt(value, s.volume, 0, 100);
         else if (key == "eval_bar") parseBool(value, s.showEvalBar);
         else if (key == "instant_bots") parseBool(value, s.instantBotMoves);
         else if (key == "confirm_resign") parseBool(value, s.confirmResign);
+        else if (key == "tutor") parseBool(value, s.tutor);
         else if (key == "opponent") s.opponent = value;
         else if (key == "color") parseInt(value, s.color, 0, 2);
         else if (key == "time_control") s.timeControl = value;
+        else if (key == "variant") s.variant = value;
+        else if (key == "chess960_start") parseInt(value, s.chess960Start, -1, 959);
+        else if (key == "tamerlane_setup") parseInt(value, s.tamerlaneSetup, 0, 2);
+        else if (key == "player_name") s.playerName = value;
+        else if (key == "online_port") parseInt(value, s.onlinePort, 1, 65535);
         else if (key == "side_bar") parseBool(value, s.showSideBar);
         else if (key == "panel") parseBool(value, s.showPanel);
         else if (key == "side_bar_width") parseInt(value, s.sideBarWidth, 180, 600);
@@ -121,6 +136,16 @@ AppSettings parseSettings(std::string_view text) {
         else if (key == "window_height") parseInt(value, s.windowHeight, 480, 10000);
     }
     return s;
+}
+
+WindowSize fitWindow(int width, int height, float scale, WindowSize usable) {
+    const auto scaled = [scale](int points) {
+        return static_cast<int>(std::lround(static_cast<float>(points) * scale));
+    };
+    WindowSize size{scaled(width), scaled(height)};
+    if (usable.width > 0) size.width = std::min(size.width, usable.width);
+    if (usable.height > 0) size.height = std::min(size.height, std::max(1, usable.height - scaled(TITLE_BAR_HEIGHT)));
+    return size;
 }
 
 std::filesystem::path settingsPath() {

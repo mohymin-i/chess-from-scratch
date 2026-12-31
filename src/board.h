@@ -59,6 +59,15 @@ enum CastlingRight : std::uint8_t {
     ALL_CASTLING = 15,
 };
 
+// The squares a castling move uses. In standard chess they're always the same four per side of the board; in Chess960
+// the king and rooks start elsewhere, but land where they do in standard chess.
+struct CastlingSquares {
+    Square kingFrom;
+    Square kingTo;
+    Square rookFrom;
+    Square rookTo;
+};
+
 inline constexpr std::string_view START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
 
 // Thrown by Board::fromFen. what() says which field is wrong and why.
@@ -90,8 +99,11 @@ public:
     // home squares, an en passant square with no pawn that could have just double-pushed past it, or the side
     // that isn't moving being in check.
     // It either returns a complete board or throws; it never returns a half-loaded one.
-    static Board fromFen(std::string_view fen);
-    // Always writes all six fields, with castling rights in KQkq order.
+    //
+    // With `chess960` the king and rooks may castle from other squares on their back rank. K, Q, k and q then mean the
+    // outermost rook on that side of the king, and a rook's file (A-H, a-h) names one exactly: X-FEN and Shredder-FEN.
+    static Board fromFen(std::string_view fen, bool chess960 = false);
+    // Always writes all six fields, with castling rights in KQkq order (or as X-FEN for a Chess960 board).
     std::string toFen() const;
 
     // Same pieces and same game state, including the clocks.
@@ -134,6 +146,20 @@ public:
     Square enPassantSquare() const { return enPassant_; } // square a pawn just skipped over, or NO_SQUARE
     int halfmoveClock() const { return halfmoveClock_; }   // moves since the last capture or pawn move (50-move rule)
     int fullmoveNumber() const { return fullmoveNumber_; } // starts at 1, goes up after each black move
+
+    // Whether castling follows the Chess960 rules, where a castling move is written as the king taking its own rook.
+    // It says how to read castling moves and FENs; everything else about the position is the same.
+    bool isChess960() const { return chess960_; }
+    // Makes a standard board a Chess960 one, castling from the squares it already does.
+    void setChess960() { chess960_ = true; }
+    // For the side's kingside or queenside castling. Only meaningful while it has that right.
+    CastlingSquares castlingSquares(Color color, bool kingside) const {
+        const int rank = color == Color::White ? 0 : 7;
+        return {makeSquare(castlingKingFile_[idx(color)], rank), makeSquare(kingside ? 6 : 2, rank),
+                makeSquare(castlingRookFile_[idx(color)][kingside ? 0 : 1], rank), makeSquare(kingside ? 5 : 3, rank)};
+    }
+    // Where the piece that moves ends up: move.to(), except for the king in Chess960 castling.
+    Square landingSquare(Move move) const;
 
     // Zobrist fingerprint of the position (see zobrist.h). Every change to the board keeps it up to date.
     // Equal positions have equal hashes; different positions almost always have different ones.
@@ -188,6 +214,12 @@ private:
     static constexpr int idx(PieceType t) { return static_cast<int>(t); }
     static void checkSquare(Square sq);
     static bool isValidEnPassantSquare(Square sq);
+    // The castling rights that are left after a piece moves from or to `sq`.
+    std::uint8_t castlingKept(Square sq) const;
+    // fen.cpp. Reads one castling letter of a Chess960 FEN, noting which rook it means: the index of the right in KQkq
+    // order, or 4 if there's no such rook. And the letter to write for a right.
+    int readChess960Castling(char letter);
+    char chess960CastlingLetter(int right) const;
 
     Bitboard pieces_[NUM_COLORS][NUM_PIECE_TYPES] = {};
     Bitboard occupancy_[NUM_COLORS] = {}; // kept up to date on every change so lookups are one AND
@@ -199,6 +231,10 @@ private:
     Square enPassant_ = NO_SQUARE;
     int halfmoveClock_ = 0;
     int fullmoveNumber_ = 1;
+    // Where castling starts from. They stay the same for a whole game, and all but Chess960 games have these.
+    bool chess960_ = false;
+    std::uint8_t castlingKingFile_[NUM_COLORS] = {4, 4};
+    std::uint8_t castlingRookFile_[NUM_COLORS][2] = {{7, 0}, {7, 0}}; // kingside, queenside
     std::uint64_t hash_ = 0; // an empty board with white to move and nothing else set hashes to 0
 };
 

@@ -6,8 +6,10 @@
 
 #include <atomic>
 #include <cstdint>
+#include <memory>
 #include <mutex>
 #include <optional>
+#include <random>
 #include <thread>
 #include <vector>
 
@@ -15,6 +17,11 @@
 #include "bot.h"
 #include "game.h"
 #include "search.h"
+#include "tamerlane_search.h"
+
+// How deep the app's game reviews search. The tutor goes as deep, so the two rarely differ: mostly on moves near the
+// line between an inaccuracy and a mistake, where two reviews of the same game can differ as well.
+inline constexpr int REVIEW_DEPTH = 12;
 
 // A bot choosing its move.
 class BotWorker {
@@ -43,6 +50,34 @@ private:
     std::atomic<bool> stop_{false};
     std::atomic<bool> done_{false};
     Reply reply_;
+};
+
+// The same for Tamerlane chess, which has an engine of its own.
+class TamerlaneBotWorker {
+public:
+    struct Reply {
+        tamerlane::Move move;
+        std::uint64_t ticket = 0;
+    };
+
+    TamerlaneBotWorker() = default;
+    TamerlaneBotWorker(const TamerlaneBotWorker&) = delete;
+    TamerlaneBotWorker& operator=(const TamerlaneBotWorker&) = delete;
+    ~TamerlaneBotWorker() { cancel(); }
+
+    // `level` is a bot's level, 1 to 6.
+    void start(const tamerlane::Game& game, int level, std::optional<int> clockMs, int incrementMs, std::uint64_t ticket);
+    std::optional<Reply> poll();
+    void cancel();
+    bool busy() const { return thread_.joinable(); }
+
+private:
+    std::thread thread_;
+    std::atomic<bool> stop_{false};
+    std::atomic<bool> done_{false};
+    Reply reply_;
+    std::unique_ptr<tamerlane::Searcher> searcher_; // made on first use, for its memory
+    std::mt19937_64 random_{std::random_device{}()};
 };
 
 // Analysis of one position, deeper and deeper until stopped or out of budget, for the eval bar and the engine
@@ -103,6 +138,30 @@ private:
     std::atomic<int> total_{0};
     GameAnalysis result_;
     std::uint64_t ticket_ = 0;
+};
+
+// A look at the last move of a game being played, for tutor mode: the verdict a review would give. The bot waits for
+// it, so it's kept short: a fraction of a second on a recent computer, and never much over a second.
+class TutorWorker {
+public:
+    TutorWorker() = default;
+    TutorWorker(const TutorWorker&) = delete;
+    TutorWorker& operator=(const TutorWorker&) = delete;
+    ~TutorWorker() { cancel(); }
+
+    // `game` must have at least one move.
+    void start(const Game& game);
+    // The verdict, once. Never blocks, and gives nothing after cancel().
+    std::optional<MoveAnalysis> poll();
+    void cancel();
+    bool busy() const { return thread_.joinable(); }
+
+private:
+    std::thread thread_;
+    std::atomic<bool> stop_{false};
+    std::atomic<bool> done_{false};
+    MoveAnalysis verdict_;
+    std::unique_ptr<Searcher> searcher_; // made on first use: it's a lot of memory for a mode that's usually off
 };
 
 #endif // CHESS_FROM_SCRATCH_WORKERS_H

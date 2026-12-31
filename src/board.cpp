@@ -180,20 +180,29 @@ constexpr std::array<std::uint8_t, NUM_SQUARES> makeCastlingKeep() {
 }
 constexpr auto CASTLING_KEEP = makeCastlingKeep();
 
-// Where the rook goes from and to for a castling move whose king lands on `kingTo`.
-struct RookHop {
-    Square from;
-    Square to;
-};
-constexpr RookHop rookHopFor(Square kingTo) {
-    switch (kingTo) {
-        case G1: return {H1, F1};
-        case C1: return {A1, D1};
-        case G8: return {H8, F8};
-        default: return {A8, D8}; // C8
-    }
-}
 } // namespace
+
+std::uint8_t Board::castlingKept(Square sq) const {
+    if (!chess960_) return CASTLING_KEEP[sq];
+    std::uint8_t keep = ALL_CASTLING;
+    for (const Color c : {Color::White, Color::Black}) {
+        if (rankOf(sq) != (c == Color::White ? 0 : 7)) continue;
+        const int kingside = c == Color::White ? WHITE_KINGSIDE : BLACK_KINGSIDE;
+        const int queenside = c == Color::White ? WHITE_QUEENSIDE : BLACK_QUEENSIDE;
+        const int file = fileOf(sq);
+        if (file == castlingKingFile_[idx(c)]) keep &= static_cast<std::uint8_t>(~(kingside | queenside));
+        if (file == castlingRookFile_[idx(c)][0]) keep &= static_cast<std::uint8_t>(~kingside);
+        if (file == castlingRookFile_[idx(c)][1]) keep &= static_cast<std::uint8_t>(~queenside);
+    }
+    return keep;
+}
+
+Square Board::landingSquare(Move move) const {
+    if (!move.isCastle()) return move.to();
+    // Either side's, so that it also works once the move has been made.
+    const Color us = rankOf(move.from()) == 0 ? Color::White : Color::Black;
+    return castlingSquares(us, move.flag() == MoveFlag::KingCastle).kingTo;
+}
 
 UndoInfo Board::makeMove(Move move) {
     UndoInfo undo{std::nullopt, castlingRights_, enPassant_, halfmoveClock_, hash_, fullmoveNumber_};
@@ -213,23 +222,25 @@ UndoInfo Board::makeMove(Move move) {
     if (halfmoveClock_ < INT_MAX) ++halfmoveClock_;
     if (mover.type == PieceType::Pawn) halfmoveClock_ = 0;
 
-    if (move.isEnPassant()) {
-        const auto capturedSquare = static_cast<Square>(us == Color::White ? to - 8 : to + 8);
-        undo.captured = mailbox_[capturedSquare];
-        removePieceUnchecked(capturedSquare);
-    } else if (mailbox_[to]) {
-        undo.captured = mailbox_[to];
-        halfmoveClock_ = 0;
-        removePieceUnchecked(to);
-    }
-
-    removePieceUnchecked(from);
-    putPieceOnEmpty(move.isPromotion() ? Piece{move.promotionType(), us} : mover, to);
-
     if (move.isCastle()) {
-        const RookHop hop = rookHopFor(to);
-        removePieceUnchecked(hop.from);
-        putPieceOnEmpty(Piece{PieceType::Rook, us}, hop.to);
+        // Both pieces leave first: in Chess960 either may land where the other one started.
+        const CastlingSquares c = castlingSquares(us, move.flag() == MoveFlag::KingCastle);
+        removePieceUnchecked(c.kingFrom);
+        removePieceUnchecked(c.rookFrom);
+        putPieceOnEmpty(mover, c.kingTo);
+        putPieceOnEmpty(Piece{PieceType::Rook, us}, c.rookTo);
+    } else {
+        if (move.isEnPassant()) {
+            const auto capturedSquare = static_cast<Square>(us == Color::White ? to - 8 : to + 8);
+            undo.captured = mailbox_[capturedSquare];
+            removePieceUnchecked(capturedSquare);
+        } else if (mailbox_[to]) {
+            undo.captured = mailbox_[to];
+            halfmoveClock_ = 0;
+            removePieceUnchecked(to);
+        }
+        removePieceUnchecked(from);
+        putPieceOnEmpty(move.isPromotion() ? Piece{move.promotionType(), us} : mover, to);
     }
 
     if (move.isDoublePawnPush()) {
@@ -241,7 +252,7 @@ UndoInfo Board::makeMove(Move move) {
         }
     }
 
-    const std::uint8_t newRights = castlingRights_ & CASTLING_KEEP[from] & CASTLING_KEEP[to];
+    const std::uint8_t newRights = castlingRights_ & castlingKept(from) & castlingKept(to);
     if (newRights != castlingRights_) {
         hash_ ^= zobrist::KEYS.castling[castlingRights_] ^ zobrist::KEYS.castling[newRights];
         castlingRights_ = newRights;
@@ -260,14 +271,16 @@ void Board::unmakeMove(Move move, const UndoInfo& undo) {
     sideToMove_ = us;
 
     if (move.isCastle()) {
-        const RookHop hop = rookHopFor(to);
-        removePieceUnchecked(hop.to);
-        putPieceOnEmpty(Piece{PieceType::Rook, us}, hop.from);
+        const CastlingSquares c = castlingSquares(us, move.flag() == MoveFlag::KingCastle);
+        removePieceUnchecked(c.kingTo);
+        removePieceUnchecked(c.rookTo);
+        putPieceOnEmpty(Piece{PieceType::King, us}, c.kingFrom);
+        putPieceOnEmpty(Piece{PieceType::Rook, us}, c.rookFrom);
+    } else {
+        const Piece moved = move.isPromotion() ? Piece{PieceType::Pawn, us} : *mailbox_[to];
+        removePieceUnchecked(to);
+        putPieceOnEmpty(moved, from);
     }
-
-    const Piece moved = move.isPromotion() ? Piece{PieceType::Pawn, us} : *mailbox_[to];
-    removePieceUnchecked(to);
-    putPieceOnEmpty(moved, from);
 
     if (undo.captured) {
         const Square capturedSquare =

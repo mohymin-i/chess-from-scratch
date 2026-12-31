@@ -142,6 +142,7 @@ std::optional<Move> moveFromSan(const Board& board, std::string_view san) {
     std::optional<Move> found;
     for (const Move m : legal) {
         if (m.to() != to) continue; // "Kg1" for castling is accepted too: it's a king move to g1
+        if (m.isCastle() && board.isChess960()) continue; // there it may not be, and to() is the rook's square
         if (board.pieceAt(m.from())->type != type) continue;
         if (fromFile >= 0 && fileOf(m.from()) != fromFile) continue;
         if (fromRank >= 0 && rankOf(m.from()) != fromRank) continue;

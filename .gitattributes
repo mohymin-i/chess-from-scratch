@@ -1,0 +1,2 @@
+# Shell scripts need Unix line endings, also when they are checked out on Windows to run in Git Bash.
+*.sh text eol=lf

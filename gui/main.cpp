@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "app.h"
@@ -21,8 +22,8 @@ namespace {
 // A mouse drag for the CHESS_GUI_DRAGS dev hook: press on `from` on frame `frame`, let go over `to` a few frames later.
 struct ScriptedDrag {
     int frame = 0;
-    Square from = NO_SQUARE;
-    Square to = NO_SQUARE;
+    std::string from; // "e2", or "k10" on the bigger board of Tamerlane chess
+    std::string to;
 };
 
 std::vector<ScriptedDrag> parseScriptedDrags(const std::string& text) {
@@ -33,18 +34,18 @@ std::vector<ScriptedDrag> parseScriptedDrags(const std::string& text) {
         const std::string item = text.substr(start, end - start);
         start = end + 1;
         const std::size_t colon = item.find(':');
-        const auto square = [](const std::string& s) {
-            return s.size() == 2 && s[0] >= 'a' && s[0] <= 'h' && s[1] >= '1' && s[1] <= '8'
-                       ? makeSquare(s[0] - 'a', s[1] - '1')
-                       : NO_SQUARE;
-        };
+        const auto isLetter = [](char c) { return c >= 'a' && c <= 'z'; };
         ScriptedDrag d;
-        if (colon != std::string::npos && item.size() == colon + 5) {
+        if (colon != std::string::npos) {
             d.frame = std::atoi(item.substr(0, colon).c_str());
-            d.from = square(item.substr(colon + 1, 2));
-            d.to = square(item.substr(colon + 3, 2));
+            std::size_t second = colon + 2;
+            while (second < item.size() && !isLetter(item[second])) ++second;
+            if (second < item.size() && isLetter(item[colon + 1])) {
+                d.from = item.substr(colon + 1, second - colon - 1);
+                d.to = item.substr(second);
+            }
         }
-        if (d.from == NO_SQUARE || d.to == NO_SQUARE) std::fprintf(stderr, "Bad drag \"%s\"\n", item.c_str());
+        if (d.from.empty() || d.to.empty()) std::fprintf(stderr, "Bad drag \"%s\"\n", item.c_str());
         else drags.push_back(d);
     }
     return drags;
@@ -53,7 +54,7 @@ std::vector<ScriptedDrag> parseScriptedDrags(const std::string& text) {
 void pushScriptedDrags(const App& app, SDL_Window* window, const std::vector<ScriptedDrag>& drags, int frame) {
     constexpr int DRAG_FRAMES = 4;
     const SDL_WindowID id = SDL_GetWindowID(window);
-    const auto mouse = [&](Square sq, Uint32 type) {
+    const auto mouse = [&](const std::string& sq, Uint32 type) {
         const std::optional<ImVec2> at = app.squareCenter(sq);
         if (!at) return;
         SDL_Event e{};
@@ -85,12 +86,20 @@ void pushScriptedDrags(const App& app, SDL_Window* window, const std::vector<Scr
     }
 }
 
+// Says why the app can't start, in a message box as well: a Windows app has no console to print to.
+void reportStartupFailure(const char* what) {
+    const std::string message = std::string(what) + ": " + SDL_GetError();
+    std::fprintf(stderr, "%s\n", message.c_str());
+    if (std::getenv("CHESS_GUI_SCREENSHOT")) return; // scripted: nobody is there to close the box
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Chess from Scratch", message.c_str(), nullptr);
+}
+
 } // namespace
 
 int main(int, char**) {
     SDL_SetAppMetadata("Chess from Scratch", "1.0", "io.github.mohymin-i.chess-from-scratch");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
-        std::fprintf(stderr, "Couldn't start SDL: %s\n", SDL_GetError());
+        reportStartupFailure("Couldn't start SDL");
         return 1;
     }
 
@@ -99,23 +108,42 @@ int main(int, char**) {
         if (const std::optional<std::string> text = readWholeFile(path)) settings = parseSettings(*text);
     }
 
+    // SDL window coordinates are already in points on macOS; elsewhere the content scale says how big a point is.
+#ifdef __APPLE__
+    const float uiScale = 1.0f;
+#else
+    const float displayScale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+    const float uiScale = displayScale > 0 ? displayScale : 1.0f;
+#endif
+    SDL_Rect usable{};
+    if (!SDL_GetDisplayUsableBounds(SDL_GetPrimaryDisplay(), &usable)) usable = {};
+    const WindowSize size = fitWindow(settings.windowWidth, settings.windowHeight, uiScale, {usable.w, usable.h});
+    const WindowSize smallest = fitWindow(760, 560, uiScale, {usable.w, usable.h});
+
     const SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIDDEN | SDL_WINDOW_HIGH_PIXEL_DENSITY;
-    SDL_Window* window = SDL_CreateWindow("Chess from Scratch", settings.windowWidth, settings.windowHeight, flags);
+    SDL_Window* window = SDL_CreateWindow("Chess from Scratch", size.width, size.height, flags);
     if (!window) {
-        std::fprintf(stderr, "Couldn't open a window: %s\n", SDL_GetError());
+        reportStartupFailure("Couldn't open a window");
         SDL_Quit();
         return 1;
     }
-    SDL_SetWindowMinimumSize(window, 760, 560);
+    SDL_SetWindowMinimumSize(window, smallest.width, smallest.height);
     SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
     if (!renderer) {
-        std::fprintf(stderr, "Couldn't create a renderer: %s\n", SDL_GetError());
+        reportStartupFailure("Couldn't create a renderer");
         SDL_DestroyWindow(window);
         SDL_Quit();
         return 1;
     }
     SDL_SetRenderVSync(renderer, 1);
-    SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    if (usable.w > 0 && usable.h > 0) {
+        // In the middle of the usable area. The position is the contents' corner, so the title bar goes above it.
+        const int titleBar = static_cast<int>(TITLE_BAR_HEIGHT * uiScale);
+        SDL_SetWindowPosition(window, usable.x + (usable.w - size.width) / 2,
+                              usable.y + titleBar + std::max(0, usable.h - titleBar - size.height) / 2);
+    } else {
+        SDL_SetWindowPosition(window, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED);
+    }
     SDL_ShowWindow(window);
 
     IMGUI_CHECKVERSION();
@@ -126,31 +154,41 @@ int main(int, char**) {
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer3_Init(renderer);
 
-    // SDL window coordinates are already in points on macOS; elsewhere the content scale says how big a point is.
-#ifdef __APPLE__
-    const float uiScale = 1.0f;
-#else
-    const float displayScale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
-    const float uiScale = displayScale > 0 ? displayScale : 1.0f;
-#endif
     // For development and documentation screenshots:
     //   CHESS_GUI_SCREENSHOT=file.bmp   save the window to the file after CHESS_GUI_FRAMES frames (default 45), then quit
-    //   CHESS_GUI_COMMAND="name;name"  run command-palette commands at startup, e.g. "Game: Review Game"
+    //   CHESS_GUI_COMMAND="name;90:name"  run command-palette commands at startup, e.g. "Game: Review Game", or on the
+    //                                     given frame
     //   CHESS_GUI_DRAGS="20:e2e4;40:g1f3"  drag a piece with the mouse, starting on the given frame
+    //   CHESS_GUI_ONLINE="host:ABC234"  wait for another app with this join code (on online_port in settings.ini), or
+    //   CHESS_GUI_ONLINE="join:127.0.0.1:29960#ABC234"  join one
     const char* screenshotPath = std::getenv("CHESS_GUI_SCREENSHOT");
     const char* framesText = std::getenv("CHESS_GUI_FRAMES");
     const int screenshotFrame = framesText ? std::max(2, std::atoi(framesText)) : 45;
     int frameCount = 0;
     {
         App app(window, settings, uiScale);
+        const auto runCommand = [&app](const std::string& name) {
+            if (!name.empty() && !app.runCommand(name)) std::fprintf(stderr, "No command named \"%s\"\n", name.c_str());
+        };
+        std::vector<std::pair<int, std::string>> laterCommands; // by the frame they run on
         if (const char* commands = std::getenv("CHESS_GUI_COMMAND")) {
             std::string list = commands;
             for (std::size_t start = 0; start <= list.size();) {
                 const std::size_t end = std::min(list.find(';', start), list.size());
-                const std::string name = list.substr(start, end - start);
-                if (!name.empty() && !app.runCommand(name)) std::fprintf(stderr, "No command named \"%s\"\n", name.c_str());
+                const std::string item = list.substr(start, end - start);
+                const std::size_t digits = item.find_first_not_of("0123456789");
+                if (digits != std::string::npos && digits > 0 && item[digits] == ':') {
+                    laterCommands.emplace_back(std::atoi(item.c_str()), item.substr(digits + 1));
+                } else {
+                    runCommand(item);
+                }
                 start = end + 1;
             }
+        }
+        if (const char* online = std::getenv("CHESS_GUI_ONLINE")) {
+            const std::string text = online;
+            if (text.rfind("host:", 0) == 0) app.hostOnline(text.substr(5));
+            else if (text.rfind("join:", 0) == 0) app.joinOnline(text.substr(5));
         }
         std::vector<ScriptedDrag> drags;
         if (const char* text = std::getenv("CHESS_GUI_DRAGS")) drags = parseScriptedDrags(text);
@@ -162,6 +200,9 @@ int main(int, char**) {
             if (wait > 0 && busyFrames <= 0 && !screenshotPath) SDL_WaitEventTimeout(nullptr, wait);
             --busyFrames;
             pushScriptedDrags(app, window, drags, frameCount);
+            for (const auto& [frame, name] : laterCommands) {
+                if (frame == frameCount) runCommand(name);
+            }
             while (SDL_PollEvent(&event)) {
                 busyFrames = 3;
                 ImGui_ImplSDL3_ProcessEvent(&event);
@@ -172,6 +213,7 @@ int main(int, char**) {
                 app.handleEvent(event);
             }
             if (SDL_GetWindowFlags(window) & SDL_WINDOW_MINIMIZED) {
+                app.whileMinimized();
                 SDL_Delay(20);
                 continue;
             }

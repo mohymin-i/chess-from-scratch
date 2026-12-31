@@ -25,6 +25,7 @@ enum class GameEndReason : std::uint8_t {
     Resignation,
     DrawAgreed,
     Timeout, // a clock ran out
+    Citadel, // a king walked into the enemy citadel, in Tamerlane chess
 };
 
 // True for endings decided by the position itself (mate, stalemate, the draw rules), as opposed to a player
@@ -32,7 +33,7 @@ enum class GameEndReason : std::uint8_t {
 constexpr bool isRuleEnding(GameEndReason reason) {
     return reason == GameEndReason::Checkmate || reason == GameEndReason::Stalemate ||
            reason == GameEndReason::FiftyMoveRule || reason == GameEndReason::ThreefoldRepetition ||
-           reason == GameEndReason::InsufficientMaterial;
+           reason == GameEndReason::InsufficientMaterial || reason == GameEndReason::Citadel;
 }
 
 struct GameStatus {

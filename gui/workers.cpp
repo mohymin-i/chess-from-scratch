@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
 
 namespace {
 std::int64_t millisecondsSince(std::chrono::steady_clock::time_point start) {
@@ -35,6 +36,34 @@ std::optional<BotWorker::Reply> BotWorker::poll() {
 }
 
 void BotWorker::cancel() {
+    if (!thread_.joinable()) return;
+    stop_ = true;
+    thread_.join();
+}
+
+// ---------- TamerlaneBotWorker ----------
+
+void TamerlaneBotWorker::start(const tamerlane::Game& game, int level, std::optional<int> clockMs, int incrementMs,
+                               std::uint64_t ticket) {
+    cancel();
+    stop_ = false;
+    done_ = false;
+    thread_ = std::thread([this, game, level, clockMs, incrementMs, ticket] {
+        if (!searcher_) searcher_ = std::make_unique<tamerlane::Searcher>();
+        const tamerlane::SearchResult r =
+            tamerlane::chooseMove(*searcher_, game, level, random_, clockMs, incrementMs, &stop_);
+        reply_ = {r.bestMove, ticket};
+        done_ = true;
+    });
+}
+
+std::optional<TamerlaneBotWorker::Reply> TamerlaneBotWorker::poll() {
+    if (!thread_.joinable() || !done_) return std::nullopt;
+    thread_.join();
+    return reply_;
+}
+
+void TamerlaneBotWorker::cancel() {
     if (!thread_.joinable()) return;
     stop_ = true;
     thread_.join();
@@ -124,6 +153,35 @@ std::optional<std::pair<GameAnalysis, std::uint64_t>> ReviewWorker::poll() {
 }
 
 void ReviewWorker::cancel() {
+    if (!thread_.joinable()) return;
+    stop_ = true;
+    thread_.join();
+}
+
+// ---------- TutorWorker ----------
+
+void TutorWorker::start(const Game& game) {
+    cancel();
+    stop_ = false;
+    done_ = false;
+    thread_ = std::thread([this, game] {
+        if (!searcher_) searcher_ = std::make_unique<Searcher>(32);
+        SearchLimits limits; // for each of two searches, before and after the move
+        limits.maxDepth = REVIEW_DEPTH;
+        limits.moveTimeMs = 500;
+        limits.stop = &stop_;
+        verdict_ = analyzeLastMove(*searcher_, game, limits).value_or(MoveAnalysis{});
+        done_ = true;
+    });
+}
+
+std::optional<MoveAnalysis> TutorWorker::poll() {
+    if (!thread_.joinable() || !done_) return std::nullopt;
+    thread_.join();
+    return std::move(verdict_);
+}
+
+void TutorWorker::cancel() {
     if (!thread_.joinable()) return;
     stop_ = true;
     thread_.join();

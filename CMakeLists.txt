@@ -8,6 +8,8 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON) # lets VS Code IntelliSense see the real compiler flags
 
 option(CHESS_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+# For a self-contained app (the release packages): download SDL3 and SDL3_image and link them in statically.
+option(CHESS_BUNDLE_SDL "Build SDL3 and SDL3_image from source and link them into the app" OFF)
 
 if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     add_compile_options(-Wall -Wextra -Wpedantic)
@@ -15,12 +17,24 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
         add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
         add_link_options(-fsanitize=address,undefined)
     endif()
+elseif (MSVC)
+    # /utf-8: the sources are UTF-8, which Visual Studio otherwise only assumes for files with a byte order mark.
+    add_compile_options(/W3 /utf-8)
+    add_compile_definitions(_CRT_SECURE_NO_WARNINGS) # getenv and other standard functions it calls deprecated
+    if (CHESS_SANITIZE)
+        message(FATAL_ERROR "CHESS_SANITIZE needs GCC or Clang")
+    endif()
+    # A self-contained app has the C++ runtime linked in too, so it doesn't need Microsoft's redistributable.
+    if (CHESS_BUNDLE_SDL)
+        set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+    endif()
 endif()
 
 # Game logic lives in a library so anything built later and the tests share exactly the same code.
 add_library(chess_core
         src/board.cpp
         src/fen.cpp
+        src/paths.cpp
         src/move.cpp
         src/movegen.cpp
         src/game.cpp
@@ -29,6 +43,9 @@ add_library(chess_core
         src/eval.cpp
         src/search.cpp
         src/bot.cpp
+        src/chess960.cpp
+        src/tamerlane.cpp
+        src/tamerlane_search.cpp
         src/analysis.cpp
         src/savegame.cpp
         src/gameexport.cpp
@@ -47,6 +64,7 @@ add_executable(chess_tests
         tests/square_tests.cpp
         tests/piece_tests.cpp
         tests/board_tests.cpp
+        tests/chess960_tests.cpp
         tests/fen_tests.cpp
         tests/move_tests.cpp
         tests/attack_tests.cpp
@@ -59,7 +77,9 @@ add_executable(chess_tests
         tests/edge_case_tests.cpp
         tests/export_tests.cpp
         tests/property_tests.cpp
-        tests/rating_tests.cpp)
+        tests/rating_tests.cpp
+        tests/tamerlane_tests.cpp
+        tests/variant_tests.cpp)
 # chess_tests links chess_core through chess_ui (below); linking both would list chess_core twice.
 
 add_test(NAME unit_tests COMMAND chess_tests)
@@ -95,21 +115,31 @@ set_tests_properties(benchmarks PROPERTIES LABELS perf)
 add_executable(chess_ratings tests/bot_ratings.cpp)
 target_link_libraries(chess_ratings PRIVATE chess_core)
 
+# ---- Playing over the network ----
+# The connection and the match, without a window, so the tests can play whole games between two of them.
+add_library(chess_online src/variant.cpp src/net_link.cpp src/online.cpp)
+target_link_libraries(chess_online PUBLIC chess_core)
+if (WIN32)
+    target_link_libraries(chess_online PRIVATE ws2_32)
+endif()
+target_link_libraries(chess_tests PRIVATE chess_online)
+target_sources(chess_tests PRIVATE tests/online_tests.cpp)
+
 # ---- The graphical app (roadmap milestone 2) ----
 # Board-interaction logic that needs no window lives in chess_ui, so the tests cover it everywhere. The app itself
 # needs SDL3 (windowing, input, drawing) and Dear ImGui (panels, menus, text); it's only built when SDL3 is found,
 # so CI and anyone who just wants the engine don't need either.
-add_library(chess_ui gui/board_view.cpp gui/motion.cpp gui/piece_set.cpp gui/settings.cpp gui/sound_synth.cpp
-        gui/workers.cpp)
+add_library(chess_ui gui/board_view.cpp gui/contrast.cpp gui/font_encoding.cpp gui/hints.cpp gui/motion.cpp
+        gui/palette.cpp gui/piece_set.cpp gui/settings.cpp gui/sound_synth.cpp gui/tamerlane_view.cpp gui/tutor.cpp
+        gui/wording.cpp gui/workers.cpp)
 target_include_directories(chess_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/gui)
-target_link_libraries(chess_ui PUBLIC chess_core)
+target_link_libraries(chess_ui PUBLIC chess_core chess_online)
 target_link_libraries(chess_tests PRIVATE chess_ui)
-target_sources(chess_tests PRIVATE tests/gui_logic_tests.cpp tests/piece_set_tests.cpp tests/worker_tests.cpp)
+target_sources(chess_tests PRIVATE tests/contrast_tests.cpp tests/gui_logic_tests.cpp tests/piece_set_tests.cpp
+        tests/tutor_tests.cpp tests/worker_tests.cpp)
 target_compile_definitions(chess_tests PRIVATE CHESS_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
 
 option(CHESS_GUI "Build the graphical app if SDL3 is available" ON)
-# For a self-contained app (the release packages): download SDL3 and SDL3_image and link them in statically.
-option(CHESS_BUNDLE_SDL "Build SDL3 and SDL3_image from source and link them into the app" OFF)
 if (CHESS_GUI)
     include(FetchContent)
     if (CHESS_BUNDLE_SDL)
@@ -135,11 +165,14 @@ if (CHESS_GUI)
         # Third-party code: don't hold it to this project's warning flags.
         target_compile_options(imgui PRIVATE -w)
 
-        add_executable(chess_gui MACOSX_BUNDLE
+        # WIN32 and MACOSX_BUNDLE: a windowed app rather than a console program. Each only matters on its own system.
+        add_executable(chess_gui WIN32 MACOSX_BUNDLE
                 gui/main.cpp
                 gui/app.cpp
                 gui/app_ui.cpp
                 gui/app_board.cpp
+                gui/app_online.cpp
+                gui/app_tamerlane.cpp
                 gui/theme.cpp
                 gui/font_check.cpp
                 gui/piece_renderer.cpp
@@ -162,6 +195,9 @@ if (CHESS_GUI)
                 MACOSX_BUNDLE_COPYRIGHT "Copyright (c) 2026 Mohymin Islam. MIT License.")
         target_compile_definitions(chess_gui PRIVATE CHESS_VERSION="${PROJECT_VERSION}")
         target_link_libraries(chess_gui PRIVATE chess_ui imgui)
+        if (MINGW AND CHESS_BUNDLE_SDL)
+            target_link_options(chess_gui PRIVATE -static) # the C++ runtime too, as with Visual Studio above
+        endif()
         # SDL3_image reads piece sets made of image files (SVG, PNG and more). Without it the app still builds, with
         # the built-in and font piece sets only.
         if (SDL3_image_FOUND)
@@ -193,7 +229,7 @@ if (CHESS_GUI)
 
         # `cpack` (roadmap #54): the app, its piece sets and the licenses of everything in it, as the "app" install
         # component (libwebp has install rules of its own, which the packages leave out). cpack makes a disk image on
-        # macOS and a .tar.gz on Linux; see "Releases" in the README.
+        # macOS, a .zip on Windows and a .tar.gz on Linux; see "Releases" in the README.
         if (APPLE)
             install(TARGETS chess_gui BUNDLE DESTINATION . COMPONENT app) # the piece sets are inside the bundle
         else()
@@ -216,7 +252,11 @@ if (CHESS_GUI)
             set(CPACK_GENERATOR DragNDrop)
             set(CPACK_PACKAGE_FILE_NAME "chess-from-scratch-${PROJECT_VERSION}-macos")
         else()
-            set(CPACK_GENERATOR TGZ)
+            if (WIN32)
+                set(CPACK_GENERATOR ZIP)
+            else()
+                set(CPACK_GENERATOR TGZ)
+            endif()
             string(TOLOWER "chess-from-scratch-${PROJECT_VERSION}-${CMAKE_SYSTEM_NAME}-${CMAKE_SYSTEM_PROCESSOR}"
                     CPACK_PACKAGE_FILE_NAME)
         endif()

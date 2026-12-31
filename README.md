@@ -2,8 +2,6 @@
 
 [![CI](https://github.com/mohymin-i/chess-from-scratch/actions/workflows/ci.yml/badge.svg)](https://github.com/mohymin-i/chess-from-scratch/actions/workflows/ci.yml)
 
-Built entirely by Mohymin Islam, computer science student at the University of Michigan. 
-
 ## Progress
 
 The chess engine is in place, and the first version of the graphical app is playable.
@@ -24,37 +22,53 @@ The chess engine is in place, and the first version of the graphical app is play
 - **Export for analysis:** games, positions and comparison tables in the formats other chess software reads (see
   below).
 
+- **Variants:** Chess960, and Tamerlane chess, the 112-square great chess of Timur's court, both with bots to play against.
+  See [docs/VARIANTS.md](docs/VARIANTS.md).
+
+- **Playing online:** a game with a friend, app to app. See [docs/MULTIPLAYER.md](docs/MULTIPLAYER.md).
+
 - **Desktop app:** a board in a VS Code style workbench, with GitHub and VS Code themes, light and dark (see
   below).
 
 See [docs/ROADMAP.md](docs/ROADMAP.md) for the full plan.
 
-## Download
-
-Ready-made builds are on the [Releases page](https://github.com/mohymin-i/chess-from-scratch/releases): a disk image
-for macOS 11 or later (one app for Apple silicon and Intel Macs) and a `.tar.gz` for 64-bit Linux. Neither needs
-anything else installed.
-
-- **macOS:** open the disk image and drag the app to Applications. The app isn't notarized by Apple (that takes a paid
-  developer account), so the first time, macOS won't open it: go to System Settings, then Privacy & Security, and
-  click **Open Anyway** near the bottom.
-- **Linux:** unpack it and run `./chess-from-scratch` in the folder. It needs X11 or Wayland, glibc 2.38 and the C++
-  library from GCC 13 or newer: Ubuntu 24.04, Debian 13, Fedora 39 or later.
-
 ## Running the app
 
 
-The app needs [SDL3](https://libsdl.org), and [SDL3_image](https://github.com/libsdl-org/SDL_image) for the image
-piece sets; CMake downloads [Dear ImGui](https://github.com/ocornut/imgui) itself.
+The app needs a C++20 compiler, CMake, [SDL3](https://libsdl.org), and
+[SDL3_image](https://github.com/libsdl-org/SDL_image) for the image piece sets. CMake downloads
+[Dear ImGui](https://github.com/ocornut/imgui) itself, and with `-DCHESS_BUNDLE_SDL=ON` (CMake 3.24 or newer) SDL3 and
+SDL3_image too.
+
+**macOS**
 
 ```sh
-brew install sdl3 sdl3_image   # macOS; on Linux, use your package manager or build them from source
+brew install cmake sdl3 sdl3_image
 cmake -S . -B build-gui -DCMAKE_BUILD_TYPE=Release
-cmake --build build-gui
-open "build-gui/Chess from Scratch.app"   # Linux: ./build-gui/chess-from-scratch
+cmake --build build-gui --parallel
+open "build-gui/Chess from Scratch.app"
 ```
 
-Without SDL3 the app is skipped and everything else still builds (turn it off outright with `-DCHESS_GUI=OFF`).
+**Windows**, with [Visual Studio](https://visualstudio.microsoft.com) and its "Desktop development with C++" workload,
+which includes CMake. In the Developer PowerShell that comes with it:
+
+```powershell
+cmake -S . -B build-gui -DCHESS_BUNDLE_SDL=ON
+cmake --build build-gui --config Release --parallel
+.\build-gui\Release\chess-from-scratch.exe
+```
+
+**Linux** (Ubuntu, Mint or Debian; elsewhere, install the same libraries with your package manager)
+
+```sh
+sudo apt install cmake g++
+scripts/install-sdl-build-deps.sh   # what SDL3 needs to build
+cmake -S . -B build-gui -DCMAKE_BUILD_TYPE=Release -DCHESS_BUNDLE_SDL=ON
+cmake --build build-gui --parallel
+./build-gui/chess-from-scratch
+```
+
+Without SDL3 or `-DCHESS_BUNDLE_SDL=ON` the app is skipped and everything else still builds (turn it off outright with `-DCHESS_GUI=OFF`).
 Without SDL3_image the app still builds, with only the Classic pieces and the font sets.
 
 The window is laid out like a code editor: an activity bar on the left picks the side bar's view (saved games, a
@@ -63,15 +77,29 @@ shows the review's problems, the engine's line and the PGN. The status bar shows
 running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
 
 - Click or drag to move; right-drag draws arrows. Arrow keys step through the game. While a bot thinks you can
-  pre-move: the move shows in red and is played the moment the bot has moved, if it's legal then (right-click or
-  Escape cancels it; it can be turned off in Settings).
+  pre-move: the move's squares are framed in red (orange in the color-blind themes) and it's played the moment the
+  bot has moved, if it's legal then (right-click or Escape cancels it; it can be turned off in Settings).
+- To guard against slips of the mouse, turn on Confirm moves in Settings: a move then waits on the board until you
+  click its tick (or press Enter), and Escape or a click elsewhere takes it back.
+- Stuck? Press `H` for a hint: first which piece to move, then, if you ask again, where to. Each player gets three a
+  game, and the game is marked as played with hints, in the app and in its PGN.
+- To learn as you play, turn on Tutor mode in Settings: after a clear mistake against a bot (what a game review would
+  call a mistake or a blunder), it shows what the move cost you and what was better, and offers to take it back. Enter
+  takes it back, Escape plays on, and the bot and both clocks wait meanwhile. Games where the tutor spoke up are marked
+  too.
 - Play any of the six bots or a friend, with or without a clock, then review the game: accuracy, mistakes in the
   Problems panel, and the engine's choice for each.
+- Play Chess960 or Tamerlane chess instead of standard chess: pick the game at the top of the Play view. In Chess960, castle by
+  moving the king onto its rook. In Tamerlane chess, rest the mouse on a piece to see how it moves.
+- Play a friend on another computer: one of you presses Invite a friend and sends the invitation, the other pastes it and
+  joins. It works on the same network, over a VPN, or with a forwarded port; there's no server in between yet.
 - The game in progress is saved after every move and comes back when the app reopens. Games save as PGN in the
-  app's data folder and show in the Explorer view; PGN and FEN files can also be opened, dropped on the window or
+  app's data folder and show in the Games view; PGN and FEN files can also be opened, dropped on the window or
   pasted.
-- Themes: GitHub Dark (the default), GitHub Light, VS Code Dark+ and VS Code Light+, with a choice of board colors
-  and an interface size setting. The evaluation bar is off by default so it never spoils a game.
+- Themes: GitHub Dark (the default), GitHub Light, VS Code Dark+ and VS Code Light+, plus GitHub Dark Colorblind and
+  GitHub Light Colorblind, which don't rely on telling red from green. There's a choice of board colors, and Settings
+  says so if a highlight is hard to see on the ones you pick. There's also an interface size setting. The evaluation
+  bar is off by default so it never spoils a game.
 - Five piece sets: Classic (drawn in code), Celtic and Chessnut (SVG), and the DejaVu and Noto chess fonts. You can
   add your own as images, a sprite sheet or a chess font; see [docs/PIECE_SETS.md](docs/PIECE_SETS.md), which also
   lists the bundled sets' authors and licenses.
@@ -85,7 +113,7 @@ compared side by side in a spreadsheet:
 
 | What | Format | Details |
 |---|---|---|
-| Games | PGN | Standard tags, `TimeControl` (`"300+3"`), `Termination` (`"normal"`, `"time forfeit"`), `Date`/`UTCDate`/`UTCTime`; `SetUp`/`FEN` for custom starts; many games in one file |
+| Games | PGN | Standard tags, `TimeControl` (`"300+3"`), `Termination` (`"normal"`, `"time forfeit"`), `Date`/`UTCDate`/`UTCTime`; `SetUp`/`FEN` for custom starts; `WhiteHints`/`BlackHints` when a player used hints and `WhiteTutorTips`/`BlackTutorTips` when the tutor spoke up; many games in one file |
 | Time | PGN comments | `[%clk 0:04:58]` clock after each move and `[%emt 0:00:05]` time spent; both are read back on import, and Lichess-style files with only `[%clk]` get their move times worked out |
 | Analysis | PGN | `[%eval 0.35]` / `[%eval #-3]` from white's side, `$6` `$2` `$4` for ?! ? ??, a comment like "Mistake. Nf3 was best." and the better line as a variation |
 | Positions | FEN, EPD | FEN for any move; EPD sets with `bm`, `am`, `ce`, `dm`, `id`, `c0`, `hmvc`, `fmvn` (for example, just the positions before your mistakes) |
@@ -99,7 +127,10 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-To also catch memory errors and undefined behavior, build a second copy with sanitizers:
+With Visual Studio, pick the configuration when building and testing: add `--config Release` to the second command and
+`-C Release` to the third. The programs are then in `build\Release`.
+
+To also catch memory errors and undefined behavior, build a second copy with sanitizers (GCC or Clang only):
 
 ```sh
 cmake -S . -B build-asan -DCHESS_SANITIZE=ON
@@ -131,9 +162,9 @@ Build in Release for meaningful numbers (`cmake -S . -B build-release -DCMAKE_BU
 The search is deterministic, so the signature only changes when what the search does changes. A pure speed-up
 must leave it alone, which makes it a quick check that an optimization didn't change the engine's play.
 
-Every pull request (and every push to `main`) runs the tests on macOS and Linux, with and without sanitizers, through
-GitHub Actions, plus a Linux Release build where the benchmarks enforce their floors and print their results, and a
-macOS build of the app.
+Every pull request (and every push to `main`) runs the tests on macOS, Linux and Windows through GitHub Actions, on
+macOS and Linux with sanitizers as well, plus a Linux Release build where the benchmarks enforce their floors and print
+their results. It also builds the app on all three and checks that it starts (`scripts/check-app-starts.sh`).
 
 ## Bot ratings
 
@@ -146,15 +177,15 @@ time, so a slow build makes it weaker. It takes a few hours on a laptop, so it i
 
 1. Set the new version in `project(chess_from_scratch VERSION ...)` in `CMakeLists.txt`, and merge that.
 2. Tag the merge commit with that version and push the tag: `git tag v0.1.0 && git push origin v0.1.0`.
-3. The Release workflow (`.github/workflows/release.yml`) builds both packages and creates a draft release with them
+3. The Release workflow (`.github/workflows/release.yml`) builds the three packages and creates a draft release with them
    attached, plus a SHA-256 file for each. Check it, edit the notes and publish it.
 
 The same workflow builds the packages on any pull request that changes the build, without releasing them. To build
-them yourself, run `scripts/package-macos.sh` or `scripts/package-linux.sh` (on Ubuntu, run
-`scripts/install-sdl-build-deps.sh` first for SDL's build dependencies). The packages end up in
-`build-release/packages`.
+them yourself, run `scripts/package-macos.sh`, `scripts/package-windows.sh` (in Git Bash) or
+`scripts/package-linux.sh` (on Ubuntu, run `scripts/install-sdl-build-deps.sh` first for SDL's build dependencies). The
+packages end up in `build-release/packages`.
 
-Both build with `-DCHESS_BUNDLE_SDL=ON`, which downloads SDL3, SDL3_image and libwebp at fixed versions, checks them
+All of them build with `-DCHESS_BUNDLE_SDL=ON`, which downloads SDL3, SDL3_image and libwebp at fixed versions, checks them
 against their SHA-256 and links them into the app, so it runs without them installed (it needs CMake 3.24 or newer).
 The macOS script builds the app once for Apple silicon and once for Intel and joins the two with `lipo`, since
 libwebp can't be built for both in one go.

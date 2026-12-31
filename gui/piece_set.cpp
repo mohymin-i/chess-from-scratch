@@ -7,6 +7,7 @@
 #include <optional>
 #include <system_error>
 
+#include "paths.h"
 #include "savegame.h"
 
 namespace fs = std::filesystem;
@@ -130,9 +131,47 @@ Piece pieceFromSetIndex(int index) {
     return {ORDER[index % 6], index < 6 ? Color::White : Color::Black};
 }
 
-std::string pieceCode(Piece piece) {
-    const int i = pieceSetIndex(piece) % 6;
-    return std::string(1, piece.color == Color::White ? 'w' : 'b') + LETTERS[i];
+int extraPieceIndex(ExtraPiece piece, Color color) {
+    return NUM_STANDARD_SLOTS + static_cast<int>(piece) + (color == Color::Black ? NUM_EXTRA_PIECES : 0);
+}
+
+std::string pieceCode(Piece piece) { return pieceCode(pieceSetIndex(piece)); }
+
+std::string pieceCode(int index) {
+    // The same letters as in a Tamerlane game's notation (tamerlane::kindCode).
+    constexpr char EXTRA_LETTERS[NUM_EXTRA_PIECES] = {'S', 'A', 'G', 'V', 'Z', 'T', 'E', 'C', 'W'};
+    if (index < NUM_STANDARD_SLOTS) return std::string(1, index < 6 ? 'w' : 'b') + LETTERS[index % 6];
+    const int extra = index - NUM_STANDARD_SLOTS;
+    return std::string(1, extra < NUM_EXTRA_PIECES ? 'w' : 'b') + EXTRA_LETTERS[extra % NUM_EXTRA_PIECES];
+}
+
+PieceLook pieceLook(tamerlane::Kind kind) {
+    using K = tamerlane::Kind;
+    PieceLook look;
+    switch (kind) {
+        case K::King: look.standard = PieceType::King; return look;
+        case K::Rook: look.standard = PieceType::Rook; return look;
+        case K::Knight: look.standard = PieceType::Knight; return look;
+        case K::Picket:
+            look.standard = PieceType::Bishop;
+            look.extra = ExtraPiece::Picket;
+            return look;
+        case K::Prince: look.extra = ExtraPiece::Prince; return look;
+        case K::AdventitiousKing: look.extra = ExtraPiece::AdventitiousKing; return look;
+        case K::General: look.extra = ExtraPiece::General; return look;
+        case K::Vizier: look.extra = ExtraPiece::Vizier; return look;
+        case K::Giraffe: look.extra = ExtraPiece::Giraffe; return look;
+        case K::Elephant: look.extra = ExtraPiece::Elephant; return look;
+        case K::Camel: look.extra = ExtraPiece::Camel; return look;
+        case K::WarEngine: look.extra = ExtraPiece::WarEngine; return look;
+        case K::PawnOfPawns: look.trips = 1; break;
+        case K::PawnOfPawnsSecond: look.trips = 2; break;
+        case K::PawnOfPawnsThird: look.trips = 3; break;
+        case K::PawnOfKings: look.emblem = K::King; break;
+        default: look.emblem = tamerlane::promotesTo(kind); break;
+    }
+    look.standard = PieceType::Pawn;
+    return look;
 }
 
 std::string parsePieceGlyph(std::string_view text) {
@@ -171,7 +210,7 @@ bool isPieceImageExtension(const std::string& extension) {
 PieceSet loadPieceSet(const fs::path& folder, bool bundled) {
     PieceSet set;
     set.folder = folder;
-    set.id = folder.filename().string();
+    set.id = pathToUtf8(folder.filename());
     set.name = set.id;
     set.bundled = bundled;
     set.kind = PieceSetKind::Images;
@@ -199,7 +238,17 @@ PieceSet loadPieceSet(const fs::path& folder, bool bundled) {
                 continue;
             }
             const std::string key = lower(trim(line.substr(0, eq)));
-            values[key] = std::string(trim(line.substr(eq + 1)));
+            std::string_view value = trim(line.substr(eq + 1));
+            // A comment can follow the value, after a space. The # needs one after it too, so that a # can still be part
+            // of a name, or the character for a piece.
+            for (std::size_t i = value.find('#'); i != std::string_view::npos; i = value.find('#', i + 1)) {
+                const bool before = i == 0 || std::isspace(static_cast<unsigned char>(value[i - 1]));
+                const bool after = i + 1 < value.size() && std::isspace(static_cast<unsigned char>(value[i + 1]));
+                if (!before || !after) continue;
+                value = trim(value.substr(0, i));
+                break;
+            }
+            values[key] = std::string(value);
             order.emplace_back(lineNumber, key);
         }
     }
@@ -229,8 +278,8 @@ PieceSet loadPieceSet(const fs::path& folder, bool bundled) {
 
     const auto checkFile = [&](const std::string& name) -> fs::path {
         // Only plain file names: a set can't point outside its own folder.
-        const fs::path p(name);
-        if (name.empty() || p.has_parent_path() || p.is_absolute() || name == "." || name == "..") {
+        const fs::path p = pathFromUtf8(name);
+        if (p.empty() || p.has_parent_path() || p.is_absolute() || name == "." || name == "..") {
             set.problems.push_back("\"" + name + "\" should be a file name in the set's folder");
             return {};
         }
@@ -241,24 +290,34 @@ PieceSet loadPieceSet(const fs::path& folder, bool bundled) {
         return folder / p;
     };
 
+    // The image of one piece: the file the manifest names, or else the one with the piece's name.
+    const auto takeImage = [&](int index) -> bool {
+        const std::string code = pieceCode(index);
+        const std::optional<std::string> named = take("file." + lower(code));
+        if (!named) {
+            set.files[index] = findImage(folder, code);
+            return !set.files[index].empty();
+        }
+        const fs::path p = checkFile(*named);
+        if (!p.empty() && !isPieceImageExtension(pathToUtf8(p.extension()))) {
+            set.problems.push_back(*named + " isn't a supported image (svg, png, webp, jpg or bmp)");
+        }
+        set.files[index] = p;
+        return true; // or already reported
+    };
+    const auto takeExtraImages = [&] {
+        for (int i = NUM_STANDARD_SLOTS; i < NUM_PIECE_SLOTS; ++i) takeImage(i);
+    };
+
     switch (set.kind) {
         case PieceSetKind::BuiltIn:
             break;
         case PieceSetKind::Images: {
             std::vector<std::string> missing;
-            for (int i = 0; i < 12; ++i) {
-                const std::string code = pieceCode(pieceFromSetIndex(i));
-                if (auto v = take("file." + lower(code))) {
-                    const fs::path p = checkFile(*v);
-                    if (!p.empty() && !isPieceImageExtension(p.extension().string())) {
-                        set.problems.push_back(*v + " isn't a supported image (svg, png, webp, jpg or bmp)");
-                    }
-                    set.files[i] = p;
-                } else {
-                    set.files[i] = findImage(folder, code);
-                    if (set.files[i].empty()) missing.push_back(code);
-                }
+            for (int i = 0; i < NUM_STANDARD_SLOTS; ++i) {
+                if (!takeImage(i)) missing.push_back(pieceCode(i));
             }
+            takeExtraImages();
             if (missing.size() == 12) {
                 set.problems.push_back("No piece images: expected files named wK.svg or wK.png and so on");
             } else if (!missing.empty()) {
@@ -269,7 +328,7 @@ PieceSet loadPieceSet(const fs::path& folder, bool bundled) {
         case PieceSetKind::Sprite: {
             if (auto v = take("file")) {
                 set.file = checkFile(*v);
-                if (!set.file.empty() && !isPieceImageExtension(set.file.extension().string())) {
+                if (!set.file.empty() && !isPieceImageExtension(pathToUtf8(set.file.extension()))) {
                     set.problems.push_back(*v + " isn't a supported image (svg, png, webp, jpg or bmp)");
                 }
             } else {
@@ -298,12 +357,13 @@ PieceSet loadPieceSet(const fs::path& folder, bool bundled) {
                 else if (w == "bottom") set.whiteOnTop = false;
                 else set.problems.push_back("white \"" + *v + "\" should be top or bottom");
             }
+            takeExtraImages();
             break;
         }
         case PieceSetKind::Font: {
             if (auto v = take("file")) {
                 set.file = checkFile(*v);
-                const std::string ext = lower(set.file.extension().string());
+                const std::string ext = lower(pathToUtf8(set.file.extension()));
                 if (!set.file.empty() && ext != ".ttf" && ext != ".otf") {
                     set.problems.push_back(*v + " isn't a TrueType or OpenType font (.ttf or .otf)");
                 }
@@ -311,8 +371,8 @@ PieceSet loadPieceSet(const fs::path& folder, bool bundled) {
                 set.problems.push_back("A font set needs \"file = \" naming its font");
             }
             setUnicodeDefaults(set);
-            for (int i = 0; i < 12; ++i) {
-                const std::string code = lower(pieceCode(pieceFromSetIndex(i)));
+            for (int i = 0; i < NUM_PIECE_SLOTS; ++i) {
+                const std::string code = lower(pieceCode(i));
                 for (const auto& [prefix, target] : {std::pair{"fill.", &set.fills}, std::pair{"glyph.", &set.glyphs}}) {
                     if (auto v = take(prefix + code)) {
                         if (trim(*v).empty()) {
@@ -320,13 +380,13 @@ PieceSet loadPieceSet(const fs::path& folder, bool bundled) {
                         } else if (std::string g = parsePieceGlyph(*v); !g.empty()) {
                             (*target)[i] = g;
                         } else {
-                            set.problems.push_back(std::string(prefix) + pieceCode(pieceFromSetIndex(i)) + " \"" +
+                            set.problems.push_back(std::string(prefix) + pieceCode(i) + " \"" +
                                                    *v + "\" should be one character or a code point like U+2654");
                         }
                     }
                 }
-                if (set.fills[i].empty() && set.glyphs[i].empty()) {
-                    set.problems.push_back(pieceCode(pieceFromSetIndex(i)) + " has neither a fill nor a glyph");
+                if (i < NUM_STANDARD_SLOTS && set.fills[i].empty() && set.glyphs[i].empty()) {
+                    set.problems.push_back(pieceCode(i) + " has neither a fill nor a glyph");
                 }
             }
             break;
@@ -352,7 +412,7 @@ std::vector<PieceSet> findPieceSets(const std::vector<fs::path>& bundledFolders,
         std::vector<PieceSet> found;
         for (fs::directory_iterator it(root, ec), end; !ec && it != end; it.increment(ec)) {
             if (!it->is_directory(ec)) continue;
-            const std::string id = it->path().filename().string();
+            const std::string id = pathToUtf8(it->path().filename());
             if (id.empty() || id.front() == '.') continue;
             if (std::any_of(sets.begin(), sets.end(), [&](const PieceSet& s) { return s.id == id; })) continue;
             found.push_back(loadPieceSet(it->path(), bundled));

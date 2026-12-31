@@ -11,7 +11,9 @@
 #endif
 
 #include "font_check.h"
+#include "font_encoding.h"
 #include "imgui_internal.h" // ImTextCharFromUtf8
+#include "paths.h"
 #include "pieces.h"
 #include "savegame.h"
 
@@ -21,7 +23,7 @@ constexpr float FONT_REFERENCE_SIZE = 64.0f;
 constexpr long UNUSED_FRAMES = 600; // a size not drawn for this long (about 10 s at 60 fps) is freed
 
 std::string lowerExtension(const std::filesystem::path& p) {
-    std::string e = p.extension().string();
+    std::string e = pathToUtf8(p.extension());
     for (char& c : e) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     return e;
 }
@@ -81,7 +83,7 @@ const std::vector<std::string>& PieceRenderer::prepare(const PieceSet& set) { re
 const std::vector<std::string>& PieceRenderer::warnings(const PieceSet& set) { return load(set).warnings; }
 
 PieceRenderer::Loaded& PieceRenderer::load(const PieceSet& set) {
-    const std::string key = set.kind == PieceSetKind::BuiltIn ? std::string("builtin") : set.folder.string();
+    const std::string key = set.kind == PieceSetKind::BuiltIn ? std::string("builtin") : pathToUtf8(set.folder);
     if (const auto it = sets_.find(key); it != sets_.end()) return it->second;
     Loaded& loaded = sets_[key];
     loaded.kind = set.kind;
@@ -89,7 +91,7 @@ PieceRenderer::Loaded& PieceRenderer::load(const PieceSet& set) {
     if (!loaded.problems.empty()) return loaded;
     switch (set.kind) {
         case PieceSetKind::BuiltIn: break;
-        case PieceSetKind::Images: loadImages(set, loaded); break;
+        case PieceSetKind::Images: loadImages(set, loaded, 0, NUM_PIECE_SLOTS); break;
         case PieceSetKind::Sprite: loadSprite(set, loaded); break;
         case PieceSetKind::Font: loadFont(set, loaded); break;
     }
@@ -129,11 +131,12 @@ void PieceRenderer::storeRaster(Loaded& loaded, int index, SDL_Surface* surface,
     loaded.aspect[index] = static_cast<float>(rgba->w) / static_cast<float>(std::max(1, rgba->h));
 }
 
-void PieceRenderer::loadImages(const PieceSet& set, Loaded& loaded) {
+void PieceRenderer::loadImages(const PieceSet& set, Loaded& loaded, int first, int last) {
 #ifdef CHESS_HAS_SDL_IMAGE
-    for (int i = 0; i < 12; ++i) {
+    for (int i = first; i < last; ++i) {
         const std::filesystem::path& path = set.files[i];
-        const std::string name = path.filename().string();
+        if (path.empty()) continue; // an extra piece this set doesn't have
+        const std::string name = pathToUtf8(path.filename());
         const std::optional<std::string> bytes = readWholeFile(path);
         if (!bytes) {
             loaded.problems.push_back("Couldn't read " + name);
@@ -166,13 +169,15 @@ void PieceRenderer::loadImages(const PieceSet& set, Loaded& loaded) {
     }
 #else
     (void)set;
+    (void)first;
+    (void)last;
     loaded.problems.push_back("This copy of the app was built without SDL3_image, so it can't load image files");
 #endif
 }
 
 void PieceRenderer::loadSprite(const PieceSet& set, Loaded& loaded) {
 #ifdef CHESS_HAS_SDL_IMAGE
-    const std::string name = set.file.filename().string();
+    const std::string name = pathToUtf8(set.file.filename());
     SDL_Surface* sheet = nullptr;
     if (lowerExtension(set.file) == ".svg") {
         // A vector sheet is rasterized once, big enough for any board.
@@ -181,7 +186,7 @@ void PieceRenderer::loadSprite(const PieceSet& set, Loaded& loaded) {
         sheet = io ? IMG_LoadSizedSVG_IO(io, 6 * 256, 0) : nullptr;
         if (io) SDL_CloseIO(io);
     } else {
-        sheet = IMG_Load(set.file.string().c_str());
+        sheet = IMG_Load(pathToUtf8(set.file).c_str());
     }
     if (!sheet) {
         loaded.problems.push_back(name + " isn't an image this app can read");
@@ -217,6 +222,7 @@ void PieceRenderer::loadSprite(const PieceSet& set, Loaded& loaded) {
         }
     }
     SDL_DestroySurface(sheet);
+    loadImages(set, loaded, NUM_STANDARD_SLOTS, NUM_PIECE_SLOTS);
 #else
     (void)set;
     loaded.problems.push_back("This copy of the app was built without SDL3_image, so it can't load image files");
@@ -224,16 +230,23 @@ void PieceRenderer::loadSprite(const PieceSet& set, Loaded& loaded) {
 }
 
 void PieceRenderer::loadFont(const PieceSet& set, Loaded& loaded) {
-    const std::string name = set.file.filename().string();
-    const std::optional<std::string> bytes = readWholeFile(set.file);
+    const std::string name = pathToUtf8(set.file.filename());
+    std::optional<std::string> bytes = readWholeFile(set.file);
     if (!bytes) {
         loaded.problems.push_back("Couldn't read " + name);
         return;
     }
+    acceptOldEncodings(*bytes);
     std::vector<unsigned> needed;
-    for (int i = 0; i < 12; ++i) {
-        for (const std::string* s : {&set.fills[i], &set.glyphs[i]}) {
-            if (const unsigned c = firstCodePoint(*s)) needed.push_back(c);
+    std::vector<std::string*> spelled; // where each of `needed` goes once it's known how the font spells it
+    loaded.fills = set.fills;
+    loaded.glyphs = set.glyphs;
+    for (int i = 0; i < NUM_PIECE_SLOTS; ++i) {
+        for (std::string* s : {&loaded.fills[i], &loaded.glyphs[i]}) {
+            if (const unsigned c = firstCodePoint(*s)) {
+                needed.push_back(c);
+                spelled.push_back(s);
+            }
         }
     }
     std::vector<unsigned> missing;
@@ -249,7 +262,12 @@ void PieceRenderer::loadFont(const PieceSet& set, Loaded& loaded) {
         loaded.problems.push_back(name + " has no character for " + list);
         return;
     }
-    if (const auto it = fonts_.find(set.file.string()); it != fonts_.end()) {
+    for (std::size_t i = 0; i < needed.size(); ++i) {
+        char utf8[5];
+        ImTextCharToUtf8(utf8, needed[i]);
+        *spelled[i] = static_cast<const char*>(utf8);
+    }
+    if (const auto it = fonts_.find(pathToUtf8(set.file)); it != fonts_.end()) {
         loaded.font = it->second;
         return;
     }
@@ -260,17 +278,17 @@ void PieceRenderer::loadFont(const PieceSet& set, Loaded& loaded) {
     std::snprintf(config.Name, sizeof config.Name, "%s", set.name.c_str());
     loaded.font = ImGui::GetIO().Fonts->AddFontFromMemoryTTF(copy, static_cast<int>(bytes->size()), 0.0f, &config);
     if (!loaded.font) loaded.problems.push_back("Couldn't load " + name);
-    else fonts_[set.file.string()] = loaded.font;
+    else fonts_[pathToUtf8(set.file)] = loaded.font;
 }
 
-void PieceRenderer::measureFont(const PieceSet& set, Loaded& loaded) {
+void PieceRenderer::measureFont(Loaded& loaded) {
     // All pieces share the font's baseline, so they're centered vertically as a group (a pawn sits lower than a
     // king, as it should) and each one horizontally on its own.
     ImFontBaked* baked = loaded.font->GetFontBaked(FONT_REFERENCE_SIZE);
     float top = 1e9f, bottom = -1e9f, widest = 0;
-    for (int i = 0; i < 12; ++i) {
+    for (int i = 0; i < NUM_PIECE_SLOTS; ++i) {
         float x0 = 1e9f, x1 = -1e9f;
-        for (const std::string* s : {&set.fills[i], &set.glyphs[i]}) {
+        for (const std::string* s : {&loaded.fills[i], &loaded.glyphs[i]}) {
             const unsigned c = firstCodePoint(*s);
             if (!c) continue;
             const ImFontGlyph* g = baked->FindGlyph(static_cast<ImWchar>(c));
@@ -360,35 +378,68 @@ void PieceRenderer::beginFrame() {
 
 void PieceRenderer::draw(const PieceSet& set, ImDrawList* draw, Piece piece, ImVec2 at, float size,
                          const Theme& theme, float alpha) {
-    if (set.kind == PieceSetKind::BuiltIn) {
+    if (!drawFromSet(set, draw, pieceSetIndex(piece), at, size, theme, alpha)) {
         drawPiece(draw, piece, at, size, theme, alpha);
+    }
+}
+
+void PieceRenderer::draw(const PieceSet& set, ImDrawList* draw, tamerlane::Piece piece, ImVec2 at, float size,
+                         const Theme& theme, float alpha) {
+    const PieceLook look = pieceLook(piece.kind);
+    const Color color = piece.color;
+    if (look.extra && drawFromSet(set, draw, extraPieceIndex(*look.extra, color), at, size, theme, alpha)) return;
+    if (look.standard) this->draw(set, draw, Piece{*look.standard, color}, at, size, theme, alpha);
+    else drawExtraPiece(draw, *look.extra, color, at, size, theme, alpha);
+    if (!look.emblem && look.trips == 0) return;
+
+    // A pawn's emblem, on a light disc in the corner: small dark shapes only show on something light.
+    const bool white = color == Color::White;
+    const float r = size * 0.235f;
+    const ImVec2 c(at.x + size - r - size * 0.03f, at.y + size - r - size * 0.03f);
+    draw->AddCircleFilled(c, r, toU32(theme.whitePiece, alpha), 32);
+    draw->AddCircle(c, r, toU32(white ? theme.whitePieceLine : theme.blackPiece, alpha), 32,
+                    std::max(1.0f, size * 0.022f));
+    if (look.emblem) {
+        const float s = r * 1.62f;
+        this->draw(set, draw, tamerlane::Piece{*look.emblem, color}, ImVec2(c.x - s / 2, c.y - s / 2), s, theme, alpha);
         return;
     }
+    // The pawn of pawns: a dot for each trip it's on or has made.
+    const ImU32 ink = toU32(white ? theme.whitePieceLine : theme.blackPiece, alpha);
+    const float dot = r * 0.2f;
+    for (int i = 0; i < look.trips; ++i) {
+        const float x = c.x + (static_cast<float>(i) - static_cast<float>(look.trips - 1) / 2) * dot * 2.8f;
+        draw->AddCircleFilled(ImVec2(x, c.y), dot, ink, 16);
+    }
+}
+
+bool PieceRenderer::drawFromSet(const PieceSet& set, ImDrawList* draw, int index, ImVec2 at, float size,
+                                const Theme& theme, float alpha) {
+    if (set.kind == PieceSetKind::BuiltIn || size < 1) return false;
     Loaded& loaded = load(set);
-    if (!loaded.problems.empty() || size < 1) {
-        drawPiece(draw, piece, at, size, theme, alpha);
-        return;
-    }
-    const int index = pieceSetIndex(piece);
+    if (!loaded.problems.empty()) return false;
+    const bool white = index < NUM_STANDARD_SLOTS ? index < 6 : index < NUM_STANDARD_SLOTS + NUM_EXTRA_PIECES;
     const float boxed = size * set.scale;
 
     if (loaded.kind == PieceSetKind::Font) {
-        if (!loaded.fontMeasured) measureFont(set, loaded);
+        const std::string& fill = loaded.fills[index];
+        const std::string& glyph = loaded.glyphs[index];
+        if (fill.empty() && glyph.empty()) return false;
+        if (!loaded.fontMeasured) measureFont(loaded);
         const float fontSize = std::round(boxed * 0.92f * FONT_REFERENCE_SIZE / loaded.fontExtent);
         const float k = fontSize / FONT_REFERENCE_SIZE;
         const ImVec2 pos(at.x + size / 2 - k * loaded.fontCenterX[index], at.y + size / 2 - k * loaded.fontCenterY);
-        const bool white = piece.color == Color::White;
-        if (!set.fills[index].empty()) {
+        if (!fill.empty()) {
             draw->AddText(loaded.font, fontSize, pos, toU32(white ? theme.whitePiece : theme.blackPiece, alpha),
-                          set.fills[index].c_str());
+                          fill.c_str());
         }
-        if (!set.glyphs[index].empty()) {
+        if (!glyph.empty()) {
             draw->AddText(loaded.font, fontSize, pos,
-                          toU32(white ? theme.whitePieceLine : theme.blackPieceLine, alpha),
-                          set.glyphs[index].c_str());
+                          toU32(white ? theme.whitePieceLine : theme.blackPieceLine, alpha), glyph.c_str());
         }
-        return;
+        return true;
     }
+    if (loaded.svg[index].empty() && !loaded.raster[index]) return false;
 
     // Rasterize at the size it covers on screen, in pixels; even sizes only, so resizing the window makes half as
     // many textures.
@@ -396,10 +447,7 @@ void PieceRenderer::draw(const PieceSet& set, ImDrawList* draw, Piece piece, ImV
     int pixels = static_cast<int>(std::lround(boxed * density));
     pixels = std::max(4, pixels + (pixels & 1));
     const Texture& t = texture(loaded, index, pixels);
-    if (!t.texture) {
-        drawPiece(draw, piece, at, size, theme, alpha);
-        return;
-    }
+    if (!t.texture) return false;
     const float w = static_cast<float>(t.width) / density;
     const float h = static_cast<float>(t.height) / density;
     const ImVec2 p0(at.x + (size - w) / 2, at.y + (size - h) / 2);
@@ -407,4 +455,5 @@ void PieceRenderer::draw(const PieceSet& set, ImDrawList* draw, Piece piece, ImV
     const auto a = static_cast<int>(std::clamp(alpha, 0.0f, 1.0f) * 255);
     draw->AddImage(static_cast<ImTextureID>(reinterpret_cast<intptr_t>(t.texture)), p0, ImVec2(p0.x + w, p0.y + h),
                    ImVec2(0, 0), ImVec2(1, 1), IM_COL32(a, a, a, a));
+    return true;
 }
