@@ -240,6 +240,8 @@ private:
         return s_.tamerlane ? s_.tamerlane->position().sideToMove() : s_.game.board().sideToMove();
     }
     int plies() const { return static_cast<int>(s_.tamerlane ? s_.tamerlane->moves().size() : s_.game.moves().size()); }
+    // The name of the opening, as far as the position on the board; empty if it has none.
+    std::string_view openingShown() const;
     // "12. Nf3", or "12... Nc6" for Black.
     std::string numberedMove(int ply) const;
     // Whether the engine may look at the position: not in Tamerlane chess, which it doesn't know, and not while a game
@@ -447,7 +449,8 @@ private:
     void drawSettingsView();
     void drawEditor(ImVec2 pos, ImVec2 size);
     // The text field for typing moves, ending at `right`, if that leaves it clear of `left`.
-    void drawMoveField(float left, float right, float y, float height);
+    // Returns where what's left of the row ends.
+    float drawMoveField(float left, float right, float y, float height);
     void playTypedMove();
     void typeMove(); // puts the keyboard in that field
     void pressedEnter(); // on what's waiting for an answer: a move to confirm, the tutor's offer, or practice

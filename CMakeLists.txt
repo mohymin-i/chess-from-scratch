@@ -38,6 +38,7 @@ add_library(chess_core
         src/move.cpp
         src/movegen.cpp
         src/game.cpp
+        src/openings.cpp
         src/san.cpp
         src/pgn.cpp
         src/eval.cpp
@@ -66,6 +67,7 @@ add_executable(chess_tests
         tests/board_tests.cpp
         tests/chess960_tests.cpp
         tests/fen_tests.cpp
+        tests/openings_tests.cpp
         tests/move_tests.cpp
         tests/attack_tests.cpp
         tests/movegen_tests.cpp

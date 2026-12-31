@@ -10,6 +10,7 @@
 
 #include "chess960.h"
 #include "movegen.h"
+#include "openings.h"
 #include "paths.h"
 #include "san.h"
 #include "savegame.h"
@@ -162,6 +163,13 @@ std::string App::playerName(Color c) const {
     const Side& other = s_.sides[1 - i];
     if (!other.human()) return "You";
     return c == Color::White ? "White" : "Black";
+}
+
+std::string_view App::openingShown() const {
+    if (s_.tamerlane || setup_) return {};
+    const std::vector<std::uint64_t>& positions = s_.game.positionHistory();
+    const std::size_t shown = std::min(positions.size(), static_cast<std::size_t>(s_.viewPly) + 1);
+    return openingName(std::span(positions).first(shown));
 }
 
 std::string App::gameTitle() const {
