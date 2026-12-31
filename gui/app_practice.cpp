@@ -32,38 +32,45 @@ void App::startPractice() {
         notify("There are no mistakes to practice", theme().success);
         return;
     }
-    cancelPendingPlay();
-    reviewWorker_.cancel();
-    analysisWorker_.cancel();
-    analysisKey_ = 0;
-    const std::array<std::string, 2> names = {playerName(Color::White), playerName(Color::Black)};
-    practice_ = PracticeMode{Practice(std::move(positions)), std::move(s_), Clock::now()};
-    s_ = Session();
-    s_.names = names;
-    s_.tags = newGameTags("Practice");
+    setAside("Practice");
+    practice_.emplace(std::move(positions));
     showPracticePosition();
     view_ = View::Review;
     settings_.showSideBar = true;
 }
 
-void App::endPractice() {
-    if (!practice_) return;
+void App::setAside(const std::string& event) {
     cancelPendingPlay();
-    const Clock::time_point started = practice_->started;
-    s_ = std::move(practice_->away);
+    reviewWorker_.cancel();
+    analysisWorker_.cancel();
+    analysisKey_ = 0;
+    const std::array<std::string, 2> names = {playerName(Color::White), playerName(Color::Black)};
+    aside_ = Aside{std::move(s_), Clock::now()};
+    s_ = Session();
+    s_.names = names;
+    s_.tags = newGameTags(event);
+}
+
+void App::backToGame() {
+    if (!aside_) return;
+    cancelPendingPlay();
+    const Clock::time_point since = aside_->since;
+    s_ = std::move(aside_->game);
+    aside_.reset();
     practice_.reset();
-    s_.turnStart += Clock::now() - started; // the game's clock stood still
+    setup_.reset();
+    s_.turnStart += Clock::now() - since; // the game's clock stood still
     animation_.reset();
     afterGameChanged();
 }
 
-bool App::busyPracticing() {
-    if (practice_) notify("Go back to the game first", theme().info);
-    return practice_.has_value();
+bool App::busyElsewhere() {
+    if (aside_) notify("Go back to the game first", theme().info);
+    return aside_.has_value();
 }
 
 void App::showPracticePosition() {
-    s_.game = practice_->queue.position().game;
+    s_.game = practice_->position().game;
     s_.flipped = s_.game.board().sideToMove() == Color::Black;
     animation_.reset();
     s_.viewPly = plies();
@@ -72,35 +79,35 @@ void App::showPracticePosition() {
 }
 
 void App::practiceMoved(Move move) {
-    if (practice_->queue.attempt(move, s_.game)) tutorWorker_.start(s_.game);
+    if (practice_->attempt(move, s_.game)) tutorWorker_.start(s_.game);
 }
 
 void App::practiceAgain() {
-    if (practice_->queue.step() != Practice::Step::Missed) return;
-    practice_->queue.again();
+    if (practice_->step() != Practice::Step::Missed) return;
+    practice_->again();
     showPracticePosition();
 }
 
 void App::practiceShow() {
     tutorWorker_.cancel();
-    practice_->queue.show();
-    if (practice_->queue.step() != Practice::Step::Shown) return;
+    practice_->show();
+    if (practice_->step() != Practice::Step::Shown) return;
     showPracticePosition();
-    playMove(practice_->queue.position().best, std::nullopt, true);
+    playMove(practice_->position().best, std::nullopt, true);
 }
 
 void App::practiceNext() {
     tutorWorker_.cancel();
-    practice_->queue.next();
-    if (practice_->queue.step() != Practice::Step::Done) showPracticePosition();
+    practice_->next();
+    if (practice_->step() != Practice::Step::Done) showPracticePosition();
 }
 
 void App::practiceEnter() {
-    switch (practice_->queue.step()) {
+    switch (practice_->step()) {
         case Practice::Step::Missed: practiceAgain(); break;
         case Practice::Step::Solved:
         case Practice::Step::Shown: practiceNext(); break;
-        case Practice::Step::Done: endPractice(); break;
+        case Practice::Step::Done: backToGame(); break;
         case Practice::Step::Trying:
         case Practice::Step::Judging: break;
     }
@@ -109,7 +116,7 @@ void App::practiceEnter() {
 void App::drawPracticeView() {
     const Theme& t = theme();
     using Step = Practice::Step;
-    const Practice& queue = practice_->queue;
+    const Practice& queue = *practice_;
     const PracticePosition& position = queue.position();
     const Board& before = position.game.board();
     const Color player = before.sideToMove();
@@ -133,7 +140,7 @@ void App::drawPracticeView() {
         text("You found " + std::to_string(queue.solvedAtOnce()) + " of " + std::to_string(queue.size()) +
              " with your first move.");
         ImGui::Spacing();
-        if (primaryButton("Back to the game", wide)) endPractice();
+        if (primaryButton("Back to the game", wide)) backToGame();
         return;
     }
 
@@ -192,7 +199,7 @@ void App::drawPracticeView() {
     ImGui::Spacing();
     const bool leave = ImGui::Button("Back to the game", wide);
     // Last, because they change what's drawn above.
-    if (leave) endPractice();
+    if (leave) backToGame();
     else if (pressed == Pressed::Again) practiceAgain();
     else if (pressed == Pressed::Show) practiceShow();
     else if (pressed == Pressed::Next) practiceNext();

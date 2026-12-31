@@ -704,20 +704,24 @@ void App::drawMenuBar() {
                             plies() > 0 || proposed_ || tamerlaneProposed_)) {
             takeback();
         }
-        if (ImGui::MenuItem("Type a Move", "M", false, !over)) typeMove();
+        if (ImGui::MenuItem("Type a Move", "M", false, !over && !setup_)) typeMove();
         if (ImGui::MenuItem("Hint", "H", false, canAskHint())) askHint();
-        if (ImGui::MenuItem("Offer a Draw", nullptr, false, !over && plies() > 0 && !practice_)) offerDraw();
-        if (ImGui::MenuItem("Resign", nullptr, false, !over && !practice_)) {
+        if (ImGui::MenuItem("Offer a Draw", nullptr, false, !over && plies() > 0 && !aside_)) offerDraw();
+        if (ImGui::MenuItem("Resign", nullptr, false, !over && !aside_)) {
             if (settings_.confirmResign) resignConfirm_ = true;
             else resign();
         }
         if (ImGui::MenuItem("Rematch", nullptr, false, over)) rematch();
-        if (ImGui::MenuItem("Play from Here", nullptr, false, plies() > 0 && canPlayFromHere())) playFromHere();
+        const bool here = setup_ || (plies() > 0 && canPlayFromHere());
+        if (ImGui::MenuItem("Play from Here", nullptr, false, here)) playFromHere();
+        if (setup_ ? ImGui::MenuItem("Back to the Game") : ImGui::MenuItem("Set Up a Position")) {
+            setup_ ? backToGame() : startSetup();
+        }
         ImGui::Separator();
         if (ImGui::MenuItem("Review Game", nullptr, false, plies() > 0 && analysisAllowed())) startReview();
         if (practice_ ? ImGui::MenuItem("Stop Practicing")
                       : ImGui::MenuItem("Practice Your Mistakes", nullptr, false, s_.review.has_value())) {
-            practice_ ? endPractice() : startPractice();
+            practice_ ? backToGame() : startPractice();
         }
         if (ImGui::MenuItem("Evaluation Bar", keys(true, false, "E").c_str(), settings_.showEvalBar)) toggleEvalBar();
         ImGui::Separator();
@@ -975,7 +979,9 @@ void App::drawGameFile() {
 void App::drawPlayView() {
     const Theme& t = theme();
     const auto& bots = builtInBots();
-    if (sectionHeader("Game")) {
+    if (setup_) {
+        drawSetupSection();
+    } else if (sectionHeader("Game")) {
         const char* labels[] = {"Standard", "Chess960", "Tamerlane"};
         chipRow("##variant", labels, NUM_VARIANTS, newGameVariant_, newGameVariantGlide_);
         if (newGameVariant_ == static_cast<int>(Variant::Chess960)) {
@@ -1004,6 +1010,10 @@ void App::drawPlayView() {
             if (chipRow("##setup", setups, tamerlane::NUM_SETUPS, settings_.tamerlaneSetup, tamerlaneSetupGlide_)) saveSettings();
             caption("The three starting arrangements in the old books.", t);
         }
+        if (ImGui::Button("Set up a position...")) startSetup();
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+            tip("Put the pieces where you like and play from there. Your game waits meanwhile.");
+        }
         ImGui::Spacing();
     }
     if (sectionHeader("Opponent")) {
@@ -1028,7 +1038,7 @@ void App::drawPlayView() {
             const float line = ImGui::GetTextLineHeight();
             const float pad = px(8);
             const std::string name = i == 0 ? "Two players" : bots[i - 1].name;
-            const bool rated = newGameVariant_ != static_cast<int>(Variant::Tamerlane);
+            const bool rated = setup_ || newGameVariant_ != static_cast<int>(Variant::Tamerlane);
             const std::string about = i == 0 ? "Take turns on this computer" : bots[i - 1].tagline;
             d->AddText(ImVec2(p.x + pad, p.y + px(6)), toU32(t.text), name.c_str());
             ImGui::PushFont(nullptr, type::SMALL);
@@ -1072,6 +1082,13 @@ void App::drawPlayView() {
         ImGui::Spacing();
     }
     ImGui::Spacing();
+    if (setup_) {
+        ImGui::BeginDisabled(!setup_->editor.problem().empty());
+        if (primaryButton("Play this position", ImVec2(-1, px(38)))) playSetup();
+        ImGui::EndDisabled();
+        if (setup_ && ImGui::Button("Back to the game", ImVec2(-1, px(34)))) backToGame();
+        return;
+    }
     if (primaryButton("Start game", ImVec2(-1, px(38)))) newGameAsChosen();
     if (plies() > 0 && canPlayFromHere()) {
         if (ImGui::Button("Play from this position", ImVec2(-1, px(34)))) playFromHere();
@@ -1112,7 +1129,7 @@ void App::drawPlayView() {
             if (ImGui::Button(offered ? "Draw offered###draw" : "Offer a draw###draw")) offerDraw();
             ImGui::EndDisabled();
         } else if (!s.isOver()) {
-            ImGui::BeginDisabled(plies() == 0 || practice_.has_value());
+            ImGui::BeginDisabled(plies() == 0 || aside_.has_value());
             if (ImGui::Button("Offer a draw")) offerDraw();
             ImGui::EndDisabled();
         }
@@ -1579,12 +1596,35 @@ void App::drawEditor(ImVec2 pos, ImVec2 size) {
     // Breadcrumbs: where in the game the board is.
     const float crumbY = pos.y + tabH;
     std::string crumbs = eventName(); // the tab above already names the players
-    if (s_.viewPly > 0) {
+    if (setup_) {
+        crumbs = setup_->editor.problem();
+        if (crumbs.empty()) crumbs = "Set up a position";
+    } else if (s_.viewPly > 0) {
         crumbs += "  \xe2\x80\xba  " + numberedMove(s_.viewPly - 1);
     } else {
         crumbs += "  \xe2\x80\xba  Start";
     }
     ImGui::PushFont(nullptr, type::SMALL);
+    // Setting up a position: the two ways out, which are also in the side bar when there is one.
+    if (setup_) {
+        const char* labels[] = {"Play this position", "Cancel"};
+        const float h = std::round(ImGui::GetTextLineHeight() + px(6));
+        float right = pos.x + size.x - px(16);
+        int pressed = -1;
+        ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(8), px(3)));
+        for (int i = 0; i < 2; ++i) {
+            const float w = ImGui::CalcTextSize(labels[i]).x + 2 * px(8);
+            ImGui::SetCursorScreenPos(ImVec2(right - w, crumbY + std::round((crumbH - h) / 2)));
+            ImGui::BeginDisabled(i == 0 && !setup_->editor.problem().empty());
+            if (ImGui::Button(labels[i], ImVec2(w, h))) pressed = i;
+            ImGui::EndDisabled();
+            right -= w + px(8);
+        }
+        ImGui::PopStyleVar();
+        crumbs = fitText(crumbs, right - pos.x - px(16));
+        if (pressed == 0) playSetup();
+        else if (pressed == 1) backToGame();
+    }
     d->AddText(ImVec2(pos.x + px(16), crumbY + (crumbH - ImGui::GetTextLineHeight()) / 2), toU32(t.textMuted),
                crumbs.c_str());
     if (!live()) {
@@ -1610,14 +1650,14 @@ void App::drawEditor(ImVec2 pos, ImVec2 size) {
             if (pressed) playFromHere();
         }
     }
-    if (live() && !status().isOver() && (s_.sides[0].human() || s_.sides[1].human())) {
+    if (!setup_ && live() && !status().isOver() && (s_.sides[0].human() || s_.sides[1].human())) {
         drawMoveField(pos.x + px(16) + ImGui::CalcTextSize(crumbs.c_str()).x + px(16), pos.x + size.x - px(16), crumbY,
                       crumbH);
     }
     ImGui::PopFont();
 
     const float contentY = crumbY + crumbH;
-    const float movesW = size.x > px(760) ? std::round(px(264)) : 0;
+    const float movesW = size.x > px(760) && !setup_ ? std::round(px(264)) : 0;
     drawBoardArea(ImVec2(pos.x, contentY), ImVec2(size.x - movesW, pos.y + size.y - contentY));
     if (movesW > 0) drawMovesColumn(ImVec2(pos.x + size.x - movesW, contentY), ImVec2(movesW, pos.y + size.y - contentY));
     ImGui::End();
@@ -1684,6 +1724,7 @@ void App::playTypedMove() {
 }
 
 void App::typeMove() {
+    if (setup_) return;
     if (!live()) setView(plies(), false);
     focusMoveField_ = true;
 }
@@ -1894,6 +1935,7 @@ void App::drawPanel(ImVec2 pos, ImVec2 size) {
             if (!s_.review && !analysisAllowed()) {
                 ImGui::TextColored(t.textMuted, "%s",
                                    practice_      ? "The review is back once you're done practicing."
+                                   : setup_       ? "Play the position first, then review the game."
                                    : s_.tamerlane ? "Reviews are for standard chess and Chess960."
                                                   : "You can review this game once it's over.");
                 break;
@@ -1939,6 +1981,7 @@ void App::drawPanel(ImVec2 pos, ImVec2 size) {
             if (!analysisAllowed()) {
                 ImGui::TextColored(t.textMuted, "%s",
                                    practice_      ? "The engine is off while you practice."
+                                   : setup_       ? "The engine is off while you set up a position."
                                    : s_.tamerlane ? "The engine plays standard chess and Chess960."
                                                   : "The engine is off while you play online.");
                 break;
@@ -2217,6 +2260,8 @@ void App::buildCommands() {
     });
     add("Game: Rematch", "", [this] { rematch(); });
     add("Game: Play from Here", "", [this] { playFromHere(); });
+    add("Game: Set Up a Position", "", [this] { startSetup(); });
+    add("Game: Back to the Game", "", [this] { backToGame(); });
     add("Game: Take Back", keys(true, false, "Z"), [this] { takeback(); });
     add("Game: Type a Move", "M", [this] { typeMove(); });
     add("Game: Hint", "H", [this] { askHint(); });
@@ -2230,7 +2275,7 @@ void App::buildCommands() {
     });
     add("Game: Review Game", "", [this] { startReview(); });
     add("Game: Practice Your Mistakes", "", [this] { startPractice(); });
-    add("Game: Stop Practicing", "", [this] { endPractice(); });
+    add("Game: Stop Practicing", "", [this] { backToGame(); });
     add("Game: Toggle Evaluation Bar", keys(true, false, "E"), [this] { toggleEvalBar(); });
     add("Board: Flip", "F", [this] { s_.flipped = !s_.flipped; });
     add("Board: Go to Start", "Home", [this] { setView(0, false); });
