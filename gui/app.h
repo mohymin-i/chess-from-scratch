@@ -159,6 +159,8 @@ private:
         bool unsaved = false;           // whether it's different now
         std::optional<GameAnalysis> review;
         std::uint64_t reviewKey = 0;
+        std::optional<int> botScore; // what the bot thought of its position when it last moved, in centipawns
+        int botScorePly = 0;         // the number of moves in the game then
         std::array<Hints, 2> hints; // each player's
         Tutor tutor;
     };
@@ -308,7 +310,10 @@ private:
     // `then` once they agree; then this returns true. Otherwise ends any finished match and returns false.
     bool askToLeaveOnline(std::function<void()> then);
     void onlineRematch();
+    // To whoever the other player is: at another computer, a bot, or someone at this one.
     void offerDraw();
+    void offerDrawOnline();
+    void agreeDraw();
     std::function<void()> wakeUp() const;
     void drawOnlineSection();
     // A question from the other player, or news of the connection, over their strip.
@@ -476,6 +481,7 @@ private:
     int checkRipplePly_ = -1;        // the position in check whose ripple has been started, or -1
     double checkRippleAt_ = -1e9;
     bool resignConfirm_ = false;
+    bool drawConfirm_ = false;
     bool openShortcuts_ = false; // popups are opened at the root ID scope, not from inside a menu
     bool openAbout_ = false;
     int promotionFrame_ = -1;    // the frame the promotion picker opened on, whose click it must ignore
@@ -518,7 +524,6 @@ private:
     std::uint64_t ticket_ = 1; // bumped whenever the game changes under a thinking bot
     std::optional<BotWorker::Reply> pendingReply_;
     Clock::time_point botStarted_;
-    SearchResult lastBotSearch_;
 
     AnalysisWorker analysisWorker_;
     std::uint64_t analysisKey_ = 0;

@@ -133,4 +133,6 @@ The lower levels answer almost instantly. A GUI should add a short artificial de
 - `Bot::setStopFlag(&flag)` lets another thread end a search early. The bot then plays the best move found so far.
   The first search iteration always finishes, so there is always a legal move to play.
 - `Bot::lastSearch()` gives the score, depth, node count and expected line, for an evaluation bar or hint display.
+- `takesDraw(score, moveNumber)` answers a draw offer from the score of the bot's last search: yes when it's about a pawn
+  or more behind, yes from move 40 when the game is level, and never before move 10.
 - `Bot::newGame()` clears what the bot learned from the previous game.

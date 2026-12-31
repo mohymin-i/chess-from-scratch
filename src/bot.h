@@ -70,6 +70,11 @@ std::optional<BotSettings> findBot(std::string_view nameOrLevel);
 // never more than a quarter of what's left. All values in milliseconds.
 int timeForMove(int remainingMs, int incrementMs, int movesToGo = 0);
 
+// Whether a bot takes a draw it's offered after its move, from what it thinks of its position (`score`, centipawns from
+// its own side, as in SearchResult) and the move number. It gladly does when it's worse, settles for one late in a game
+// that's level, and plays on when it's better or the game has hardly begun.
+bool takesDraw(int score, int moveNumber);
+
 // How natural a move looks to a person, as a weight around 1.0 (above 1: more likely to be chosen). Used by
 // bots with humanLikeChoice when they pick among near-best moves.
 double moveNaturalness(const Game& game, Move move);

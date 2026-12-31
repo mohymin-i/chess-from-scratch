@@ -600,6 +600,45 @@ void App::takeback() {
     afterGameChanged();
 }
 
+void App::offerDraw() {
+    if (busyPracticing()) return;
+    if (onlineGameOn()) {
+        offerDrawOnline();
+        return;
+    }
+    if (status().isOver() || plies() == 0) {
+        notify(plies() == 0 ? "The game hasn't started yet" : "The game is over", theme().info);
+        return;
+    }
+    if (s_.sides[0].human() && s_.sides[1].human()) {
+        drawConfirm_ = true; // both players are here to say yes
+        return;
+    }
+    if (!humanToMove() || s_.tutor.waiting()) {
+        notify("Offer a draw on your own turn", theme().info);
+        return;
+    }
+    const std::string bot = playerName(opposite(sideToMove()));
+    if (s_.tamerlane) {
+        notify(bot + " doesn't take draws in Tamerlane chess", theme().info); // its engine gives no score to go by
+        return;
+    }
+    if (!s_.botScore || s_.botScorePly != plies()) {
+        notify(bot + " wants to make a move first", theme().info); // after a takeback, or in a game just opened
+        return;
+    }
+    if (takesDraw(*s_.botScore, s_.game.board().fullmoveNumber())) {
+        agreeDraw();
+        notify(bot + " takes the draw", theme().success);
+    } else {
+        notify(bot + " plays on", theme().info);
+    }
+}
+
+void App::agreeDraw() {
+    endGame([](AnyGame& game) { game.agreeDraw(); });
+}
+
 void App::resign() {
     if (status().isOver() || busyPracticing()) return;
     if (onlineMatch()) {
@@ -718,8 +757,9 @@ void App::pollWorkers() {
         } else if (waited.count() >= minimumMs) {
             const BotWorker::Reply reply = std::move(*pendingReply_);
             pendingReply_.reset();
-            lastBotSearch_ = reply.search;
             playMove(reply.move, std::nullopt, true);
+            s_.botScore = reply.search.depth > 0 ? std::optional(reply.search.score) : std::nullopt;
+            s_.botScorePly = plies();
         }
     }
     playPremoveIfReady();
