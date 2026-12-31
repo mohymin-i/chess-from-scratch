@@ -1625,8 +1625,8 @@ void App::drawEditor(ImVec2 pos, ImVec2 size) {
         if (pressed == 0) playSetup();
         else if (pressed == 1) backToGame();
     }
-    d->AddText(ImVec2(pos.x + px(16), crumbY + (crumbH - ImGui::GetTextLineHeight()) / 2), toU32(t.textMuted),
-               crumbs.c_str());
+    const std::string opening(openingShown());
+    float crumbsEnd = pos.x + size.x - px(16); // what's on the right starts there
     if (!live()) {
         const char* play = "Play from here";
         const float w = ImGui::CalcTextSize(play).x + 2 * px(8);
@@ -1638,7 +1638,9 @@ void App::drawEditor(ImVec2 pos, ImVec2 size) {
         const float x = pos.x + size.x - ImGui::CalcTextSize(back).x - px(16);
         d->AddText(ImVec2(x, crumbY + (crumbH - ImGui::GetTextLineHeight()) / 2), toU32(t.warning), back);
         const float left = x - px(12) - w;
+        crumbsEnd = x - px(16);
         if (ImGui::CalcTextSize(back).x <= room && canPlayFromHere()) {
+            crumbsEnd = left - px(16);
             const float h = std::round(ImGui::GetTextLineHeight() + px(6));
             ImGui::SetCursorScreenPos(ImVec2(left, crumbY + std::round((crumbH - h) / 2)));
             ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(8), px(3)));
@@ -1651,9 +1653,21 @@ void App::drawEditor(ImVec2 pos, ImVec2 size) {
         }
     }
     if (!setup_ && live() && !status().isOver() && (s_.sides[0].human() || s_.sides[1].human())) {
-        drawMoveField(pos.x + px(16) + ImGui::CalcTextSize(crumbs.c_str()).x + px(16), pos.x + size.x - px(16), crumbY,
-                      crumbH);
+        const float left = pos.x + px(16) + ImGui::CalcTextSize(crumbs.c_str()).x + px(16);
+        crumbsEnd = drawMoveField(left, crumbsEnd, crumbY, crumbH);
     }
+    // The opening's name goes last. Where it's tight it takes the event's place, and gets cut if that's not enough.
+    const ImVec2 crumbsAt(pos.x + px(16), crumbY + (crumbH - ImGui::GetTextLineHeight()) / 2);
+    if (!opening.empty()) {
+        const float room = crumbsEnd - crumbsAt.x;
+        const std::string whole = crumbs + "  \xe2\x80\xba  " + opening;
+        const std::string shorter =
+            (s_.viewPly > 0 ? numberedMove(s_.viewPly - 1) + "  \xe2\x80\xba  " : std::string()) + opening;
+        crumbs = ImGui::CalcTextSize(whole.c_str()).x <= room ? whole : fitText(shorter, room);
+        const ImVec2 end(crumbsAt.x + ImGui::CalcTextSize(crumbs.c_str()).x, crumbY + crumbH);
+        if (ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(ImVec2(crumbsAt.x, crumbY), end)) tip(opening);
+    }
+    d->AddText(crumbsAt, toU32(t.textMuted), crumbs.c_str());
     ImGui::PopFont();
 
     const float contentY = crumbY + crumbH;
@@ -1663,10 +1677,10 @@ void App::drawEditor(ImVec2 pos, ImVec2 size) {
     ImGui::End();
 }
 
-void App::drawMoveField(float left, float right, float y, float height) {
+float App::drawMoveField(float left, float right, float y, float height) {
     const Theme& t = theme();
     const float w = px(150);
-    if (right - w < left) return;
+    if (right - w < left) return right;
     const int frame = ImGui::GetFrameCount();
     // Back from an earlier position, or the next game: carry on typing if that's what the player was doing.
     if (moveFieldUsed_ && moveFieldFrame_ != frame - 1) focusMoveField_ = true;
@@ -1697,10 +1711,12 @@ void App::drawMoveField(float left, float right, float y, float height) {
         ImGui::TextUnformatted(moveProblem_.c_str());
         ImGui::End();
     }
-    if (!entered) return;
-    focusMoveField_ = true; // for the next move
-    if (moveText_[0]) playTypedMove();
-    else pressedEnter();
+    if (entered) {
+        focusMoveField_ = true; // for the next move
+        if (moveText_[0]) playTypedMove();
+        else pressedEnter();
+    }
+    return right - w - px(16);
 }
 
 void App::playTypedMove() {
