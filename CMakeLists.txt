@@ -47,6 +47,7 @@ add_library(chess_core
         src/eval.cpp
         src/search.cpp
         src/uci.cpp
+        src/book.cpp
         src/bot.cpp
         src/chess960.cpp
         src/tamerlane.cpp
@@ -66,6 +67,10 @@ add_executable(chess_uci src/uci_main.cpp)
 target_link_libraries(chess_uci PRIVATE chess_core)
 target_compile_definitions(chess_uci PRIVATE CHESS_VERSION="${PROJECT_VERSION}")
 
+# Makes the bots' opening book from a collection of games: see src/book_main.cpp.
+add_executable(chess_book src/book_main.cpp)
+target_link_libraries(chess_book PRIVATE chess_core)
+
 # ---- Tests: run with `ctest --test-dir <build dir> --output-on-failure` ----
 enable_testing()
 
@@ -83,6 +88,7 @@ add_executable(chess_tests
         tests/engine_tests.cpp
         tests/threads_tests.cpp
         tests/uci_tests.cpp
+        tests/book_tests.cpp
         tests/notation_tests.cpp
         tests/analysis_tests.cpp
         tests/savegame_tests.cpp

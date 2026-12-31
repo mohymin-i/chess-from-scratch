@@ -113,6 +113,7 @@ Move m = bot.chooseMove(game);
 | `candidateDepth` | Search depth used when choosing among candidates (defaults to `maxDepth`). It caps the whole search for those moves, so a time limit only matters if the bot reaches this depth in less time. |
 | `humanLikeChoice` | When settling for a less-than-best move, prefer natural ones (recaptures, development, castling, checks) over aimless king walks, early edge-pawn pushes, early queen trips and moving a piece twice. On for levels 1-3. |
 | `openingVarietyPlies`, `openingVarietyMargin` | Lets even full-strength bots vary their first few moves so games don't repeat. |
+| `bookPlies` | How many plies (both sides' moves) the bot plays from the opening book, if it's given one. |
 | `search.weights` | Percent scales for evaluation terms: `material`, `pieceSquare`, `mobility`, `kingSafety`, `pawnStructure`, `passedPawns`. This is where the personalities come from. |
 | `search.contempt` | How many centipawns worse than equal a draw is for the bot. Positive values make it avoid repetitions. |
 | `search.nullMovePruning`, `lateMoveReductions`, `futilityPruning` | Search features. They're on by default and only worth turning off for testing. |
@@ -121,6 +122,26 @@ Move m = bot.chooseMove(game);
 
 `BotSettings::validated()` clamps every field into a working range, so a hand-edited bot can't break the engine.
 A bot with no limits at all gets a 1-second time limit.
+
+## Opening book
+
+The bots play their first moves from a book: the moves people chose in real games, each as likely as it was common. So
+their games open like real ones, and not always the same way. Pebble knows 4 plies, Juniper 6, Corvid 8, Bastion 10,
+Tempest 12 and Zenith 16; after that, or as soon as you play something the book doesn't have, they think for themselves.
+
+The book is `assets/openings.txt`, a text file with a move and its number of games on each line (`src/book.h` explains
+it). Without the file the bots simply think from the first move. `chess_book` makes one from any collection of games in
+PGN:
+
+```sh
+zstd -dc games.pgn.zst | ./build-release/chess_book assets/openings.txt --min-rating 2000 --min-seconds 180 --max-loss 60
+```
+
+It leaves out games against programs, variants and abandoned games, and moves that were rare. With `--max-loss` it also
+asks this project's own engine about every move and leaves out those it thinks are much worse than the best one, so a
+popular mistake doesn't become part of a bot's repertoire.
+
+`Bot::setBook(&book)` gives a bot its book. `chess_ratings` doesn't, so the measured ratings are for the bots' own play.
 
 ## Playing with a clock
 

@@ -20,6 +20,7 @@
 #include <string_view>
 #include <vector>
 
+#include "book.h"
 #include "game.h"
 #include "search.h"
 
@@ -53,6 +54,9 @@ struct BotSettings {
     // `openingVarietyMargin` centipawns of the best are allowed.
     int openingVarietyPlies = 0;
     int openingVarietyMargin = 0;
+    // Plays from the opening book (Bot::setBook) for this many plies at most, both sides' moves counted. Stronger
+    // players know their openings further.
+    int bookPlies = 0;
 
     SearchSettings search;
     int hashMegabytes = 16;
@@ -95,8 +99,13 @@ public:
     // If clockMs is given, the bot also stays within a sensible share of that remaining time.
     Move chooseMove(const Game& game, std::optional<int> clockMs = std::nullopt, int incrementMs = 0);
 
-    // Details of the last search (score, depth, nodes, expected line), for an analysis display.
+    // Details of the last search (score, depth, nodes, expected line), for an analysis display. After a move from the
+    // book, only that move.
     const SearchResult& lastSearch() const { return last_; }
+
+    // An opening book to play the first moves from (see BotSettings::bookPlies), or nullptr for none, as at the start.
+    // It must stay alive as long as the bot.
+    void setBook(const OpeningBook* book) { book_ = book; }
 
     // Lets another thread end the current search early; the bot then plays the best move found so far.
     void setStopFlag(const std::atomic<bool>* stop) { stop_ = stop; }
@@ -112,6 +121,7 @@ private:
     std::mt19937_64 rng_;
     SearchResult last_;
     const std::atomic<bool>* stop_ = nullptr;
+    const OpeningBook* book_ = nullptr;
 };
 
 #endif // CHESS_FROM_SCRATCH_BOT_H

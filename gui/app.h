@@ -263,6 +263,7 @@ private:
     const PieceSet& pieceSet() const { return pieceSets_[pieceSetIndex_]; }
     // Finds the bundled and the user's piece sets again, and reloads their files.
     void scanPieceSets();
+    void loadOpeningBook();
     // Switches to set `index` if it loads; otherwise says why and keeps the current one.
     void choosePieceSet(int index, bool tellUser);
     void drawPieceSetPicker();
@@ -520,6 +521,7 @@ private:
     int pieceSetIndex_ = 0;
     std::optional<int> pendingPieceSet_; // chosen this frame, switched to at the start of the next
     bool rescanPieceSets_ = false;
+    OpeningBook book_; // for the bots; empty if its file is missing
     BotWorker botWorker_;
     TamerlaneBotWorker tamerlaneWorker_;
     std::optional<TamerlaneBotWorker::Reply> tamerlaneReply_;
