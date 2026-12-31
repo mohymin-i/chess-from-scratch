@@ -251,9 +251,9 @@ TEST(fen_random_boards_round_trip) {
             const auto type = static_cast<PieceType>(typeDist(rng));
             if (board.pieceAt(sq)) continue;
             if (type == PieceType::Pawn && (rankOf(sq) == 0 || rankOf(sq) == 7)) continue;
-            // No more than a side starts with, except that one side may have promoted a few times.
+            // At most one extra piece of each kind, and four pawns: the other four could have become those.
             const auto color = static_cast<Color>(colorDist(rng));
-            const int most = type == PieceType::Pawn ? 5 : type == PieceType::Queen ? 2 : 3;
+            const int most = type == PieceType::Pawn ? 4 : type == PieceType::Queen ? 2 : 3;
             if (popCount(board.pieces(color, type)) == most) continue;
             board.placePiece({type, color}, sq);
         }
@@ -268,7 +268,7 @@ TEST(fen_random_boards_round_trip) {
         CHECK(parsed == board);
         CHECK_EQ(parsed.toFen(), fen);
     }
-    CHECK(checked > 1000); // most random boards are still usable
+    CHECK(checked > 800); // about half of them, whichever random numbers the standard library draws
 }
 
 // Randomly damaged FEN strings either throw FenError or give a consistent board. Never anything else.
