@@ -375,6 +375,13 @@ TEST(tamerlane_rejects_bad_text) {
                             "k10/11/11/11/11/11/11/11/11/10K w - S- m 0 1"}) {
         CHECK_THROWS(tl::Position::fromText(bad), std::invalid_argument);
     }
+    // More pieces than there are in a game, which could have more moves than fit in a list.
+    for (const char* bad : {"k10/11/11/11/11/11/11/ZZZZZ6/11/10K w - -- m 0 1",
+                            "k10/11/11/11/11/ZZZZ7/Z'10/11/11/10K w - -- m 0 1",
+                            "k10/11/11/11/11/11/PPPP7/11/11/10K w - -- m 0 1",
+                            "k10/11/11/11/11/11/NNNNRRRRZZZ/CCCCEEEEWWW/GGGGTTTT3/10K w - -- m 0 1"}) {
+        CHECK_THROWS(tl::Position::fromText(bad), std::invalid_argument);
+    }
     for (const char* bad : {"[Variant \"Tamerlane\"]\n\n1. a5 *", "[Variant \"Tamerlane\"]\n\n1. zz *",
                             "[Variant \"Tamerlane\"\n\n1. a4 *", "[Variant \"Tamerlane\"]\n[Position \"x\"]\n\n*"}) {
         CHECK_THROWS(tl::parsePgn(bad), PgnError);

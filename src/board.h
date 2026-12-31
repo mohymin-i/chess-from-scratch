@@ -95,9 +95,9 @@ public:
 
     // Parses a FEN string. The halfmove clock and fullmove number may be left off (they default to 0 and 1).
     // Throws FenError for malformed text and for positions the engine can't handle: not exactly one king per
-    // side, kings next to each other, pawns on rank 1 or 8, a castling right without the king and rook on their
-    // home squares, an en passant square with no pawn that could have just double-pushed past it, or the side
-    // that isn't moving being in check.
+    // side, more pieces than a side can have, kings next to each other, pawns on rank 1 or 8, a castling right
+    // without the king and rook on their home squares, an en passant square with no pawn that could have just
+    // double-pushed past it, or the side that isn't moving being in check.
     // It either returns a complete board or throws; it never returns a half-loaded one.
     //
     // With `chess960` the king and rooks may castle from other squares on their back rank. K, Q, k and q then mean the
