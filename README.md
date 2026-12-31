@@ -147,6 +147,17 @@ cmake --build build-asan
 ctest --test-dir build-asan --output-on-failure
 ```
 
+The search, the online games and the app's background work use several threads. A third copy, with
+`-DCHESS_SANITIZE_THREADS=ON`, finds data races between them:
+
+```sh
+cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCHESS_SANITIZE_THREADS=ON
+cmake --build build-tsan --target chess_tests
+for part in table_ threads_ worker_ online analysis; do ./build-tsan/chess_tests $part; done
+```
+
+If it stops with "unexpected memory mapping" on Linux, put `setarch -R` in front of the program.
+
 To run a subset, pass part of a test name: `./build/chess_tests board_place`.
 
 What `ctest` runs:
@@ -168,12 +179,13 @@ exchange evaluation, search, a bot move, SAN, PGN, FEN, game review) and a *benc
 fixed-depth search over twelve positions. Pass part of a name to run only some (`./build/chess_bench search`).
 Build in Release for meaningful numbers (`cmake -S . -B build-release -DCMAKE_BUILD_TYPE=Release`).
 
-The search is deterministic, so the signature only changes when what the search does changes. A pure speed-up
-must leave it alone, which makes it a quick check that an optimization didn't change the engine's play.
+A search with one thread is deterministic, so the signature only changes when what the search does changes. A pure
+speed-up must leave it alone, which makes it a quick check that an optimization didn't change the engine's play.
 
 Every pull request (and every push to `main`) runs the tests on macOS, Linux and Windows through GitHub Actions, on
-macOS and Linux with sanitizers as well, plus a Linux Release build where the benchmarks enforce their floors and print
-their results. It also builds the app on all three and checks that it starts (`scripts/check-app-starts.sh`).
+macOS and Linux with sanitizers as well, plus Release builds on Linux and Windows where the benchmarks enforce their
+floors, and a run of the threaded code under ThreadSanitizer. It also builds the app on all three and checks that it
+starts (`scripts/check-app-starts.sh`).
 
 ## Bot ratings
 

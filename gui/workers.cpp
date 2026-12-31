@@ -80,33 +80,26 @@ void AnalysisWorker::analyze(const Board& board, const std::vector<std::uint64_t
         info_.reset();
     }
     thread_ = std::thread([this, board, history, key] {
-        const auto started = std::chrono::steady_clock::now();
-        constexpr int MAX_DEPTH = 40;
-        constexpr std::int64_t BUDGET_MS = 20'000; // then stop and leave the CPU alone
         const bool whiteToMove = board.sideToMove() == Color::White;
-        for (int depth = 1; depth <= MAX_DEPTH && !stop_; ++depth) {
-            SearchLimits limits;
-            limits.maxDepth = depth;
-            limits.stop = &stop_;
-            limits.moveTimeMs = static_cast<int>(std::max<std::int64_t>(1, BUDGET_MS - millisecondsSince(started)));
-            const SearchResult r = searcher_.search(board, history, limits);
-            if (stop_ && depth > 1) break; // an interrupted search only repeats the last depth
+        SearchLimits limits;
+        limits.maxDepth = 40;
+        limits.moveTimeMs = 20'000; // then leave the processor alone
+        limits.stop = &stop_;
+        const auto publish = [&](const SearchResult& r, bool finished) {
             Info info;
             info.key = key;
             info.depth = r.depth;
             info.whiteScore = whiteToMove ? r.score : -r.score;
             info.pv = r.pv;
             info.nodes = r.nodes;
-            info.timeMs = millisecondsSince(started);
-            const bool over = r.bestMove.isNull() || r.depth < depth || info.timeMs >= BUDGET_MS ||
-                              (search::isMateScore(r.score) && depth > 2 * std::abs(search::mateInMoves(r.score)) + 2);
-            info.finished = over;
-            {
-                std::lock_guard lock(mutex_);
-                info_ = std::move(info);
-            }
-            if (over) break;
-        }
+            info.timeMs = r.timeMs;
+            info.finished = finished;
+            std::lock_guard lock(mutex_);
+            info_ = std::move(info);
+        };
+        limits.onDepth = [&](const SearchResult& r) { publish(r, false); };
+        const SearchResult result = searcher_.search(board, history, limits);
+        if (!stop_) publish(result, true); // also the only report when the game is over
         finished_ = true;
     });
 }

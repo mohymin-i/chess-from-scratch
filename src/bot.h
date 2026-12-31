@@ -56,8 +56,13 @@ struct BotSettings {
 
     SearchSettings search;
     int hashMegabytes = 16;
+    // Threads to search with; 0 for as many as this computer can spare (search::defaultThreads). With more than one,
+    // the same position can get different moves, and a bot that thinks for a fixed time is stronger on a computer with
+    // more cores.
+    int threads = 1;
 
-    // Clamps every field into a usable range, so a hand-edited or partly filled-in bot still works.
+    // Clamps every field into a usable range, so a hand-edited or partly filled-in bot still works, and settles on a
+    // number of threads.
     BotSettings validated() const;
 };
 

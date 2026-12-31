@@ -15,12 +15,13 @@ and they don't search as deep.
 | 3     | Corvid  | Tactical, values active pieces             | 6 plies, within ~25 cp                   | 2000       |
 | 4     | Bastion | Positional: pawn structure and king safety | 9 plies, within ~10 cp                   | 2400       |
 | 5     | Tempest | Aggressive: attacks the king, avoids draws | 300,000 positions a move, best move only | 2800       |
-| 6     | Zenith  | Full strength                              | 3 s a move, best move only               | ~3250 (provisional) |
+| 6     | Zenith  | Full strength                              | 3 s a move on several threads, best move only | ~3250 (provisional) |
 
 Each level is about 400 Elo stronger than the one below it, so it wins roughly nine games in ten against it. Levels
-1-5 think a fixed amount (a depth, or a number of positions), so they play the same, and keep their rating, on any
-computer; Tempest takes about 0.1 s a move on a 2020 laptop. Zenith thinks for a fixed time, so on a faster computer
-than the one it was measured on it is a little stronger.
+1-5 think a fixed amount (a depth, or a number of positions) on one thread, so they play the same, and keep their
+rating, on any computer; Tempest takes about 0.1 s a move on a 2020 laptop. Zenith thinks for a fixed time on half of
+what the computer can run at once (up to 8 threads), so its strength depends on the computer: faster cores and more of
+them both make it stronger.
 
 > **Re-measured 2026-12-06,** after the evaluation rewrite and the static-exchange pruning: Pebble 1100, Juniper
 > 1534, Corvid 1954, Bastion 2378, Tempest 2770 (Zenith not re-run; 95% intervals about ±70 to ±120). Every level
@@ -65,13 +66,13 @@ so a run can be stopped and resumed):
 ./build-release/chess_ratings play ratings.csv --players D1,D2,D3,D4,D5,D6,D7,D8,N150k,N600k,N2400k
 # Each bot against the references nearest to it:
 ./build-release/chess_ratings play ratings.csv --pairs Pebble:D1,Pebble:D2,Pebble:D3,Juniper:D3,Juniper:D4,Juniper:D5,Corvid:D5,Corvid:D6,Corvid:D7,Bastion:D8,Bastion:N150k,Bastion:N600k,Bastion:Tempest,Tempest:N150k,Tempest:N600k
-./build-release/chess_ratings play ratings.csv --pairs Zenith:N2400k,Zenith:Tempest --threads 3
+./build-release/chess_ratings play ratings.csv --pairs Zenith:N2400k,Zenith:Tempest
 ./build-release/chess_ratings fit ratings.csv
 ```
 
-Use a Release build. Zenith's games need the machine otherwise idle and no more games at once (`--threads`) than
-the computer has fast cores, since a busy or throttled computer makes a timed bot weaker. `--set NAME.FIELD=VALUE`
-tries a changed setting without rebuilding.
+Use a Release build. Zenith's games need the machine otherwise idle, since a busy or throttled computer makes a timed
+bot weaker. They're played one at a time, because Zenith already uses half the computer by itself (`--threads` says how
+many games to play at once). `--set NAME.FIELD=VALUE` tries a changed setting without rebuilding.
 
 ## Why the weakest bot still gives new players a game
 
@@ -116,6 +117,7 @@ Move m = bot.chooseMove(game);
 | `search.contempt` | How many centipawns worse than equal a draw is for the bot. Positive values make it avoid repetitions. |
 | `search.nullMovePruning`, `lateMoveReductions`, `futilityPruning` | Search features. They're on by default and only worth turning off for testing. |
 | `hashMegabytes` | Transposition table size. |
+| `threads` | Threads to search with (1 by default). `0` means half of what the computer can run at once, up to 8. With more than one, the same position can get different moves from one time to the next. |
 
 `BotSettings::validated()` clamps every field into a working range, so a hand-edited bot can't break the engine.
 A bot with no limits at all gets a 1-second time limit.

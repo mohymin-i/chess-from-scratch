@@ -108,6 +108,15 @@ TEST(worker_analysis_reports_white_perspective_and_stops_on_mate) {
     CHECK(search::isMateScore(whiteDone->whiteScore));
     CHECK(whiteDone->whiteScore > 0);
 
+    // With the game over there's nothing to search, but there's still a score to show.
+    worker.analyze(Board::fromFen("R5k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0 1"), {}, 567);
+    CHECK(waitUntil([&] {
+        const auto info = worker.latest();
+        return info.has_value() && info->key == 567 && info->finished;
+    }));
+    CHECK_EQ(worker.latest()->whiteScore, search::MATE);
+    CHECK(worker.latest()->pv.empty());
+
     worker.analyze(Board(), {}, 789);
     CHECK(waitUntil([&] {
         const auto info = worker.latest();

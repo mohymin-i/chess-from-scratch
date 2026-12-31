@@ -51,6 +51,29 @@ jobs:
         if: matrix.build == 'Release' && runner.os == 'Linux'
         run: ./build/chess_bench
 
+  # Data races between threads: the shared transposition table, the threaded search, the app's workers, reviews and
+  # online games. A race can hide on one computer and show on another, so ThreadSanitizer looks for them directly.
+  threads:
+    name: ubuntu-latest + thread sanitizer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCHESS_SANITIZE_THREADS=ON
+          -DCMAKE_CXX_FLAGS=-Werror
+
+      - name: Build
+        run: cmake --build build --parallel --target chess_tests
+
+      # setarch -R: GCC's ThreadSanitizer can't start when the system spreads programs over too much of the memory.
+      - name: Test
+        run: |
+          for part in table_ threads_ worker_ online analysis; do
+            setarch -R ./build/chess_tests $part
+          done
+
   # The desktop app needs SDL3, which the test jobs don't install, so it gets jobs of its own. Its window-free logic
   # (chess_ui) is already built and tested above; these check the rest compiles without warnings, with Clang against
   # Homebrew's SDL3 (as in the README), and with GCC and Visual Studio against SDL3 built from source (CHESS_BUNDLE_SDL,

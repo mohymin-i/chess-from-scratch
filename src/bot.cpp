@@ -110,6 +110,7 @@ std::vector<BotSettings> makeBuiltIns() {
     zenith.candidateDepth = 9;
     zenith.search.contempt = 15;
     zenith.hashMegabytes = 128;
+    zenith.threads = 0;
     bots.push_back(zenith);
 
     return bots;
@@ -174,6 +175,7 @@ BotSettings BotSettings::validated() const {
     s.openingVarietyPlies = std::clamp(s.openingVarietyPlies, 0, 40);
     s.openingVarietyMargin = std::clamp(s.openingVarietyMargin, 0, 200);
     s.hashMegabytes = std::clamp(s.hashMegabytes, 1, 1024);
+    s.threads = s.threads <= 0 ? search::defaultThreads() : std::min(s.threads, search::MAX_THREADS);
     s.search.contempt = std::clamp(s.search.contempt, -200, 200);
     EvalWeights& w = s.search.weights;
     for (int* weight : {&w.material, &w.pieceSquare, &w.mobility, &w.kingSafety, &w.pawnStructure, &w.passedPawns}) {
@@ -212,7 +214,7 @@ int timeForMove(int remainingMs, int incrementMs, int movesToGo) {
 }
 
 Bot::Bot(const BotSettings& settings, std::optional<std::uint64_t> seed)
-    : settings_(settings.validated()), searcher_(settings_.hashMegabytes),
+    : settings_(settings.validated()), searcher_(settings_.hashMegabytes, settings_.threads),
       rng_(seed ? *seed : std::random_device{}()) {}
 
 SearchLimits Bot::limits(std::optional<int> clockMs, int incrementMs) const {
