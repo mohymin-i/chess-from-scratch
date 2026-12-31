@@ -1,3 +1,4 @@
+#include "pgn.h"
 #include "practice.h"
 #include "test_framework.h"
 
@@ -67,6 +68,20 @@ TEST(practice_any_good_move_counts) {
     practice.again();
     CHECK(tryMove(practice, "g7g6") == Step::Solved);
     CHECK_EQ(practice.solvedAtOnce(), 0); // not with the first move
+}
+
+// The mistake came right after a third repetition nobody claimed: the position isn't over, so there's a move to find.
+TEST(practice_after_an_unclaimed_draw) {
+    const Game game = parsePgn("1. e4 e5 2. Bc4 Nc6 3. Qh5 Qe7 4. Qd1 Qd8 5. Qh5 Qe7 6. Qd1 Qd8 7. Qh5 Nf6 "
+                               "8. Qxf7# 1-0").at(0).game;
+    const std::vector<PracticePosition> positions = practicePositions(game, reviewOf(game), Color::Black);
+    CHECK(!positions.empty());
+    if (positions.empty()) return;
+    CHECK_EQ(toUci(positions.back().played), std::string("g8f6"));
+    CHECK_EQ(positions.back().game.moves().size(), std::size_t(13));
+    CHECK(!positions.back().game.status().isOver());
+    Practice practice({positions.back()});
+    CHECK(tryMove(practice, "g7g6") == Step::Solved);
 }
 
 TEST(practice_goes_through_every_position) {

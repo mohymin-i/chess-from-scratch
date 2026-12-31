@@ -77,6 +77,11 @@ public:
     bool play(Move move, std::optional<int> thinkTimeMs = std::nullopt);
     bool playUci(std::string_view uci, std::optional<int> thinkTimeMs = std::nullopt);
 
+    // Nobody claims the draw on the board, so the game goes on. After a threefold repetition or 50 moves without a
+    // capture or pawn move, the rules only let a player claim a draw. Here the game ends by itself, but in games played
+    // elsewhere people do play on, and win or lose. This lasts until the next move or undo and changes no other ending.
+    void playOn() { drawUnclaimed_ = true; }
+
     // Think time per move, parallel to moves(); nullopt where it wasn't recorded.
     const std::vector<std::optional<int>>& moveTimes() const { return times_; }
     // Records or corrects the think time of an already played move (PGN import uses this). Ignores bad indexes.
@@ -113,6 +118,7 @@ private:
     std::vector<std::pair<Move, std::optional<int>>> redo_;
     MoveList legal_;
     std::optional<GameStatus> manualEnd_; // resignation or agreed draw
+    bool drawUnclaimed_ = false;          // see playOn()
 };
 
 #endif // CHESS_FROM_SCRATCH_GAME_H

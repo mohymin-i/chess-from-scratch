@@ -158,9 +158,16 @@ GameAnalysis analyzeGame(const Game& game, const AnalysisSettings& settings) {
     std::vector<PositionScore> scores(positions);
     std::vector<char> forced(total, 0); // not vector<bool>: threads write neighboring entries
 
+    // Plays move i in `replay`. The players really did, so if there was a draw to claim before it, nobody did.
+    const auto advance = [&](int i, Game& replay) {
+        replay.playOn();
+        return replay.play(moves[i]);
+    };
     // Records position i, which `replay` is at.
-    const auto record = [&](int i, Searcher& searcher, const Game& replay) {
-        scores[i] = scorePosition(searcher, replay, limits);
+    const auto record = [&](int i, Searcher& searcher, Game& replay) {
+        if (i < total) replay.playOn();
+        // Only the game itself knows how it ended.
+        scores[i] = scorePosition(searcher, i < total ? replay : game, limits);
         if (i < total && !scores[i].best.isNull()) forced[i] = replay.legalMoves().size() == 1;
     };
 
@@ -176,7 +183,7 @@ GameAnalysis analyzeGame(const Game& game, const AnalysisSettings& settings) {
             if (i == total || cancelled) break;
             // Resignations, agreed draws and timeouts only happen after the last move, so the replay never refuses
             // a move.
-            if (!replay.play(moves[i])) break;
+            if (!advance(i, replay)) break;
             if (settings.progress && !settings.progress(i + 1, total)) cancelled = true; // finish this move first
         }
     } else {
@@ -196,7 +203,7 @@ GameAnalysis analyzeGame(const Game& game, const AnalysisSettings& settings) {
             pool.emplace_back([&, lo, hi] {
                 Searcher searcher(hashEach);
                 Game replay(game.startingBoard());
-                for (int i = 0; i < lo; ++i) replay.play(moves[i]);
+                for (int i = 0; i < lo; ++i) advance(i, replay);
                 for (int i = lo; i < hi && !stop.load(std::memory_order_relaxed); ++i) {
                     record(i, searcher, replay);
                     {
@@ -205,7 +212,7 @@ GameAnalysis analyzeGame(const Game& game, const AnalysisSettings& settings) {
                         ++finished;
                     }
                     changed.notify_one();
-                    if (i < total) replay.play(moves[i]);
+                    if (i < total) advance(i, replay);
                 }
                 {
                     const std::lock_guard<std::mutex> lock(mutex);
@@ -250,6 +257,7 @@ std::optional<MoveAnalysis> analyzeLastMove(Searcher& searcher, const Game& game
     const Move played = game.moves().back();
     Game before = game;
     before.undo();
+    before.playOn(); // the move was played, so nobody claimed a draw before it
     const auto stopped = [&] { return limits.stop && limits.stop->load(); };
     const PositionScore from = scorePosition(searcher, before, limits);
     if (stopped()) return std::nullopt;

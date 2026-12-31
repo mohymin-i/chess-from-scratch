@@ -269,7 +269,41 @@ TEST(pgn_reports_errors_with_location) {
     CHECK(error("1. e4 } e5 *").find("'}'") != std::string::npos);
     CHECK(error("1. e4 ] e5 *").find("']'") != std::string::npos);
     CHECK(error("1. f3 e5 2. g4 Qh4# 3. a3 0-1").find("already over") != std::string::npos);
+    CHECK(error("[FEN \"4k3/8/8/8/8/8/8/4K1N1 w - - 0 1\"]\n1. Nf3 *").find("already over") != std::string::npos);
     CHECK(error("[Event \"a\"] 1. e4 *\n[Event \"b\"] 1. e5 *").find("game 2") != std::string::npos);
+}
+
+// The third repetition only lets a player claim a draw, on Lichess as in the rules. Nobody has to.
+TEST(pgn_reads_games_where_nobody_claimed_a_draw) {
+    const std::string knights = "1. Nf3 Nf6 2. Ng1 Ng8 3. Nf3 Nf6 4. Ng1 Ng8 "; // the start position, three times
+    const auto read = [](const std::string& text) { return parsePgn(text).at(0).game; };
+
+    const Game mated = read(knights + "5. f3 e5 6. g4 Qh4# 0-1");
+    CHECK_EQ(mated.moves().size(), std::size_t(12));
+    CHECK(mated.status() == (GameStatus{GameResult::BlackWins, GameEndReason::Checkmate}));
+    CHECK_EQ(read(knights + "5. Nf3 Nf6 6. Ng1 Ng8 7. e4 *").moves().size(), std::size_t(13)); // even five times
+
+    // Someone lost right there instead. The file knows better than the board.
+    CHECK(read(knights + "1-0").status() == (GameStatus{GameResult::WhiteWins, GameEndReason::Resignation}));
+    CHECK(read("[Termination \"Time forfeit\"]\n\n" + knights + "0-1").status() ==
+          (GameStatus{GameResult::BlackWins, GameEndReason::Timeout}));
+    // And here someone did claim it.
+    CHECK(read(knights + "1/2-1/2").status() == (GameStatus{GameResult::Draw, GameEndReason::ThreefoldRepetition}));
+
+    // The same goes for 50 moves without a capture or pawn move.
+    const std::string rook = "[SetUp \"1\"]\n[FEN \"4k3/8/8/8/8/8/8/R3K3 w - - 99 70\"]\n\n70. Ra2 ";
+    CHECK(read(rook + "1/2-1/2").status() == (GameStatus{GameResult::Draw, GameEndReason::FiftyMoveRule}));
+    CHECK(read(rook + "1-0").status() == (GameStatus{GameResult::WhiteWins, GameEndReason::Resignation}));
+    CHECK_EQ(read(rook + "Kd7 71. Ra7+ Kd6 1-0").moves().size(), std::size_t(4));
+
+    // Saving and opening such a game again changes nothing.
+    for (const std::string& text : {knights + "5. f3 e5 6. g4 Qh4# 0-1", knights + "5. e4 1-0", knights + "1-0",
+                                    knights + "1/2-1/2", rook + "Kd7 1-0", rook + "1-0"}) {
+        const Game game = read(text);
+        const Game again = read(toPgn(game));
+        CHECK(again.moves() == game.moves());
+        CHECK(again.status() == game.status());
+    }
 }
 
 // Random damage to a valid PGN either parses or throws PgnError: never a crash or another exception.

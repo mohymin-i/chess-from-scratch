@@ -8,6 +8,7 @@ std::vector<PracticePosition> practicePositions(const Game& game, const GameAnal
     Game soFar(game.startingBoard());
     for (std::size_t i = 0; i < review.moves.size() && i < game.moves().size(); ++i) {
         const MoveAnalysis& m = review.moves[i];
+        soFar.playOn(); // the game did, even if there was a draw to claim
         if (isClearMistake(m) && (!player || soFar.board().sideToMove() == *player)) {
             out.push_back({soFar, m.played, m.best, m.quality});
         }

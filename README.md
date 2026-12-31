@@ -8,7 +8,8 @@ The chess engine is in place, and the first version of the graphical app is play
 
 - **Rules:** bitboard board representation, FEN import/export, legal move generation (verified with perft against
   published counts), make/unmake, Zobrist hashing, and every way a game can end (checkmate, stalemate, the 50-move
-  rule, threefold repetition, insufficient material).
+  rule, threefold repetition, insufficient material). Those draws happen by themselves here. In games opened from a
+  file, where a player may have had to claim them, play goes on if nobody did.
 - **Engine:** alpha-beta search with quiescence, a transposition table, move ordering, and pruning and reductions
   (null move, late moves, futility, static exchange, internal iterative reduction), and a hand-tuned
   tapered evaluation: material and piece-square tables, mobility, threats and hanging pieces, king safety (attack
