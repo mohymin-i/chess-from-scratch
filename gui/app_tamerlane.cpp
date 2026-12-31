@@ -29,8 +29,7 @@ void App::animateTamerlaneMove(tamerlane::Move move, int ply) { tamerlaneAnimati
 void App::playTamerlaneMove(tamerlane::Move move, std::optional<int> thinkMs, bool animate) {
     if (!tamerlane_ || !tamerlane_->legalMoves().contains(move)) return;
     const auto now = Clock::now();
-    const int elapsed =
-        static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(now - turnStart_).count());
+    const int elapsed = thinkMsAt(now);
     const bool follow = live();
     if (!finishTurn(sideToMove(), tamerlane::toText(move), thinkMs, now)) return;
     tamerlane_->play(move, thinkMs ? thinkMs : std::optional<int>(elapsed));

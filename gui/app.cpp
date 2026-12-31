@@ -379,21 +379,16 @@ void App::loadGame(const AnyGame& game, const PgnTags& tags, const std::string& 
     }
     flipped_ = sides_[1].human() && !sides_[0].human();
 
-    // Clocks pick up where they were: the base time, plus increments, minus the recorded think times.
+    // Clocks pick up where they were.
     timeControl_.reset();
     if (const std::string* tc = findTag(tags, "TimeControl")) timeControl_ = TimeControl::fromPgnTag(*tc);
     if (timeControl_ && timeControl_->baseMs <= 0) timeControl_.reset();
-    remaining_.fill(timeControl_ ? timeControl_->baseMs : 0);
+    remaining_.fill(0);
     if (timeControl_) {
-        Color mover = plies() % 2 == 0 ? sideToMove() : opposite(sideToMove()); // who made the first move
-        const std::vector<std::optional<int>>& times = tamerlane_ ? tamerlane_->moveTimes() : game_.moveTimes();
-        for (std::size_t i = 0; i < times.size(); ++i) {
-            const int c = static_cast<int>(mover);
-            remaining_[c] += timeControl_->incrementMs - times[i].value_or(0);
-            remaining_[c] = std::max(remaining_[c], 1000);
-            mover = opposite(mover);
-        }
+        const Color first = plies() % 2 == 0 ? sideToMove() : opposite(sideToMove());
+        remaining_ = savedClocks(*timeControl_, tags, tamerlane_ ? tamerlane_->moveTimes() : game_.moveTimes(), first);
     }
+    std::erase_if(tags_, [](const auto& tag) { return tag.first == CLOCK_TAGS[0] || tag.first == CLOCK_TAGS[1]; });
     clockStarted_ = plies() > 0;
     turnStart_ = Clock::now();
     review_.reset();
@@ -446,14 +441,15 @@ void App::afterGameChanged() {
     autosave();
 }
 
+int App::thinkMsAt(Clock::time_point now) const {
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - turnStart_);
+    return recordedThinkMs(static_cast<int>(elapsed.count()), timeControl_.has_value(), clockStarted_);
+}
+
 bool App::finishTurn(Color mover, const std::string& move, std::optional<int> thinkMs, Clock::time_point now) {
-    const int elapsed =
-        static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(now - turnStart_).count());
+    const int elapsed = thinkMsAt(now);
     std::array<int, 2> remaining = remaining_;
-    if (timeControl_) {
-        if (clockStarted_) remaining[static_cast<int>(mover)] -= elapsed;
-        remaining[static_cast<int>(mover)] += timeControl_->incrementMs;
-    }
+    if (timeControl_) remaining[static_cast<int>(mover)] += timeControl_->incrementMs - elapsed;
     if (onlineMatch() && !sides_[static_cast<int>(mover)].remote) {
         const std::optional<int> clock = timeControl_ ? std::optional(remaining[static_cast<int>(mover)]) : std::nullopt;
         if (!online_->session.move(move, thinkMs ? thinkMs : std::optional<int>(elapsed), clock)) return false;
@@ -467,8 +463,7 @@ bool App::finishTurn(Color mover, const std::string& move, std::optional<int> th
 void App::playMove(Move move, std::optional<int> thinkMs, bool animate) {
     if (game_.status().isOver() || !game_.legalMoves().contains(move)) return;
     const auto now = Clock::now();
-    const int elapsed =
-        static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(now - turnStart_).count());
+    const int elapsed = thinkMsAt(now);
     const Board before = game_.board();
     const TurnClock turn{remaining_, turnStart_, clockStarted_};
     const bool follow = live(); // decided before the move lengthens the game
@@ -698,9 +693,11 @@ void App::pollWorkers() {
         if (r->ticket == ticket_ && !r->move.isNull()) tamerlaneReply_ = r;
     }
     if (pendingReply_ || tamerlaneReply_) {
-        // Weak bots answer instantly, which feels robotic: give them a moment, as a person would take.
-        const int level = builtInBots()[sides_[static_cast<int>(sideToMove())].bot].level;
-        const int minimumMs = settings_.instantBotMoves ? 0 : (level <= 3 ? 650 : 300);
+        const auto bot = static_cast<std::size_t>(sideToMove());
+        const std::optional<int> clock = timeControl_ ? std::optional(remaining_[bot]) : std::nullopt;
+        const int minimumMs = settings_.instantBotMoves ? 0
+                                                        : botPauseMs(builtInBots()[sides_[bot].bot].level, clock,
+                                                                     timeControl_ ? timeControl_->incrementMs : 0);
         const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - botStarted_);
         if (waited.count() >= minimumMs && tamerlaneReply_) {
             const tamerlane::Move move = tamerlaneReply_->move;
@@ -775,7 +772,12 @@ std::string App::gameText(bool times) const {
     return toPgn(game_, options);
 }
 
-std::string App::fileText() const { return tamerlane_ ? gameText(true) : savedGameText(game_, currentTags()); }
+std::string App::textWithClocks(PgnTags tags, const std::array<int, 2>& clocks) const {
+    for (std::size_t i = 0; timeControl_ && i < 2; ++i) setTag(tags, CLOCK_TAGS[i], formatClock(clocks[i]));
+    return tamerlane_ ? tamerlane::toPgn(*tamerlane_, tags, timeControl_) : savedGameText(game_, tags);
+}
+
+std::string App::fileText() const { return textWithClocks(currentTags(), remaining_); }
 
 bool App::writeGame(const std::filesystem::path& path, std::string* error) const {
     return writeFileAtomically(path, fileText(), error);
@@ -814,8 +816,8 @@ void App::autosave() {
     PgnTags tags = currentTags();
     if (!openFile_.empty()) setTag(tags, AUTOSAVE_FILE_TAG, pathToUtf8(openFile_));
     if (!unsaved_) setTag(tags, AUTOSAVE_SAVED_TAG, "1");
-    const std::string text =
-        tamerlane_ ? tamerlane::toPgn(*tamerlane_, tags, timeControl_) : savedGameText(game_, tags);
+    // The clocks as they stand, so closing the app mid-turn doesn't give any time back.
+    const std::string text = textWithClocks(tags, {clockRemaining(Color::White), clockRemaining(Color::Black)});
     std::string error;
     static bool warned = false;
     if (!writeFileAtomically(path, text, &error) && !warned) {
