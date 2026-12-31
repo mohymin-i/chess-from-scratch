@@ -27,13 +27,13 @@ bool landsOnOwnPiece(const tamerlane::Position& position, tamerlane::Move move) 
 void App::animateTamerlaneMove(tamerlane::Move move, int ply) { tamerlaneAnimation_ = {move, Clock::now(), ply}; }
 
 void App::playTamerlaneMove(tamerlane::Move move, std::optional<int> thinkMs, bool animate) {
-    if (!tamerlane_ || !tamerlane_->legalMoves().contains(move)) return;
+    if (!s_.tamerlane || !s_.tamerlane->legalMoves().contains(move)) return;
     const auto now = Clock::now();
     const int elapsed = thinkMsAt(now);
     const bool follow = live();
     if (!finishTurn(sideToMove(), tamerlane::toText(move), thinkMs, now)) return;
-    tamerlane_->play(move, thinkMs ? thinkMs : std::optional<int>(elapsed));
-    if (follow) viewPly_ = plies();
+    s_.tamerlane->play(move, thinkMs ? thinkMs : std::optional<int>(elapsed));
+    if (follow) s_.viewPly = plies();
     tamerlaneAnimation_.reset();
     if (animate && animateMoves() && follow) animateTamerlaneMove(move, plies());
     afterGameChanged();
@@ -43,7 +43,7 @@ void App::playTamerlaneMove(tamerlane::Move move, std::optional<int> thinkMs, bo
 void App::proposeTamerlaneMove(tamerlane::Move move, bool animate) {
     // Clicking an own piece usually means picking that one up instead. Where it would be a move, which happens a few times
     // a game at most, make sure.
-    if (!settings_.confirmMoves && !landsOnOwnPiece(tamerlane_->position(), move)) {
+    if (!settings_.confirmMoves && !landsOnOwnPiece(s_.tamerlane->position(), move)) {
         playTamerlaneMove(move, std::nullopt, animate);
         return;
     }
@@ -51,7 +51,7 @@ void App::proposeTamerlaneMove(tamerlane::Move move, bool animate) {
     proposedAt_ = ImGui::GetTime();
     tamerlaneAnimation_.reset();
     if (animate && animateMoves()) {
-        animateTamerlaneMove(move, viewPly_);
+        animateTamerlaneMove(move, s_.viewPly);
         proposedAt_ += motion::FAST; // once the piece has landed
     }
 }
@@ -69,12 +69,12 @@ void App::drawTamerlaneArea(ImVec2 pos, ImVec2 size) {
     g.square = std::floor(std::max(px(14), std::min(availW / TamerlaneGeometry::COLUMNS, availH / TamerlaneGeometry::ROWS)));
     g.x = std::round(pos.x + (size.x - g.width()) / 2);
     g.y = std::round(pos.y + (size.y - g.height()) / 2);
-    g.flipped = flipped_;
+    g.flipped = s_.flipped;
 
     // The strips are as wide as the board without the citadels.
     const float left = g.x + g.square;
     const float width = g.width() - 2 * g.square;
-    const Color top = flipped_ ? Color::White : Color::Black;
+    const Color top = s_.flipped ? Color::White : Color::Black;
     drawPlayerStrip(draw, ImVec2(left, g.y - stripH), width, stripH, top);
     drawPlayerStrip(draw, ImVec2(left, g.y + g.height()), width, stripH, opposite(top));
     drawTamerlaneBoard(draw, g);
@@ -82,7 +82,7 @@ void App::drawTamerlaneArea(ImVec2 pos, ImVec2 size) {
     if (tamerlaneProposed_) {
         const tamerlane::Square to = tamerlaneProposed_->to;
         drawConfirmButtons(draw, confirmButtons(g.x, g.y, g.width(), g.square, g.squareX(to), g.squareY(to)),
-                           tamerlane::toSan(tamerlane_->position(), *tamerlaneProposed_));
+                           tamerlane::toSan(s_.tamerlane->position(), *tamerlaneProposed_));
     }
     drawOnlineCard(ImVec2(left, g.y - stripH), width, stripH);
     // The card over the board wants a square one: the middle of this.
@@ -126,8 +126,8 @@ void App::drawTamerlaneBoard(ImDrawList* draw, const TamerlaneGeometry& g) {
         const ImVec2 p = corner(s);
         draw->AddRectFilled(p, ImVec2(p.x + sq, p.y + sq), toU32(c));
     };
-    if (settings_.highlightLastMove && viewPly_ > 0) {
-        const tl::Move last = tamerlane_->moves()[static_cast<std::size_t>(viewPly_ - 1)];
+    if (settings_.highlightLastMove && s_.viewPly > 0) {
+        const tl::Move last = s_.tamerlane->moves()[static_cast<std::size_t>(s_.viewPly - 1)];
         tint(last.from, t.lastMove);
         tint(last.to, t.lastMove);
     }
@@ -174,7 +174,7 @@ void App::drawTamerlaneBoard(ImDrawList* draw, const TamerlaneGeometry& g) {
     float progress = 1;
     if (tamerlaneAnimation_) {
         progress = std::chrono::duration<float>(Clock::now() - tamerlaneAnimation_->start).count() / motion::FAST;
-        if (progress >= 1 || tamerlaneAnimation_->ply != viewPly_) tamerlaneAnimation_.reset();
+        if (progress >= 1 || tamerlaneAnimation_->ply != s_.viewPly) tamerlaneAnimation_.reset();
     }
     const auto drawAt = [&](ImDrawList* list, const tl::Piece& piece, ImVec2 at, float alpha = 1.0f) {
         pieces_.draw(pieceSet(), list, piece, at, sq, t, alpha);
@@ -198,7 +198,7 @@ void App::drawTamerlaneBoard(ImDrawList* draw, const TamerlaneGeometry& g) {
     // Where the selected piece can go: dots, rings around captures, and squares around own pieces it can change places with
     // or come down on.
     if (settings_.showLegalMoves && live() && !tamerlaneProposed_ && tamerlaneInput_.selected() != tl::NO_SQUARE) {
-        for (const tl::Move m : tamerlane_->legalMoves()) {
+        for (const tl::Move m : s_.tamerlane->legalMoves()) {
             if (m.from != tamerlaneInput_.selected()) continue;
             const ImU32 mark = toU32(t.legalMark);
             const std::optional<tl::Piece> there = before.at(m.to);
@@ -266,13 +266,13 @@ void App::handleTamerlaneInput(const TamerlaneGeometry& g) {
     if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
         tamerlaneArrows_.clear();
         if (live()) {
-            if (const auto m = tamerlaneInput_.press(tamerlane_->position(), tamerlane_->legalMoves(), over, canMove)) {
+            if (const auto m = tamerlaneInput_.press(s_.tamerlane->position(), s_.tamerlane->legalMoves(), over, canMove)) {
                 proposeTamerlaneMove(*m, true);
             }
         }
     }
     if (tamerlaneInput_.dragging() && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
-        if (const auto m = tamerlaneInput_.release(tamerlane_->legalMoves(), over)) proposeTamerlaneMove(*m, false);
+        if (const auto m = tamerlaneInput_.release(s_.tamerlane->legalMoves(), over)) proposeTamerlaneMove(*m, false);
     }
 
     const tl::Position& position = viewedTamerlane();
@@ -306,9 +306,9 @@ void App::handleTamerlaneInput(const TamerlaneGeometry& g) {
 bool App::drawTamerlaneCaptures(ImDrawList* draw, ImVec2 at, float icon, float room, Color by, const Theme& icons) {
     // Followed through the moves rather than counted on the board, where a promoted pawn looks like one taken.
     std::vector<tamerlane::Piece> taken;
-    for (int i = 0; i < viewPly_; ++i) {
-        const tamerlane::Position& before = tamerlane_->positions()[static_cast<std::size_t>(i)];
-        const auto piece = before.at(tamerlane_->moves()[static_cast<std::size_t>(i)].to);
+    for (int i = 0; i < s_.viewPly; ++i) {
+        const tamerlane::Position& before = s_.tamerlane->positions()[static_cast<std::size_t>(i)];
+        const auto piece = before.at(s_.tamerlane->moves()[static_cast<std::size_t>(i)].to);
         if (piece && piece->color != by && before.sideToMove() == by) taken.push_back(*piece);
     }
     std::stable_sort(taken.begin(), taken.end(), [](const tamerlane::Piece& a, const tamerlane::Piece& b) {

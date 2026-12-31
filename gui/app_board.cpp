@@ -52,7 +52,7 @@ std::string App::fitText(const std::string& text, float maxWidth) {
 }
 
 void App::drawBoardArea(ImVec2 pos, ImVec2 size) {
-    if (tamerlane_) {
+    if (s_.tamerlane) {
         drawTamerlaneArea(pos, size);
         return;
     }
@@ -70,9 +70,9 @@ void App::drawBoardArea(ImVec2 pos, ImVec2 size) {
     g.size = boardSize;
     g.x = std::round(pos.x + (size.x - boardSize + evalW + evalGap) / 2);
     g.y = std::round(pos.y + (size.y - boardSize) / 2);
-    g.flipped = flipped_;
+    g.flipped = s_.flipped;
 
-    const Color top = flipped_ ? Color::White : Color::Black;
+    const Color top = s_.flipped ? Color::White : Color::Black;
     drawPlayerStrip(draw, ImVec2(g.x, g.y - stripH), boardSize, stripH, top);
     drawPlayerStrip(draw, ImVec2(g.x, g.y + boardSize), boardSize, stripH, opposite(top));
     if (evalBarShown()) drawEvalBar(draw, ImVec2(g.x - evalGap - evalW, g.y), ImVec2(evalW, boardSize));
@@ -80,8 +80,8 @@ void App::drawBoardArea(ImVec2 pos, ImVec2 size) {
     drawBoard(draw, g);
     handleBoardInput(g);
     if (proposed_) {
-        drawConfirmButtons(draw, confirmButtons(g, game_.board().landingSquare(*proposed_)),
-                           toSan(game_.board(), *proposed_));
+        drawConfirmButtons(draw, confirmButtons(g, s_.game.board().landingSquare(*proposed_)),
+                           toSan(s_.game.board(), *proposed_));
     }
     drawOnlineCard(ImVec2(g.x, g.y - stripH), boardSize, stripH);
     drawPromotionPicker(ImGui::GetForegroundDrawList(), g);
@@ -112,10 +112,10 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
         const ImVec2 p(g.squareX(s), g.squareY(s));
         draw->AddRectFilled(p, ImVec2(p.x + sq, p.y + sq), toU32(c));
     };
-    if (settings_.highlightLastMove && viewPly_ > 0) {
-        const Move last = game_.moves()[viewPly_ - 1];
+    if (settings_.highlightLastMove && s_.viewPly > 0) {
+        const Move last = s_.game.moves()[s_.viewPly - 1];
         tint(last.from(), t.lastMove);
-        tint(positions_[viewPly_ - 1].landingSquare(last), t.lastMove);
+        tint(s_.positions[s_.viewPly - 1].landingSquare(last), t.lastMove);
     }
     // Pre-moves are framed as well as tinted, so it's not the color alone that tells them from moves played.
     const auto tintPremove = [&](Square s, const ImVec4& c) {
@@ -130,7 +130,7 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     }
     if (proposed_) {
         tint(proposed_->from(), t.selectedSquare);
-        tint(game_.board().landingSquare(*proposed_), t.selectedSquare);
+        tint(s_.game.board().landingSquare(*proposed_), t.selectedSquare);
     }
     if (premove_) {
         tintPremove(premove_->from, t.premove);
@@ -187,7 +187,7 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     float progress = 1;
     if (anim) {
         progress = std::chrono::duration<float>(Clock::now() - anim->start).count() / motion::FAST;
-        if (progress >= 1 || anim->ply != viewPly_) {
+        if (progress >= 1 || anim->ply != s_.viewPly) {
             animation_.reset();
             anim.reset();
         }
@@ -218,7 +218,7 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     // Legal destinations: dots on empty squares, rings around captures.
     if (settings_.showLegalMoves && live() && input_.selected() != NO_SQUARE && !input_.promotionPending()) {
         Bitboard targets =
-            input_.premoving() ? input_.premoveTargetsOfSelected() : input_.targets(game_.legalMoves());
+            input_.premoving() ? input_.premoveTargetsOfSelected() : input_.targets(s_.game.legalMoves());
         while (targets) {
             const auto target = static_cast<Square>(std::countr_zero(targets));
             targets &= targets - 1;
@@ -241,8 +241,8 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     }
     // The engine's best move as a dashed arrow, when the evaluation is on (not on a finished game's final position, nor
     // next to the tutor's arrow, which is about the position before).
-    const bool tutorOffer = tutor_.offering() && live();
-    if (evalBarShown() && !proposed_ && !tutorOffer && !(live() && game_.status().isOver())) {
+    const bool tutorOffer = s_.tutor.offering() && live();
+    if (evalBarShown() && !proposed_ && !tutorOffer && !(live() && s_.game.status().isOver())) {
         if (const auto info = currentAnalysis(); info && !info->pv.empty()) {
             drawArrow(draw, g, {info->pv[0].from(), info->pv[0].to()}, toU32(t.engineArrow),
                       ArrowStyle::Dashed);
@@ -266,7 +266,7 @@ void App::drawBoard(ImDrawList* draw, const BoardGeometry& g) {
     if (tutorOffer) {
         const motion::Entrance in = motion::entrance(ImGui::GetTime() - tutorShownAt_, motionOn());
         if (!in.done()) animatedThisFrame_ = true;
-        const Move better = tutor_.mistake().best;
+        const Move better = s_.tutor.mistake().best;
         const ImU32 color = toU32(t.hintArrow, in.alpha);
         drawArrow(draw, g, {better.from(), better.from()}, color);
         drawArrow(draw, g, {better.from(), better.to()}, color, ArrowStyle::FromRing);
@@ -288,8 +288,8 @@ void App::drawCheck(ImDrawList* draw, ImVec2 c, float sq) {
     }
     // And once, as the check is given (when the piece lands), a ring that ripples out from it and fades.
     const double now = ImGui::GetTime();
-    if (checkRipplePly_ != viewPly_ && !animation_ && !tamerlaneAnimation_) {
-        checkRipplePly_ = viewPly_;
+    if (checkRipplePly_ != s_.viewPly && !animation_ && !tamerlaneAnimation_) {
+        checkRipplePly_ = s_.viewPly;
         checkRippleAt_ = now;
     }
     const float p = static_cast<float>(now - checkRippleAt_) / motion::SLOW;
@@ -345,7 +345,7 @@ void App::drawArrow(ImDrawList* draw, ImVec2 from, ImVec2 to, float sq, ImU32 co
 }
 
 std::optional<ImVec2> App::squareCenter(const std::string& square) const {
-    if (tamerlane_) {
+    if (s_.tamerlane) {
         const tamerlane::Square at = tamerlane::squareFromString(square);
         if (!lastTamerlane_ || at == tamerlane::NO_SQUARE) return std::nullopt;
         const float half = lastTamerlane_->square / 2;
@@ -365,7 +365,7 @@ void App::handleBoardInput(const BoardGeometry& g) {
     const bool hovered = ImGui::IsItemHovered();
     const ImVec2 mouse = ImGui::GetMousePos();
     const Square over = g.squareAt(mouse.x, mouse.y);
-    const MoveList& legal = game_.legalMoves();
+    const MoveList& legal = s_.game.legalMoves();
     const bool canMove = live() && humanToMove() && !input_.promotionPending();
     std::optional<Color> premover;
     if (live()) premover = premoveSide();
@@ -393,7 +393,7 @@ void App::handleBoardInput(const BoardGeometry& g) {
         // double click does nothing: its first half made the move, on the board or in the promotion picker, and a slip
         // of the mouse mustn't also answer for it.
         using Hit = ConfirmButtons::Hit;
-        const Square landing = game_.board().landingSquare(*proposed_);
+        const Square landing = s_.game.board().landingSquare(*proposed_);
         const Hit hit = hovered ? confirmButtons(g, landing).hit(mouse.x, mouse.y) : Hit::None;
         const bool again = hovered && hit == Hit::None && (over == landing || over == proposed_->to());
         if (hit != Hit::None || again) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -516,7 +516,7 @@ void App::drawPromotionPicker(ImDrawList* draw, const BoardGeometry& g) {
         if (acceptClicks && hover && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) picked = choices[i];
     }
     if (picked) {
-        if (input_.choosePromotion(game_.legalMoves(), *picked) == MoveInput::Outcome::Move) {
+        if (input_.choosePromotion(s_.game.legalMoves(), *picked) == MoveInput::Outcome::Move) {
             const Move m = input_.move();
             input_.reset();
             playOrPropose(m, false);
@@ -529,7 +529,7 @@ void App::drawPromotionPicker(ImDrawList* draw, const BoardGeometry& g) {
 
 void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float height, Color color) {
     const Theme& t = theme();
-    const Side& side = sides_[static_cast<int>(color)];
+    const Side& side = s_.sides[static_cast<int>(color)];
     const Board& board = viewedBoard();
     // Small black pieces drawn straight on a dark background vanish: give them a light outline there.
     Theme icons = t;
@@ -574,15 +574,15 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
         nameEnd = b0.x + bs.x + px(12);
         ImGui::PopFont();
     };
-    if (const int used = hints_[static_cast<int>(color)].used(); used > 0) {
+    if (const int used = s_.hints[static_cast<int>(color)].used(); used > 0) {
         badge(helpText(used, 0));
     }
-    if (const int tips = tutor_.tips(color); tips > 0) badge(helpText(0, tips));
+    if (const int tips = s_.tutor.tips(color); tips > 0) badge(helpText(0, tips));
     if (onlineMatch() && side.remote && !online_->session.peerPresent()) badge("away");
     if (side.isBot()) {
         // The ratings are for standard chess.
         const BotSettings& bot = builtInBots()[side.bot];
-        badge(tamerlane_ ? "Level " + std::to_string(bot.level) : std::to_string(bot.approxRating));
+        badge(s_.tamerlane ? "Level " + std::to_string(bot.level) : std::to_string(bot.approxRating));
         if (toMove && botThinking()) {
             // Three dots pulsing in turn while the bot thinks.
             const float time = static_cast<float>(ImGui::GetTime());
@@ -601,19 +601,19 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
         const std::string label = side.isBot()            ? builtInBots()[side.bot].tagline
                                   : color == Color::White ? "Playing white"
                                                           : "Playing black";
-        const float right = timeControl_ ? px(120) : toMove ? px(95) : 0; // the clock, or whose turn it is
+        const float right = s_.timeControl ? px(120) : toMove ? px(95) : 0; // the clock, or whose turn it is
         const float room = width - avatar - px(10) - right;
         const std::string shown = ImGui::CalcTextSize(label.c_str()).x <= room ? label : ""; // whole, or not at all
         draw->AddText(ImVec2(x, cy + px(1) + (icon - ImGui::GetTextLineHeight()) / 2), toU32(t.textMuted), shown.c_str());
         ImGui::PopFont();
     };
-    if (tamerlane_) {
+    if (s_.tamerlane) {
         const ImVec2 at(x - icon * 0.15f, cy + px(1));
         if (!drawTamerlaneCaptures(draw, at, icon, pos.x + width - x - px(130), color, icons)) drawLabel();
     } else {
         const Color them = opposite(color);
         const std::array<int, 5> captured =
-            capturedPieces(std::span(positions_).first(static_cast<std::size_t>(viewPly_) + 1), them);
+            capturedPieces(std::span(s_.positions).first(static_cast<std::size_t>(s_.viewPly) + 1), them);
         float cx = x - icon * 0.15f;
         const float iy = cy + px(1);
         for (int type = 0; type < 5; ++type) {
@@ -638,7 +638,7 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
     }
 
     // The clock on the right: a monospace box, highlighted while it runs and red when time is short.
-    if (timeControl_) {
+    if (s_.timeControl) {
         const int ms = clockRemaining(color);
         const std::string text = formatClockTime(ms);
         ImGui::PushFont(monoFont_, type::CLOCK);
@@ -667,7 +667,7 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
         ImGui::PopFont();
     } else if (toMove) {
         // Without a clock, this says whose turn it is.
-        const bool alone = !sides_[1 - static_cast<int>(color)].human(); // nobody else plays on this computer
+        const bool alone = !s_.sides[1 - static_cast<int>(color)].human(); // nobody else plays on this computer
         const std::string turn = side.human() && alone ? "Your turn" : "To move";
         const ImVec2 ts = ImGui::CalcTextSize(turn.c_str());
         draw->AddText(ImVec2(pos.x + width - ts.x, cy - ts.y / 2), toU32(t.text), turn.c_str());
@@ -688,8 +688,8 @@ void App::drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size) {
         if (search::isMateScore(score)) target = score > 0 ? 100.0f : 0.0f;
         else target = static_cast<float>(analysis::winChance(score));
     }
-    if (game_.status().isOver() && live()) {
-        const GameResult r = game_.status().result;
+    if (s_.game.status().isOver() && live()) {
+        const GameResult r = s_.game.status().result;
         target = r == GameResult::WhiteWins ? 100.0f : r == GameResult::BlackWins ? 0.0f : 50.0f;
     }
     shown = motionOn() ? shown + (target - shown) * std::min(1.0f, ImGui::GetIO().DeltaTime * 8) : target;
@@ -699,7 +699,7 @@ void App::drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size) {
     const ImU32 blackCol = toU32(ImVec4(0.17f, 0.17f, 0.18f, 1));
     const ImU32 whiteCol = toU32(ImVec4(0.93f, 0.93f, 0.92f, 1));
     draw->AddRectFilled(pos, p1, blackCol, px(3));
-    if (flipped_) draw->AddRectFilled(pos, ImVec2(p1.x, pos.y + whiteH), whiteCol, px(3), ImDrawFlags_RoundCornersTop);
+    if (s_.flipped) draw->AddRectFilled(pos, ImVec2(p1.x, pos.y + whiteH), whiteCol, px(3), ImDrawFlags_RoundCornersTop);
     else draw->AddRectFilled(ImVec2(pos.x, p1.y - whiteH), p1, whiteCol, px(3), ImDrawFlags_RoundCornersBottom);
     draw->AddLine(ImVec2(pos.x, pos.y + size.y / 2), ImVec2(p1.x, pos.y + size.y / 2), toU32(t.accent, 0.6f), 1);
     draw->AddRect(pos, p1, toU32(t.border), px(3));
@@ -712,7 +712,7 @@ void App::drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size) {
         const ImVec2 ts = ImGui::CalcTextSize(buf);
         const bool whiteAhead = score >= 0;
         // The number sits at the end of the leading side's color.
-        const bool atBottom = whiteAhead != flipped_;
+        const bool atBottom = whiteAhead != s_.flipped;
         const float y = atBottom ? p1.y - ts.y - px(4) : pos.y + px(4);
         draw->AddText(ImVec2(pos.x + (size.x - ts.x) / 2, y), whiteAhead ? blackCol : whiteCol, buf);
         ImGui::PopFont();
@@ -738,15 +738,15 @@ void scaleDrawing(ImDrawList* drawn, ImVec2 center, float scale) {
 } // namespace
 
 void App::drawTutorCard(const BoardGeometry& g) {
-    if (!tutor_.offering() || !live()) return;
+    if (!s_.tutor.offering() || !live()) return;
     const Theme& t = theme();
     const motion::Pop pop = motion::pop(ImGui::GetTime() - tutorShownAt_, motionOn());
     if (!pop.done()) animatedThisFrame_ = true;
 
-    const MoveAnalysis& mistake = tutor_.mistake();
+    const MoveAnalysis& mistake = s_.tutor.mistake();
     const bool blunder = mistake.quality == MoveQuality::Blunder;
-    const std::string headline = san_.back() + " was a " + toString(mistake.quality);
-    const std::string advice = tutorAdvice(positions_[positions_.size() - 2], mistake);
+    const std::string headline = s_.san.back() + " was a " + toString(mistake.quality);
+    const std::string advice = tutorAdvice(s_.positions[s_.positions.size() - 2], mistake);
 
     // Measured before it's drawn, so that it can keep off the squares it's about.
     const ImVec2 pad(px(16), px(12));
@@ -798,7 +798,8 @@ void App::drawTutorCard(const BoardGeometry& g) {
 
 void App::drawGameOverCard(const BoardGeometry& g) {
     const GameStatus status = this->status();
-    if (!status.isOver() || gameOverDismissed_ || !live() || animation_ || tamerlaneAnimation_ || tutor_.waiting()) {
+    if (!status.isOver() || s_.gameOverDismissed || !live() || animation_ || tamerlaneAnimation_ ||
+        s_.tutor.waiting()) {
         gameOverCardShown_ = false;
         return;
     }
@@ -827,8 +828,8 @@ void App::drawGameOverCard(const BoardGeometry& g) {
 
     // Headline from the player's point of view when they played a bot, or somebody online.
     std::string headline;
-    const bool vsBot = sides_[0].human() != sides_[1].human();
-    const Color human = sides_[0].human() ? Color::White : Color::Black;
+    const bool vsBot = s_.sides[0].human() != s_.sides[1].human();
+    const Color human = s_.sides[0].human() ? Color::White : Color::Black;
     if (status.result == GameResult::Draw) {
         headline = "Draw";
     } else if (vsBot) {
@@ -845,7 +846,7 @@ void App::drawGameOverCard(const BoardGeometry& g) {
     {
         const ImVec2 p = ImGui::GetCursorScreenPos();
         const float s = ImGui::GetFrameHeight();
-        if (ImGui::InvisibleButton("##dismiss", ImVec2(s, s))) gameOverDismissed_ = true;
+        if (ImGui::InvisibleButton("##dismiss", ImVec2(s, s))) s_.gameOverDismissed = true;
         ImDrawList* d = ImGui::GetWindowDrawList();
         const ImVec2 c(p.x + s / 2, p.y + s / 2);
         if (ImGui::IsItemHovered()) d->AddRectFilled(p, ImVec2(p.x + s, p.y + s), ImGui::GetColorU32(t.hover), px(4));
@@ -861,7 +862,7 @@ void App::drawGameOverCard(const BoardGeometry& g) {
     }
     ImGui::Spacing();
     ImGui::Spacing();
-    const bool reviewable = !tamerlane_;
+    const bool reviewable = !s_.tamerlane;
     const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) / 2;
     const ImVec2 button(reviewable ? half : -1, px(36));
     const bool asked = onlineMatch() && online_->session.rematchAsked(true);
@@ -871,12 +872,12 @@ void App::drawGameOverCard(const BoardGeometry& g) {
     if (reviewable) {
         ImGui::SameLine();
         if (ImGui::Button("Review", button)) {
-            gameOverDismissed_ = true;
+            s_.gameOverDismissed = true;
             startReview();
         }
     }
     if (ImGui::Button("New game...", ImVec2(-1, px(34)))) {
-        gameOverDismissed_ = true;
+        s_.gameOverDismissed = true;
         view_ = View::Play;
         settings_.showSideBar = true;
     }
