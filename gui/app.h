@@ -226,7 +226,7 @@ private:
     bool canPlayFromHere() const { return !aside_ && !gameFromHere().status().isOver(); }
     AnyGame gameFromHere() const; // a new one, which knows nothing of the moves that led there
     GameChoice chosenGame() const;
-    std::optional<TimeControl> chosenClock() const; // in the Play view; nullopt for none
+    std::optional<TimeControl> chosenClock() const { return newGameClock_.timeControl(); } // in the Play view
     GameChoice sameGameAgain() const; // for a rematch
     static AnyGame startOf(const GameChoice& choice);
     void rematch();
@@ -603,7 +603,7 @@ private:
     Glide tamerlaneSetupGlide_;
     int newGameOpponent_ = 2;
     int newGameColor_ = 0;
-    int newGameClock_ = 0;
+    ClockChoice newGameClock_;
     Glide newGameColorGlide_;
     Glide onlineColorGlide_;
     Glide newGameClockGlide_;

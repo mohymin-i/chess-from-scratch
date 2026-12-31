@@ -520,11 +520,11 @@ std::optional<TimeControl> TimeControl::fromPgnTag(std::string_view tag) {
     };
     const std::size_t plus = tag.find('+');
     const std::optional<int> base = number(tag.substr(0, plus));
-    if (!base || *base == 0) return std::nullopt;
+    if (!base || *base == 0 || *base > 7 * 24 * 3600) return std::nullopt;
     TimeControl tc{*base * 1000, 0};
     if (plus != std::string_view::npos) {
         const std::optional<int> inc = number(tag.substr(plus + 1));
-        if (!inc) return std::nullopt;
+        if (!inc || *inc > 3600) return std::nullopt;
         tc.incrementMs = *inc * 1000;
     }
     return tc;

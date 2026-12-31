@@ -18,8 +18,6 @@
 namespace {
 
 // The clocks offered for new games, as PGN TimeControl tags; "" is no clock.
-constexpr const char* TIME_CONTROLS[] = {"", "60+0", "180+2", "300+3", "600+5", "900+10", "1800+0"};
-constexpr int NUM_TIME_CONTROLS = static_cast<int>(std::size(TIME_CONTROLS));
 
 // How many hints and tutor tips each player had, in saved games. Not standard PGN tags, which other programs skip or
 // show as they are.
@@ -85,9 +83,7 @@ App::App(SDL_Window* window, AppSettings settings, float displayScale)
     newGameColor_ = settings_.color;
     newGameVariant_ = static_cast<int>(variantFromKey(settings_.variant).value_or(Variant::Standard));
     settings_.playerName.copy(nameText_, sizeof nameText_ - 1);
-    for (int i = 0; i < NUM_TIME_CONTROLS; ++i) {
-        if (settings_.timeControl == TIME_CONTROLS[i]) newGameClock_ = i;
-    }
+    newGameClock_ = ClockChoice(settings_.timeControl, settings_.customClock);
     scanPieceSets();
     for (int i = 0; i < static_cast<int>(pieceSets_.size()); ++i) {
         if (pieceSets_[i].id == settings_.pieceSet && i != pieceSetIndex_) choosePieceSet(i, false);
@@ -302,11 +298,6 @@ AnyGame App::startOf(const GameChoice& choice) {
         case Variant::Standard: break;
     }
     return AnyGame(Game());
-}
-
-std::optional<TimeControl> App::chosenClock() const {
-    const std::optional<TimeControl> clock = TimeControl::fromPgnTag(TIME_CONTROLS[newGameClock_]);
-    return clock && clock->baseMs > 0 ? clock : std::nullopt;
 }
 
 void App::newGameAsChosen() {

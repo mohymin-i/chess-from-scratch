@@ -75,6 +75,7 @@ std::string serializeSettings(const AppSettings& s) {
     out << "opponent = " << oneLine(s.opponent) << '\n';
     out << "color = " << s.color << '\n';
     out << "time_control = " << oneLine(s.timeControl) << '\n';
+    out << "custom_clock = " << oneLine(s.customClock) << '\n';
     out << "variant = " << oneLine(s.variant) << '\n';
     out << "chess960_start = " << s.chess960Start << '\n';
     out << "tamerlane_setup = " << s.tamerlaneSetup << '\n';
@@ -124,6 +125,7 @@ AppSettings parseSettings(std::string_view text) {
         else if (key == "opponent") s.opponent = value;
         else if (key == "color") parseInt(value, s.color, 0, 2);
         else if (key == "time_control") s.timeControl = value;
+        else if (key == "custom_clock") s.customClock = value;
         else if (key == "variant") s.variant = value;
         else if (key == "chess960_start") parseInt(value, s.chess960Start, -1, 959);
         else if (key == "tamerlane_setup") parseInt(value, s.tamerlaneSetup, 0, 2);

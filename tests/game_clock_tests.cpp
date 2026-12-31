@@ -4,6 +4,7 @@
 
 #include "game_clock.h"
 #include "test_framework.h"
+#include "wording.h"
 
 namespace {
 constexpr int MINUTE = 60'000;
@@ -78,5 +79,46 @@ TEST(game_clock_bots_never_pause_themselves_out_of_time) {
                 clock += increment;
             }
         }
+    }
+}
+
+TEST(clock_choice_presets_are_what_they_say) {
+    ClockChoice choice;
+    CHECK(!choice.timeControl());
+    for (int i = 1; i < ClockChoice::CUSTOM; ++i) {
+        choice.choose(i);
+        const std::optional<TimeControl> clock = choice.timeControl();
+        CHECK(clock.has_value() && !choice.isCustom());
+        const std::string label = ClockChoice::LABELS[static_cast<std::size_t>(i)];
+        CHECK_EQ(clockName(clock->baseMs, clock->incrementMs), label);
+    }
+}
+
+TEST(clock_choice_is_remembered) {
+    // Every choice comes back from the way the settings write it, 30+0 included, whose tag is only "1800".
+    for (int i = 0; i <= ClockChoice::CUSTOM; ++i) {
+        ClockChoice before("", "2700+45");
+        before.choose(i);
+        const std::optional<TimeControl> clock = before.timeControl();
+        const ClockChoice after(clock ? clock->toPgnTag() : "", before.custom().toPgnTag());
+        CHECK_EQ(after.index(), i);
+        CHECK(after.timeControl() == clock);
+        CHECK_EQ(after.minutes(), 45); // the player's own is kept, whichever is chosen
+        CHECK_EQ(after.increment(), 45);
+    }
+}
+
+TEST(clock_choice_custom_clocks_stay_in_range) {
+    ClockChoice choice("420+3", "1200+10"); // none of the presets
+    CHECK(choice.isCustom() && choice.minutes() == 7 && choice.increment() == 3);
+    choice.setCustom(0, -5);
+    CHECK(choice.timeControl() == (TimeControl{MINUTE, 0}));
+    choice.setCustom(100'000, 100'000);
+    CHECK_EQ(choice.minutes(), ClockChoice::MAX_MINUTES);
+    CHECK_EQ(choice.increment(), ClockChoice::MAX_INCREMENT);
+    CHECK(TimeControl::fromPgnTag(choice.custom().toPgnTag()) == choice.custom());
+    for (const char* bad : {"", "nonsense", "-", "0+5", "99999999"}) {
+        const ClockChoice none(bad, bad);
+        CHECK(!none.timeControl() && none.minutes() >= 1);
     }
 }

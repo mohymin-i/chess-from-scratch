@@ -28,4 +28,34 @@ std::array<int, 2> savedClocks(const TimeControl& control, const PgnTags& tags,
 // and nothing at all in the last seconds, so the pause alone never loses them a game.
 int botPauseMs(int level, std::optional<int> clockMs, int incrementMs);
 
+// The clock for a new game: none, one of six presets, or the player's own.
+class ClockChoice {
+public:
+    static constexpr std::array<const char*, 8> LABELS = {"No clock", "1+0",   "3+2",  "5+3",
+                                                          "10+5",     "15+10", "30+0", "Custom"};
+    static constexpr int CUSTOM = static_cast<int>(LABELS.size()) - 1;
+    static constexpr int MAX_MINUTES = 180;
+    static constexpr int MAX_INCREMENT = 180; // seconds added after each move
+
+    // From the settings: what was chosen last, and the player's own clock, both written like a PGN's TimeControl tag.
+    ClockChoice() = default;
+    ClockChoice(std::string_view chosen, std::string_view custom);
+
+    int index() const { return index_; }
+    void choose(int index) { index_ = index; }
+    bool isCustom() const { return index_ == CUSTOM; }
+
+    int minutes() const { return minutes_; }
+    int increment() const { return increment_; }
+    void setCustom(int minutes, int increment); // kept between 1 or 0 and the most there can be
+    TimeControl custom() const { return {minutes_ * 60'000, increment_ * 1000}; }
+
+    std::optional<TimeControl> timeControl() const; // nullopt for no clock
+
+private:
+    int index_ = 0;
+    int minutes_ = 20;
+    int increment_ = 10;
+};
+
 #endif // CHESS_FROM_SCRATCH_GAME_CLOCK_H

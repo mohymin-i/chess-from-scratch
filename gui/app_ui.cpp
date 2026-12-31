@@ -43,9 +43,6 @@ std::string keys(bool ctrl, bool shift, const char* key) {
     return s + key;
 }
 
-constexpr const char* TIME_CONTROL_TAGS[] = {"", "60+0", "180+2", "300+3", "600+5", "900+10", "1800+0"};
-constexpr const char* TIME_CONTROL_LABELS[] = {"No clock", "1+0", "3+2", "5+3", "10+5", "15+10", "30+0"};
-constexpr int NUM_CLOCKS = static_cast<int>(std::size(TIME_CONTROL_TAGS));
 
 ImVec2 operator+(ImVec2 a, ImVec2 b) { return {a.x + b.x, a.y + b.y}; }
 
@@ -1075,9 +1072,34 @@ void App::drawPlayView() {
         ImGui::Spacing();
     }
     if (sectionHeader("Clock")) {
-        chipRow("##clock", TIME_CONTROL_LABELS, NUM_CLOCKS, newGameClock_, newGameClockGlide_);
-        if (const auto clock = TimeControl::fromPgnTag(TIME_CONTROL_TAGS[newGameClock_])) {
-            caption(clockDescription(clock->baseMs, clock->incrementMs), t);
+        int clock = newGameClock_.index();
+        if (chipRow("##clock", ClockChoice::LABELS.data(), static_cast<int>(ClockChoice::LABELS.size()), clock,
+                    newGameClockGlide_)) {
+            newGameClock_.choose(clock);
+        }
+        if (newGameClock_.isCustom()) {
+            int minutes = newGameClock_.minutes();
+            int increment = newGameClock_.increment();
+            bool changed = false;
+            bool done = false;
+            const auto field = [&](const char* id, const char* label, int& value) {
+                ImGui::SetNextItemWidth(px(110));
+                changed = ImGui::InputInt(id, &value) || changed;
+                done = ImGui::IsItemDeactivatedAfterEdit() || done;
+                focusRing();
+                ImGui::SameLine();
+                ImGui::TextUnformatted(label);
+            };
+            field("##clockMinutes", "minutes each", minutes);
+            field("##clockIncrement", "seconds a move", increment);
+            if (changed) newGameClock_.setCustom(minutes, increment);
+            if (done) {
+                settings_.customClock = newGameClock_.custom().toPgnTag();
+                saveSettings();
+            }
+        }
+        if (const auto chosen = chosenClock()) {
+            caption(clockDescription(chosen->baseMs, chosen->incrementMs), t);
         }
         ImGui::Spacing();
     }
