@@ -18,6 +18,7 @@ _The planned pull requests for this project, in the order they should land. Writ
   reductions, several threads for Zenith and the analysis (not in the original plan), background thinking, six bots
   (see [BOTS.md](BOTS.md)), and the testing harness (`chess_bench` for speed and a bench signature, `chess_ratings` for
   matches with error margins), and #51 (evaluation bar, best line and hints).
+- **The engine in other chess programs:** #62 (`chess_uci`, a small program that speaks UCI).
 - **Tooling:** CI on macOS, Linux and Windows (#5); property tests that feed damaged FEN and PGN to the parsers (#52 without
   libFuzzer); benchmarks with performance floors (#53 without a coverage report); packaging and releases (#54: a
   universal macOS disk image, a Windows `.zip` and a Linux `.tar.gz` with SDL linked in, drafted as a GitHub release
@@ -25,7 +26,7 @@ _The planned pull requests for this project, in the order they should land. Writ
 - **Milestone 6:** #55-#57 (review with a graph of the winning chances, accuracy, human-like weak bots, practice
   positions), #58 (tutor mode, judged as a game review would, before the bot starts thinking), #59 (autosave, and
   keeping games that another one replaces), #60 (measured bot ratings) and #61 (move confirmation, pre-moves, takebacks, choosing your color,
-  three hints a game, arrows and circles), and #62 (`chess_uci`, the engine for other chess programs).
+  three hints a game, arrows and circles).
 - **Not in the plan:** Chess960 and Tamerlane chess (see [VARIANTS.md](VARIANTS.md)), and playing online, app to app (see
   [MULTIPLAYER.md](MULTIPLAYER.md)). What online play still needs: a server that pairs players up, so nobody has to
   set up a network, encryption with it, and time that's kept somewhere neither player controls.
