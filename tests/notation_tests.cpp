@@ -409,6 +409,19 @@ TEST(pgn_one_bad_game_does_not_cost_the_rest) {
         CHECK_EQ(readPgn(good1 + game).games.size(), std::size_t(1));
         CHECK(readPgn(game).games.empty());
         CHECK_EQ(readPgn(game).problems.size(), std::size_t(1));
+
+        // In the list with the others, and only trouble once it's opened. The message is the one readPgn has.
+        const std::string text = good1 + game + good2;
+        const std::vector<PgnListing> listed = listPgn(text);
+        CHECK_EQ(listed.size(), std::size_t(3));
+        CHECK(readPgnGame(text, listed[0]).game.moves() == file.games[0].game.moves());
+        CHECK(readPgnGame(text, listed[2]).game.moves() == file.games[1].game.moves());
+        try {
+            readPgnGame(text, listed[1]);
+            CHECK(false);
+        } catch (const PgnError& e) {
+            CHECK_EQ(std::string(e.what()), file.problems[0]);
+        }
     }
     // Games without tags.
     const PgnFile bare = readPgn("1. e4 e4 *\n\n1. d4 d5 *\n");
@@ -419,4 +432,31 @@ TEST(pgn_one_bad_game_does_not_cost_the_rest) {
     CHECK(fine.problems.empty());
     CHECK_EQ(fine.games.size(), std::size_t(2));
     CHECK(readPgn("").games.empty() && readPgn("").problems.empty());
+}
+
+TEST(pgn_lists_games_without_reading_them) {
+    const std::string text = "\xEF\xBB\xBF[White \"Ann\"]\n[Black \"Bob\"]\n[Result \"1-0\"]\n\n"
+                             "1. e4 {a comment [%clk 0:01:00]} e5 (1... c5 {or so}) 2. Nf3 $1 1-0\n\n"
+                             "[White \"Cy\"]\n[Result \"0-1\"]\n\n1. d4 d5\n\n" // no result after the moves
+                             "[White \"Di\"]\n\n*\n\n"                          // no moves
+                             "1. c4 c5 1/2-1/2\n1. g3 g6\n";                      // no tags, twice
+    const std::vector<PgnListing> listed = listPgn(text);
+    CHECK_EQ(listed.size(), std::size_t(5));
+    const char* results[] = {"1-0", "0-1", "*", "1/2-1/2", "*"};
+    const std::size_t moves[] = {3, 2, 0, 2, 2};
+    const PgnFile file = readPgn(text);
+    CHECK_EQ(file.games.size(), listed.size());
+    for (std::size_t i = 0; i < listed.size(); ++i) {
+        CHECK_EQ(listed[i].number, static_cast<int>(i) + 1);
+        CHECK_EQ(listed[i].result, std::string(results[i]));
+        const PgnGame game = readPgnGame(text, listed[i]);
+        CHECK_EQ(game.game.moves().size(), moves[i]);
+        CHECK(game.game.moves() == file.games[i].game.moves());
+        CHECK(game.tags == file.games[i].tags && game.tags == listed[i].tags);
+        CHECK(game.game.moveTimes() == file.games[i].game.moveTimes());
+    }
+    CHECK_EQ(*findTag(listed[0].tags, "Black"), std::string("Bob"));
+    CHECK_EQ(listed[1].line, 5); // straight after the game before, whose last line that is
+    CHECK(listPgn("").empty() && listPgn("\n \n").empty());
+    CHECK_THROWS(readPgnGame("", PgnListing{}), PgnError);
 }

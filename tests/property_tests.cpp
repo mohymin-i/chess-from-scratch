@@ -273,11 +273,23 @@ TEST(property_damaged_game_leaves_the_others) {
                 if (rng() % 2) damaged[at] = symbols[rng() % symbols.size()];
                 else damaged.insert(at, 1, symbols[rng() % symbols.size()]);
             }
-            const PgnFile file = readPgn(joinPgn({toPgn(first), damaged, toPgn(last)}));
+            const std::string text = joinPgn({toPgn(first), damaged, toPgn(last)});
+            const PgnFile file = readPgn(text);
             CHECK(file.games.size() >= 2);
             CHECK(file.games.front().game.moves() == first.moves());
             CHECK(file.games.back().game.moves() == last.moves());
             for (const PgnGame& game : file.games) CHECK(game.game.board().isConsistent());
+
+            // The same goes for the list, whose games cover the file in order.
+            const std::vector<PgnListing> listed = listPgn(text);
+            CHECK(listed.size() >= 2);
+            std::size_t end = 0;
+            for (const PgnListing& game : listed) {
+                CHECK(game.begin == end && game.end > game.begin && game.end <= text.size());
+                end = game.end;
+            }
+            CHECK(readPgnGame(text, listed.front()).game.moves() == first.moves());
+            CHECK(readPgnGame(text, listed.back()).game.moves() == last.moves());
         }
     }
 }

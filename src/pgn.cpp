@@ -141,19 +141,58 @@ public:
     // With somewhere to put `problems`, a game that can't be read is left out and noted there. Without, it throws.
     std::vector<PgnGame> run(std::vector<std::string>* problems = nullptr) {
         problems_ = problems;
+        readAll();
+        return std::move(games_);
+    }
+
+    // Only finds the games, damaged ones included, and leaves their moves unread.
+    std::vector<PgnListing> list() {
+        std::vector<PgnListing> found;
+        listings_ = &found;
+        readAll();
+        return found;
+    }
+
+    // Reads one of those.
+    PgnGame read(const PgnListing& listing) {
+        text_ = text_.substr(0, listing.end);
+        pos_ = std::min(listing.begin, text_.size());
+        line_ = listing.line;
+        gamesBefore_ = static_cast<std::size_t>(listing.number) - 1;
+        while (games_.empty() && readItem()) {}
+        if (games_.empty()) fail("there's no game here");
+        return std::move(games_.front());
+    }
+
+private:
+    void readAll() {
         if (text_.starts_with("\xEF\xBB\xBF")) pos_ = 3; // a UTF-8 byte order mark, as some Windows tools write
+        gameStart_ = pos_;
         while (true) {
             try {
-                if (!readItem()) return std::move(games_);
+                if (!readItem()) return;
             } catch (const PgnError& e) {
-                if (!problems_) throw;
-                problems_->push_back(e.what());
+                if (!problems_ && !listings_) throw;
+                if (problems_) problems_->push_back(e.what());
+                PgnTags tags = std::move(current_.tags);
                 skipToNextGame();
+                if (listings_) listGame(std::move(tags), "");
             }
         }
     }
 
-private:
+    // The game being listed ends here.
+    void listGame(PgnTags tags, std::string result) {
+        if (result.empty()) {
+            if (const std::string* tag = findTag(tags, "Result")) result = *tag;
+        }
+        if (!isResult(result)) result = "*";
+        listings_->push_back({std::move(tags), std::move(result), gameStart_, pos_, gameLine_,
+                              static_cast<int>(listings_->size()) + 1});
+        gameStart_ = pos_;
+        gameLine_ = line_;
+    }
+
     // Reads one tag, comment, move and so on. False at the end of the text.
     bool readItem() {
         skipSpace();
@@ -168,7 +207,7 @@ private:
                 readTag();
             } else if (c == '{') {
                 const std::string_view body = readComment();
-                if (hasMoves_) applyComment(body);
+                if (hasMoves_ && !listings_) applyComment(body);
                 if (!isBlank(body) && !(hasMoves_ && onlyTimes(body))) current_.extras = true;
             } else if (c == ';' || (c == '%' && atLineStart())) {
                 skipLine(); // a ';' comment, or a '%' escape line: both run to the end of the line
@@ -197,7 +236,7 @@ private:
     }
 
     [[noreturn]] void fail(const std::string& why) const {
-        const std::size_t before = games_.size() + (problems_ ? problems_->size() : 0);
+        const std::size_t before = gamesBefore_ + games_.size() + (problems_ ? problems_->size() : 0);
         throw PgnError("PGN game " + std::to_string(before + 1) + ", line " + std::to_string(line_) + ": " + why);
     }
 
@@ -239,7 +278,7 @@ private:
     // Whether a comment or variation ran on into the next game, because its end is missing. Only a guess, so it's only
     // made when a wrong one costs a single game rather than the whole file.
     bool ranIntoNextGame(std::string_view body) const {
-        return problems_ && body.find("\n[Event ") != std::string_view::npos;
+        return (problems_ || listings_) && body.find("\n[Event ") != std::string_view::npos;
     }
 
     void advance() {
@@ -365,6 +404,10 @@ private:
             return;
         }
 
+        if (listings_) {
+            hasMoves_ = true;
+            return;
+        }
         Game& game = startedGame();
         if (game.status().isOver()) fail("move " + std::string(token) + " after the game is already over");
         const std::optional<Move> move = moveFromSan(game.board(), token);
@@ -399,6 +442,12 @@ private:
     }
 
     void finishGame(const std::string& token) {
+        if (listings_) {
+            listGame(std::move(current_.tags), token);
+            current_ = PgnGame{};
+            hasMoves_ = false;
+            return;
+        }
         Game& game = startedGame();
         std::string result = token;
         if (result.empty()) result = current_.tag("Result");
@@ -424,6 +473,10 @@ private:
     std::size_t itemStart_ = 0; // where the item being read starts
     int itemLine_ = 1;
     bool inTag_ = false; // whether it's a tag
+    std::vector<PgnListing>* listings_ = nullptr; // only finding the games, to go here
+    std::size_t gameStart_ = 0; // where the current game starts, while doing that
+    int gameLine_ = 1;
+    std::size_t gamesBefore_ = 0; // games in the file before the text being read, for error messages
 };
 
 // SAN for a line of moves starting at `board`, with move numbers: "12... Nf6 13. Bxc6 dxc6". Stops at the first
@@ -542,6 +595,9 @@ PgnFile readPgn(std::string_view text) {
     file.games = Parser(text).run(&file.problems);
     return file;
 }
+
+std::vector<PgnListing> listPgn(std::string_view text) { return Parser(text).list(); }
+PgnGame readPgnGame(std::string_view text, const PgnListing& listing) { return Parser(text).read(listing); }
 
 const std::string* findTag(const PgnTags& tags, std::string_view name) {
     for (const auto& [n, v] : tags)

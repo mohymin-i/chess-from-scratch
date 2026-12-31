@@ -879,6 +879,7 @@ void App::drawExplorerView() {
         ImGui::Unindent(px(8));
         ImGui::Spacing();
     }
+    if (gameFile_) drawGameFile();
     if (sectionHeader("Saved games")) {
         if (explorerFiles_.empty()) {
             ImGui::PushTextWrapPos(0);
@@ -907,6 +908,66 @@ void App::drawExplorerView() {
         ImGui::SameLine();
         if (!dir.empty() && ImGui::Button("Show folder")) showFolder(dir);
     }
+}
+
+void App::drawGameFile() {
+    const Theme& t = theme();
+    const std::string count = std::to_string(gameFile_->size()) + " games in ";
+    const std::string name =
+        gameFile_->path().empty() ? "the clipboard's text" : pathToUtf8(gameFile_->path().filename());
+    if (!sectionHeader((count + name + "###gameFile").c_str())) return;
+    ImGui::SetNextItemWidth(-1);
+    if (ImGui::InputTextWithHint("##searchGames", "Search: a name, a year, an event", gameFileSearch_,
+                                 sizeof gameFileSearch_)) {
+        gameFile_->search(gameFileSearch_);
+        scrollToGame_ = true;
+    }
+    focusRing();
+    const std::vector<int>& shown = gameFile_->shown();
+    const float line = ImGui::GetTextLineHeight();
+    const float rowH = std::round(line + px(type::SMALL + 13));
+    // About half the side bar at most, so the saved games stay in reach.
+    const float most = std::max(4 * rowH, std::round(ImGui::GetWindowHeight() * 0.45f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(ImGui::GetStyle().ItemSpacing.x, 0));
+    ImGui::BeginChild("##gameList", ImVec2(0, std::min(most, rowH * std::max<float>(1, shown.size()))));
+    if (shown.empty()) ImGui::TextColored(t.textMuted, "No game matches");
+    if (scrollToGame_) {
+        const auto at = std::lower_bound(shown.begin(), shown.end(), s_.fileGame);
+        const bool there = at != shown.end() && *at == s_.fileGame;
+        const float y = there ? static_cast<float>(at - shown.begin()) * rowH : 0;
+        ImGui::SetScrollY(y - (ImGui::GetWindowHeight() - rowH) / 2);
+        scrollToGame_ = false;
+    }
+    int pressed = -1;
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(shown.size()), rowH);
+    while (clipper.Step()) {
+        for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+            const int game = shown[static_cast<std::size_t>(row)];
+            ImGui::PushID(game);
+            const ImVec2 p = ImGui::GetCursorScreenPos();
+            const float w = ImGui::GetContentRegionAvail().x - 2 * px(8);
+            if (ImGui::Selectable("##game", game == s_.fileGame, 0, ImVec2(0, rowH))) pressed = game;
+            const std::string& title = gameFile_->title(game);
+            const std::string& details = gameFile_->details(game);
+            const std::string fittedTitle = fitText(title, w);
+            ImDrawList* d = ImGui::GetWindowDrawList();
+            d->AddText(ImVec2(p.x + px(8), p.y + px(4)), toU32(t.text), fittedTitle.c_str());
+            ImGui::PushFont(nullptr, type::SMALL);
+            const std::string fittedDetails = fitText(details, w);
+            d->AddText(ImVec2(p.x + px(8), p.y + px(6) + line), toU32(t.textMuted), fittedDetails.c_str());
+            ImGui::PopFont();
+            if ((fittedTitle != title || fittedDetails != details) &&
+                ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+                tip(title + "\n" + details);
+            }
+            ImGui::PopID();
+        }
+    }
+    ImGui::EndChild();
+    ImGui::PopStyleVar();
+    ImGui::Spacing();
+    if (pressed >= 0) openFromFile(pressed);
 }
 
 void App::drawPlayView() {
@@ -2096,6 +2157,14 @@ void App::buildCommands() {
     add("Board: Flip", "F", [this] { s_.flipped = !s_.flipped; });
     add("Board: Go to Start", "Home", [this] { setView(0, false); });
     add("Board: Go to Latest Move", "End", [this] { setView(plies(), false); });
+    add("Game: Next Game in the File", "", [this] {
+        if (s_.fileGame + 1 < (gameFile_ ? gameFile_->size() : 0)) openFromFile(s_.fileGame + 1);
+        scrollToGame_ = true;
+    });
+    add("Game: Previous Game in the File", "", [this] {
+        if (s_.fileGame > 0) openFromFile(s_.fileGame - 1);
+        scrollToGame_ = true;
+    });
     add("File: Open...", keys(true, false, "O"), [this] { openFileDialog(); });
     add("File: Save", keys(true, false, "S"), [this] { saveToGamesFolder(); });
     add("File: Save As...", keys(true, true, "S"), [this] { saveFileDialog(); });

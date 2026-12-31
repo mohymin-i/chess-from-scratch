@@ -7,8 +7,8 @@ _The planned pull requests for this project, in the order they should land. Writ
   kindergarten bitboards (8 KB of compile-time tables, no magic numbers to search for), which give the speed it was
   after. #20 is done in part: pinned pieces are found once per position, so most moves skip the legality test, but
   generation is still pseudo-legal plus that test. Milestone 2 is an SDL3 + Dear ImGui app (`gui/`) with click and drag
-  moves, promotion, a game-over card, move list, clocks, animation, synthesized sound, PGN/FEN open, save and paste, and
-  autosave.
+  moves, promotion, a game-over card, move list, clocks, animation, synthesized sound, PGN/FEN open, save and paste, a
+  searchable list for files with many games, and autosave.
 - **Milestone 3:** #28-#32: image, sprite-sheet and chess-font sets, four bundled sets and a picker in Settings (see
   [PIECE_SETS.md](PIECE_SETS.md)).
 - **Milestone 4:** #35 (GitHub and VS Code themes with a choice of board colors), #39 (persistent settings) and #40

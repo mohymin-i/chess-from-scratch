@@ -111,6 +111,21 @@ struct PgnFile {
 };
 PgnFile readPgn(std::string_view text);
 
+// Where a game is in a file, and its tags. Its moves haven't been looked at.
+struct PgnListing {
+    PgnTags tags;
+    std::string result; // as in PgnGame
+    std::size_t begin = 0; // the game is text[begin, end)
+    std::size_t end = 0;
+    int line = 1;   // the one `begin` is on
+    int number = 1; // which game in the file it is
+};
+// Finds the games in a file without reading their moves, which is about twenty times faster: for a list to pick from
+// when there may be thousands. A game that turns out to be damaged is in the list too.
+std::vector<PgnListing> listPgn(std::string_view text);
+// Reads one of the games listPgn found in `text`. Throws PgnError like parsePgn, naming the game and line in the file.
+PgnGame readPgnGame(std::string_view text, const PgnListing& listing);
+
 // The PGN result token for a game's current status.
 std::string resultToken(const GameStatus& status);
 

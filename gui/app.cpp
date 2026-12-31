@@ -343,6 +343,7 @@ void App::newGame(int opponent, int color, std::optional<TimeControl> timeContro
     s_.review.reset();
     s_.hints = {};
     s_.tutor = {};
+    s_.fileGame = -1;
     s_.openFile.clear();
     s_.savedText = fileText();
     s_.gameOverDismissed = false;
@@ -418,6 +419,7 @@ void App::loadGame(const AnyGame& game, const PgnTags& tags, const std::string& 
     s_.clockStarted = plies() > 0;
     s_.turnStart = Clock::now();
     s_.review.reset();
+    s_.fileGame = -1;
     s_.openFile.clear(); // openPath() sets it again: anything else, such as a paste, must not be saved over that file
     s_.tutor = {};
     for (int i = 0; i < 2; ++i) {
@@ -856,21 +858,61 @@ bool App::writeGame(const std::filesystem::path& path, std::string* error) const
     return writeFileAtomically(path, fileText(), error);
 }
 
-int App::openPgn(const std::string& text, const std::string& source) {
+int App::openPgn(const std::string& text, const std::filesystem::path& path) {
+    const std::string source = pathToUtf8(path.filename());
     if (tamerlane::isTamerlanePgn(text)) {
         const tamerlane::SavedGame saved = tamerlane::parsePgn(text);
         loadGame(AnyGame(saved.game), saved.tags, source);
+        if (!path.empty()) cameFrom(path);
+        gameFile_.reset();
         return 1;
     }
-    const PgnFile file = readPgn(text);
-    if (file.games.empty() && !file.problems.empty()) throw PgnError(file.problems.front());
-    if (!file.games.empty()) loadGame(AnyGame(file.games[0].game), file.games[0].tags, source);
-    if (!file.problems.empty()) {
-        const std::size_t n = file.problems.size();
-        const std::string games = n == 1 ? "a game" : std::to_string(n) + " games";
-        notify("Left out " + games + " that can't be read. " + file.problems.front(), theme().warning);
+    GameFile file(path, text);
+    if (file.size() == 0) return 0;
+    std::string problem;
+    std::optional<PgnGame> game;
+    int first = 0;
+    for (; first < file.size() && !game; ++first) {
+        try {
+            game = file.read(first);
+        } catch (const PgnError& e) {
+            if (problem.empty()) problem = e.what();
+        }
     }
-    return static_cast<int>(file.games.size());
+    if (!game) throw PgnError(problem);
+    loadGame(AnyGame(game->game), game->tags, file.size() > 1 ? "" : source);
+    if (!path.empty()) cameFrom(path);
+    if (file.size() == 1) {
+        gameFile_.reset();
+        return 1;
+    }
+    s_.fileGame = first - 1;
+    gameFile_ = std::move(file);
+    gameFileSearch_[0] = 0;
+    scrollToGame_ = true;
+    view_ = View::Explorer;
+    settings_.showSideBar = true;
+    if (!problem.empty()) notify("Skipped a game that can't be read. " + problem, theme().warning);
+    return gameFile_->size();
+}
+
+void App::openFromFile(int game) {
+    if (askToLeaveOnline([=, this] { openFromFile(game); })) return;
+    if (!gameFile_ || game < 0 || game >= gameFile_->size()) return;
+    try {
+        const PgnGame read = gameFile_->read(game);
+        loadGame(AnyGame(read.game), read.tags, "");
+        if (!gameFile_->path().empty()) cameFrom(gameFile_->path());
+        s_.fileGame = game;
+    } catch (const PgnError& e) {
+        notify(std::string("Couldn't read the game: ") + e.what(), theme().danger);
+    }
+}
+
+void App::cameFrom(const std::filesystem::path& path) {
+    s_.openFile = path;
+    s_.savedText = fileText();
+    autosave(); // which says where the game is saved
 }
 
 AnyGame App::positionFromText(const std::string& text) {
@@ -1024,17 +1066,11 @@ void App::openPath(const std::filesystem::path& path) {
         }
         return;
     }
+    if (askToLeaveOnline([=, this] { openPath(path); })) return;
     try {
-        const int games = openPgn(*text, pathToUtf8(path.filename()));
-        if (games == 0) {
-            notify(pathToUtf8(path.filename()) + " has no games in it", theme().warning);
-            return;
-        }
-        if (openLeave_) return; // the player is asked about their online game first
-        s_.openFile = path;
-        s_.savedText = fileText();
-        autosave(); // which says where the game is saved
-        if (games > 1) notify("The file has " + std::to_string(games) + " games; showing the first", theme().info);
+        const int games = openPgn(*text, path);
+        if (games == 0) notify(pathToUtf8(path.filename()) + " has no games in it", theme().warning);
+        if (games > 1) notify("Opened " + std::to_string(games) + " games. Pick one in the list.", theme().info);
     } catch (const PgnError& e) {
         notify(std::string("Couldn't read the game: ") + e.what(), theme().danger);
     }
@@ -1170,12 +1206,15 @@ void App::pasteFromClipboard() {
         // Not a FEN; try PGN.
     }
     try {
-        const std::vector<PgnGame> games =
-            tamerlane::isTamerlanePgn(text) ? std::vector<PgnGame>() : readPgn(text).games;
-        if (games.empty() ? tamerlane::isTamerlanePgn(text)
-                          : !games[0].game.moves().empty() || !games[0].tags.empty()) {
-            openPgn(text, "");
-            if (!openLeave_) notify("Opened the game from the clipboard", theme().info);
+        // Almost any text can pass for a game without moves, so there has to be a move or a tag.
+        const std::vector<PgnListing> games = listPgn(text);
+        if (tamerlane::isTamerlanePgn(text) ||
+            (!games.empty() && (!games[0].tags.empty() || !readPgnGame(text, games[0]).game.moves().empty()))) {
+            if (askToLeaveOnline([this] { pasteFromClipboard(); })) return;
+            const int opened = openPgn(text, {});
+            notify(opened > 1 ? "Opened " + std::to_string(opened) + " games from the clipboard"
+                              : "Opened the game from the clipboard",
+                   theme().info);
             return;
         }
     } catch (const PgnError&) {
