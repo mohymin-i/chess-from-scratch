@@ -97,7 +97,7 @@ void reportStartupFailure(const char* what) {
 } // namespace
 
 int main(int argc, char** argv) {
-    SDL_SetAppMetadata("Chess from Scratch", "1.0", "io.github.mohymin-i.chess-from-scratch");
+    SDL_SetAppMetadata("Chess from Scratch", CHESS_VERSION, "io.github.mohymin-i.chess-from-scratch");
     if (!SDL_Init(SDL_INIT_VIDEO)) {
         reportStartupFailure("Couldn't start SDL");
         return 1;

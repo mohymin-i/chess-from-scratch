@@ -382,3 +382,41 @@ TEST(pgn_additional_parsing_and_tag_helpers) {
     CHECK_EQ(two[1].tag("Event"), std::string("Two"));
     CHECK_EQ(static_cast<int>(two[1].game.moves().size()), 1);
 }
+
+TEST(pgn_one_bad_game_does_not_cost_the_rest) {
+    const std::string good1 = "[Event \"One\"]\n[Result \"1-0\"]\n\n1. e4 e5 2. Nf3 1-0\n\n";
+    const std::string good2 = "[Event \"Two\"]\n[Result \"*\"]\n\n1. d4 { [%clk 0:05:00] } d5 *\n";
+    const std::vector<std::string> bad = {
+        "[Event \"Bad\"]\n\n1. e4 e4 2. Nf3\nNc6 *\n\n",                      // an illegal move
+        "[Event \"Bad\"]\n[FEN \"not a position\"]\n\n1. e4 *\n\n",           // a bad position
+        "[Event \"Bad]\n[White \"A\"]\n\n1. e4 e5\n2. Nf3 *\n\n",             // a broken tag, with more after it
+        "[Event \"Bad\"]\n\n1. e4 { never closed e5 2. Nf3 *\n\n",            // runs into the next game's comment
+        "[Event \"Bad\"]\n\n1. e4 e5 (1... c5 2. Nf3 *\n\n",                  // a variation that's never closed
+        "[Event \"Bad\"]\n\n1. e4 }\n{ [%clk 0:01:00]\n[%emt 0:00:01] } *\n\n", // commands aren't tags
+    };
+    for (const std::string& game : bad) {
+        const PgnFile file = readPgn(good1 + game + good2);
+        CHECK_EQ(file.games.size(), std::size_t(2));
+        CHECK_EQ(file.problems.size(), std::size_t(1));
+        CHECK(file.problems[0].starts_with("PGN game 2, line "));
+        CHECK_EQ(file.games[0].tag("Event"), std::string("One"));
+        CHECK_EQ(file.games[1].tag("Event"), std::string("Two"));
+        CHECK_EQ(file.games[1].game.moves().size(), std::size_t(2));
+        // parsePgn gives up on the file, except that it takes the comment to end in the next game and joins the two.
+        if (game.find("never closed") == std::string::npos) CHECK_THROWS(parsePgn(good1 + game + good2), PgnError);
+        else CHECK_EQ(parsePgn(good1 + game + good2).size(), std::size_t(2));
+        // At the end of the file, and on its own.
+        CHECK_EQ(readPgn(good1 + game).games.size(), std::size_t(1));
+        CHECK(readPgn(game).games.empty());
+        CHECK_EQ(readPgn(game).problems.size(), std::size_t(1));
+    }
+    // Games without tags.
+    const PgnFile bare = readPgn("1. e4 e4 *\n\n1. d4 d5 *\n");
+    CHECK_EQ(bare.games.size(), std::size_t(1));
+    CHECK_EQ(toUci(bare.games[0].game.moves()[0]), std::string("d2d4"));
+    // Nothing wrong: the same as parsePgn.
+    const PgnFile fine = readPgn(good1 + good2);
+    CHECK(fine.problems.empty());
+    CHECK_EQ(fine.games.size(), std::size_t(2));
+    CHECK(readPgn("").games.empty() && readPgn("").problems.empty());
+}

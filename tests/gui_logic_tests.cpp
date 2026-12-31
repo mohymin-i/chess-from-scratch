@@ -1,6 +1,7 @@
 // The graphical app's window-free logic: board geometry, turning clicks and drags into moves, and the timing of the
 // widgets that move.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdlib>
 
@@ -743,4 +744,28 @@ TEST(gui_wording_explains_clocks) {
     CHECK_EQ(clockDescription(180'000, 2'000), std::string("3 minutes each, plus 2 seconds a move"));
     CHECK_EQ(clockDescription(90'000, 1'000), std::string("1 minute 30 seconds each, plus 1 second a move"));
     CHECK_EQ(clockDescription(30'000, 0), std::string("30 seconds each"));
+}
+
+TEST(gui_captured_pieces_are_counted_from_the_game) {
+    const auto after = [](Board board, const std::vector<std::string>& moves, Color color) {
+        std::vector<Board> positions = {board};
+        for (const std::string& text : moves) {
+            const std::optional<Move> move = moveFromUci(board, text);
+            CHECK(move.has_value());
+            board.makeMove(*move);
+            positions.push_back(board);
+        }
+        return capturedPieces(positions, color);
+    };
+    using Counts = std::array<int, 5>;
+    const std::vector<std::string> trade = {"e2e4", "d7d5", "e4d5", "d8d5", "b1c3", "a7a6", "c3d5"};
+    CHECK(after(Board(), trade, Color::Black) == (Counts{1, 0, 0, 0, 1}));
+    CHECK(after(Board(), trade, Color::White) == (Counts{1, 0, 0, 0, 0}));
+    // Taken in passing.
+    CHECK(after(Board(), {"e2e4", "a7a6", "e4e5", "d7d5", "e5d6"}, Color::Black) == (Counts{1, 0, 0, 0, 0}));
+    // An endgame starts with nothing captured, and a pawn that promotes with a capture isn't lost.
+    const Board endgame = Board::fromFen("1n2k3/P7/8/8/8/8/8/4K3 w - - 0 1");
+    CHECK(after(endgame, {}, Color::Black) == Counts{});
+    CHECK(after(endgame, {"a7b8q"}, Color::Black) == (Counts{0, 1, 0, 0, 0}));
+    CHECK(after(endgame, {"a7b8q"}, Color::White) == Counts{});
 }

@@ -3,7 +3,9 @@
 #ifndef CHESS_FROM_SCRATCH_BOARD_VIEW_H
 #define CHESS_FROM_SCRATCH_BOARD_VIEW_H
 
+#include <array>
 #include <optional>
+#include <span>
 
 #include "board.h"
 #include "move.h"
@@ -115,6 +117,11 @@ struct ConfirmButtons {
 ConfirmButtons confirmButtons(const BoardGeometry& g, Square to);
 // The same on any board: `sq` is the size of a square, and (squareX, squareY) the corner of the destination.
 ConfirmButtons confirmButtons(float boardX, float boardY, float boardWidth, float sq, float squareX, float squareY);
+
+// How many pieces of each type, pawn to queen, `color` has lost to captures in a game that went through these
+// positions, one after each move. Counted move by move, so a game that starts with fewer pieces hasn't lost the missing
+// ones, and a promoted pawn isn't lost either.
+std::array<int, 5> capturedPieces(std::span<const Board> positions, Color color);
 
 // Material difference in pawns (1, 3, 3, 5, 9), positive when white is ahead: the "+2" next to a player's name.
 int materialBalance(const Board& board);

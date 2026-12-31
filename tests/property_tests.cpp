@@ -258,6 +258,30 @@ TEST(property_damaged_pgn_is_rejected_cleanly) {
     }
 }
 
+// One damaged game in a file never costs the games around it.
+TEST(property_damaged_game_leaves_the_others) {
+    std::mt19937_64 rng(12);
+    const std::string symbols = "{}()[];$%\"\\.-01NBRQKxe8=+#\n ";
+    for (int g = 0; g < 4 * SCALE; ++g) {
+        const Game first = randomGame(rng, 40);
+        const Game last = randomGame(rng, 40);
+        const std::string middle = toPgn(randomGame(rng, 40));
+        for (int k = 0; k < 25; ++k) {
+            std::string damaged = middle;
+            for (int e = 0; e < 1 + static_cast<int>(rng() % 4); ++e) {
+                const std::size_t at = rng() % damaged.size();
+                if (rng() % 2) damaged[at] = symbols[rng() % symbols.size()];
+                else damaged.insert(at, 1, symbols[rng() % symbols.size()]);
+            }
+            const PgnFile file = readPgn(joinPgn({toPgn(first), damaged, toPgn(last)}));
+            CHECK(file.games.size() >= 2);
+            CHECK(file.games.front().game.moves() == first.moves());
+            CHECK(file.games.back().game.moves() == last.moves());
+            for (const PgnGame& game : file.games) CHECK(game.game.board().isConsistent());
+        }
+    }
+}
+
 TEST(property_review_numbers_stay_in_range) {
     std::mt19937_64 rng(11);
     for (int g = 0; g < SCALE; ++g) {

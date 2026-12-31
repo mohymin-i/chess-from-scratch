@@ -275,7 +275,8 @@ private:
 
     // ---- Files and clipboard ----
     bool writeGame(const std::filesystem::path& path, std::string* error) const;
-    // Opens the first game in PGN text; throws PgnError. Returns how many games the text has.
+    // Opens the first game in PGN text that can be read. Throws PgnError if there are games but none can. Returns how
+    // many can.
     int openPgn(const std::string& text, const std::string& source);
     // A position as FEN text, of whichever game it belongs to. Throws, saying what's wrong with it.
     static AnyGame positionFromText(const std::string& text);

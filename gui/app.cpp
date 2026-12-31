@@ -789,9 +789,15 @@ int App::openPgn(const std::string& text, const std::string& source) {
         loadGame(AnyGame(saved.game), saved.tags, source);
         return 1;
     }
-    const std::vector<PgnGame> games = parsePgn(text);
-    if (!games.empty()) loadGame(AnyGame(games[0].game), games[0].tags, source);
-    return static_cast<int>(games.size());
+    const PgnFile file = readPgn(text);
+    if (file.games.empty() && !file.problems.empty()) throw PgnError(file.problems.front());
+    if (!file.games.empty()) loadGame(AnyGame(file.games[0].game), file.games[0].tags, source);
+    if (!file.problems.empty()) {
+        const std::size_t n = file.problems.size();
+        const std::string games = n == 1 ? "a game" : std::to_string(n) + " games";
+        notify("Left out " + games + " that can't be read. " + file.problems.front(), theme().warning);
+    }
+    return static_cast<int>(file.games.size());
 }
 
 AnyGame App::positionFromText(const std::string& text) {
@@ -1013,7 +1019,7 @@ void App::pasteFromClipboard() {
     }
     try {
         const std::vector<PgnGame> games =
-            tamerlane::isTamerlanePgn(text) ? std::vector<PgnGame>() : parsePgn(text);
+            tamerlane::isTamerlanePgn(text) ? std::vector<PgnGame>() : readPgn(text).games;
         if (games.empty() ? tamerlane::isTamerlanePgn(text)
                           : !games[0].game.moves().empty() || !games[0].tags.empty()) {
             openPgn(text, "");

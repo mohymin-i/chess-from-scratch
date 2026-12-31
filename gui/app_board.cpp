@@ -1,9 +1,11 @@
 // The board area of the editor: player strips with clocks, the board itself, the evaluation bar, the promotion
 // picker and the game-over card.
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <span>
 
 #include "app.h"
 #include "contrast.h"
@@ -609,13 +611,14 @@ void App::drawPlayerStrip(ImDrawList* draw, ImVec2 pos, float width, float heigh
         const ImVec2 at(x - icon * 0.15f, cy + px(1));
         if (!drawTamerlaneCaptures(draw, at, icon, pos.x + width - x - px(130), color, icons)) drawLabel();
     } else {
-        constexpr int START[5] = {8, 2, 2, 2, 1};
         const Color them = opposite(color);
+        const std::array<int, 5> captured =
+            capturedPieces(std::span(positions_).first(static_cast<std::size_t>(viewPly_) + 1), them);
         float cx = x - icon * 0.15f;
         const float iy = cy + px(1);
         for (int type = 0; type < 5; ++type) {
             const auto pt = static_cast<PieceType>(type);
-            const int missing = std::max(0, START[type] - popCount(board.pieces(them, pt)));
+            const int missing = captured[static_cast<std::size_t>(type)];
             for (int i = 0; i < missing; ++i) {
                 drawPiece(draw, {pt, them}, ImVec2(cx, iy), icon, icons, 0.9f);
                 cx += icon * 0.55f;

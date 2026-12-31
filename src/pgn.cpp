@@ -138,14 +138,33 @@ class Parser {
 public:
     explicit Parser(std::string_view text) : text_(text) {}
 
-    std::vector<PgnGame> run() {
+    // With somewhere to put `problems`, a game that can't be read is left out and noted there. Without, it throws.
+    std::vector<PgnGame> run(std::vector<std::string>* problems = nullptr) {
+        problems_ = problems;
         if (text_.starts_with("\xEF\xBB\xBF")) pos_ = 3; // a UTF-8 byte order mark, as some Windows tools write
         while (true) {
-            skipSpace();
-            if (pos_ >= text_.size()) break;
+            try {
+                if (!readItem()) return std::move(games_);
+            } catch (const PgnError& e) {
+                if (!problems_) throw;
+                problems_->push_back(e.what());
+                skipToNextGame();
+            }
+        }
+    }
+
+private:
+    // Reads one tag, comment, move and so on. False at the end of the text.
+    bool readItem() {
+        skipSpace();
+        itemStart_ = pos_;
+        itemLine_ = line_;
+        inTag_ = false;
+        if (pos_ < text_.size()) {
             const char c = text_[pos_];
             if (c == '[') {
                 if (hasMoves_) finishGame(""); // a tag after moves starts the next game
+                inTag_ = true;
                 readTag();
             } else if (c == '{') {
                 const std::string_view body = readComment();
@@ -170,16 +189,57 @@ public:
             } else {
                 readToken();
             }
+            return true;
         }
         if (hasMoves_ || !current_.tags.empty()) finishGame("");
         else if (current_.extras && !games_.empty()) games_.back().extras = true; // a comment after the last result
-        return std::move(games_);
+        return false;
     }
 
-private:
     [[noreturn]] void fail(const std::string& why) const {
-        throw PgnError("PGN game " + std::to_string(games_.size() + 1) + ", line " + std::to_string(line_) + ": " +
-                       why);
+        const std::size_t before = games_.size() + (problems_ ? problems_->size() : 0);
+        throw PgnError("PGN game " + std::to_string(before + 1) + ", line " + std::to_string(line_) + ": " + why);
+    }
+
+    // Leaves the current game, which couldn't be read, for the line where the next one seems to start: a tag, or the
+    // first move after an empty line.
+    void skipToNextGame() {
+        current_ = PgnGame{};
+        started_ = false;
+        hasMoves_ = false;
+        pos_ = itemStart_; // a comment that's never closed has run to the end of the text
+        line_ = itemLine_;
+        nextLine();
+        if (inTag_) {
+            // The rest of this game's tags, and then its moves, which mean little without them.
+            while (atTag()) nextLine();
+            skipSpace();
+            if (atTag()) return;
+            nextLine();
+        }
+        bool afterEmptyLine = false;
+        while (pos_ < text_.size() && !atTag() && !(afterEmptyLine && text_.substr(pos_).starts_with("1."))) {
+            const std::size_t start = pos_;
+            nextLine();
+            afterEmptyLine = isBlank(text_.substr(start, pos_ - start));
+        }
+    }
+
+    void nextLine() {
+        skipLine();
+        if (pos_ < text_.size()) advance();
+    }
+
+    // Whether a tag starts here, rather than a command in a comment such as "[%clk 0:05:00]".
+    bool atTag() const {
+        return pos_ + 1 < text_.size() && text_[pos_] == '[' &&
+               std::isalpha(static_cast<unsigned char>(text_[pos_ + 1])) != 0;
+    }
+
+    // Whether a comment or variation ran on into the next game, because its end is missing. Only a guess, so it's only
+    // made when a wrong one costs a single game rather than the whole file.
+    bool ranIntoNextGame(std::string_view body) const {
+        return problems_ && body.find("\n[Event ") != std::string_view::npos;
     }
 
     void advance() {
@@ -202,7 +262,7 @@ private:
         const int startLine = line_;
         const std::size_t start = ++pos_;
         while (pos_ < text_.size() && text_[pos_] != '}') advance();
-        if (pos_ >= text_.size()) {
+        if (pos_ >= text_.size() || ranIntoNextGame(text_.substr(start, pos_ - start))) {
             line_ = startLine;
             fail("comment '{' is never closed");
         }
@@ -222,6 +282,7 @@ private:
 
     void skipVariation() {
         const int startLine = line_;
+        const std::size_t start = pos_;
         int depth = 0;
         while (pos_ < text_.size()) {
             const char c = text_[pos_];
@@ -235,6 +296,7 @@ private:
             }
             if (c == '(') ++depth;
             if (c == ')' && --depth == 0) {
+                if (ranIntoNextGame(text_.substr(start, pos_ - start))) break;
                 ++pos_;
                 return;
             }
@@ -358,6 +420,10 @@ private:
     PgnGame current_;
     bool started_ = false;
     bool hasMoves_ = false;
+    std::vector<std::string>* problems_ = nullptr;
+    std::size_t itemStart_ = 0; // where the item being read starts
+    int itemLine_ = 1;
+    bool inTag_ = false; // whether it's a tag
 };
 
 // SAN for a line of moves starting at `board`, with move numbers: "12... Nf6 13. Bxc6 dxc6". Stops at the first
@@ -470,6 +536,12 @@ std::optional<int> parseClock(std::string_view text) {
 }
 
 std::vector<PgnGame> parsePgn(std::string_view text) { return Parser(text).run(); }
+
+PgnFile readPgn(std::string_view text) {
+    PgnFile file;
+    file.games = Parser(text).run(&file.problems);
+    return file;
+}
 
 const std::string* findTag(const PgnTags& tags, std::string_view name) {
     for (const auto& [n, v] : tags)

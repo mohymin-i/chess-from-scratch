@@ -249,6 +249,18 @@ ConfirmButtons::Hit ConfirmButtons::hit(float px, float py) const {
     return Hit::None;
 }
 
+std::array<int, 5> capturedPieces(std::span<const Board> positions, Color color) {
+    std::array<int, 5> captured{};
+    for (std::size_t i = 1; i < positions.size(); ++i) {
+        if (positions[i - 1].sideToMove() == color) continue; // own moves only change these counts by promoting
+        for (std::size_t t = 0; t < captured.size(); ++t) {
+            const auto type = static_cast<PieceType>(t);
+            captured[t] += popCount(positions[i - 1].pieces(color, type)) - popCount(positions[i].pieces(color, type));
+        }
+    }
+    return captured;
+}
+
 int materialBalance(const Board& board) {
     constexpr int VALUE[5] = {1, 3, 3, 5, 9};
     int total = 0;
