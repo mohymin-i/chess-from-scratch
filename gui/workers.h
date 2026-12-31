@@ -110,7 +110,7 @@ private:
     std::atomic<bool> finished_{false};
     mutable std::mutex mutex_;
     std::optional<Info> info_;
-    Searcher searcher_{64};
+    Searcher searcher_{64, search::defaultThreads()};
 };
 
 // A whole-game review (analysis.h).

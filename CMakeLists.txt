@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON) # lets VS Code IntelliSense see the real compiler flags
 
 option(CHESS_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+option(CHESS_SANITIZE_THREADS "Build with ThreadSanitizer, which finds data races" OFF)
 # For a self-contained app (the release packages): download SDL3 and SDL3_image and link them in statically.
 option(CHESS_BUNDLE_SDL "Build SDL3 and SDL3_image from source and link them into the app" OFF)
 
@@ -16,13 +17,16 @@ if (CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
     if (CHESS_SANITIZE)
         add_compile_options(-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer)
         add_link_options(-fsanitize=address,undefined)
+    elseif (CHESS_SANITIZE_THREADS)
+        add_compile_options(-fsanitize=thread -fno-omit-frame-pointer)
+        add_link_options(-fsanitize=thread)
     endif()
 elseif (MSVC)
     # /utf-8: the sources are UTF-8, which Visual Studio otherwise only assumes for files with a byte order mark.
     add_compile_options(/W3 /utf-8)
     add_compile_definitions(_CRT_SECURE_NO_WARNINGS) # getenv and other standard functions it calls deprecated
-    if (CHESS_SANITIZE)
-        message(FATAL_ERROR "CHESS_SANITIZE needs GCC or Clang")
+    if (CHESS_SANITIZE OR CHESS_SANITIZE_THREADS)
+        message(FATAL_ERROR "CHESS_SANITIZE and CHESS_SANITIZE_THREADS need GCC or Clang")
     endif()
     # A self-contained app has the C++ runtime linked in too, so it doesn't need Microsoft's redistributable.
     if (CHESS_BUNDLE_SDL)
@@ -71,6 +75,7 @@ add_executable(chess_tests
         tests/movegen_tests.cpp
         tests/game_tests.cpp
         tests/engine_tests.cpp
+        tests/threads_tests.cpp
         tests/notation_tests.cpp
         tests/analysis_tests.cpp
         tests/savegame_tests.cpp

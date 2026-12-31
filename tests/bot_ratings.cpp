@@ -9,8 +9,9 @@
 //        default) pairs each player with the next two in that list, which measures a ladder well without spending
 //        hours on foregone results like Zenith against Pebble; all is a round robin; or name the pairings
 //        ("Pebble:D2,Juniper:D3"). Each finished game is appended to FILE as one line and games already in FILE are
-//        skipped, so a long run can be stopped and picked up again. --threads games run at once (default: half the
-//        hardware threads, since a bot that thinks for a fixed time gets weaker on a busy machine).
+//        skipped, so a long run can be stopped and picked up again. --threads games run at once (default: as many as
+//        keep half the hardware threads busy, since a bot that thinks for a fixed time gets weaker on a busy machine;
+//        Zenith uses half of them by itself, so its games are played one at a time).
 //        Besides the six bots there are reference players: the full engine with no randomness and the default
 //        evaluation, searching D1 to D8 plies, or N150k, N600k and N2400k positions a move. --add NAME makes another
 //        one (give it a limit, as in "--add N40k --set N40k.maxNodes=40000"), and --add NAME=BASE copies a player.
@@ -176,6 +177,7 @@ bool applySetting(const std::string& text) {
         {"openingVarietyPlies", &p->openingVarietyPlies},
         {"openingVarietyMargin", &p->openingVarietyMargin},
         {"hashMegabytes", &p->hashMegabytes},
+        {"threads", &p->threads},
         {"search.contempt", &p->search.contempt},
         {"search.weights.material", &w.material},
         {"search.weights.pieceSquare", &w.pieceSquare},
@@ -382,15 +384,20 @@ int playCommand(const std::string& path, const std::vector<std::string>& who, bo
     }
     std::set<std::string> playing;
     for (const auto& [a, b] : schedule) playing.insert({a, b});
+    if (threads <= 0) {
+        int each = 1; // threads one game keeps busy: the players take turns, so the larger of the two
+        for (const std::string& name : playing) each = std::max(each, player(name).validated().threads);
+        threads = std::max(1, static_cast<int>(std::thread::hardware_concurrency()) / 2 / each);
+    }
     for (const std::string& name : playing) {
         const BotSettings s = player(name).validated();
         const EvalWeights& w = s.search.weights;
         std::printf("%-10s depth %d, nodes %llu, %d ms, margin %d (temperature %d, %.0f%% lapses to %d), "
-                    "candidate depth %d, contempt %d, weights %d/%d/%d/%d/%d/%d\n",
+                    "candidate depth %d, contempt %d, weights %d/%d/%d/%d/%d/%d, %d thread%s\n",
                     name.c_str(), s.maxDepth, static_cast<unsigned long long>(s.maxNodes), s.moveTimeMs,
                     s.randomMargin, s.temperature, 100 * s.mistakeChance, s.mistakeMargin, s.candidateDepth,
                     s.search.contempt, w.material, w.pieceSquare, w.mobility, w.kingSafety, w.pawnStructure,
-                    w.passedPawns);
+                    w.passedPawns, s.threads, s.threads == 1 ? "" : "s");
     }
     std::vector<Job> jobs;
     for (const auto& [a, b] : schedule) {
@@ -550,7 +557,7 @@ int main(int argc, char* argv[]) {
     std::string playersText = "1-" + std::to_string(builtInBots().size());
     std::string pairsText = "near";
     int games = 2 * NUM_OPENINGS;
-    int threads = std::max(1, static_cast<int>(std::thread::hardware_concurrency()) / 2);
+    int threads = 0; // decided by who plays
     std::string pgnPath;
     std::string anchor;
     for (int i = 3; i + 1 < argc; i += 2) {

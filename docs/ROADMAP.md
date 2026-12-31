@@ -15,9 +15,9 @@ _The planned pull requests for this project, in the order they should land. Writ
   (color-blind-friendly themes tested under simulated protanopia and deuteranopia, a warning in Settings when a
   highlight is hard to see, the UI scale), plus a Reduce motion setting that wasn't in the plan.
 - **Milestone 5:** #41-#49: evaluation v1 and v2, search with move ordering, a transposition table, pruning and
-  reductions, background thinking, six bots (see [BOTS.md](BOTS.md)), and the testing harness (`chess_bench` for
-  speed and a bench signature, `chess_ratings` for matches with error margins), and #51 (evaluation bar, best line and
-  hints).
+  reductions, several threads for Zenith and the analysis (not in the original plan), background thinking, six bots
+  (see [BOTS.md](BOTS.md)), and the testing harness (`chess_bench` for speed and a bench signature, `chess_ratings` for
+  matches with error margins), and #51 (evaluation bar, best line and hints).
 - **Tooling:** CI on macOS, Linux and Windows (#5); property tests that feed damaged FEN and PGN to the parsers (#52 without
   libFuzzer); benchmarks with performance floors (#53 without a coverage report); packaging and releases (#54: a
   universal macOS disk image, a Windows `.zip` and a Linux `.tar.gz` with SDL linked in, drafted as a GitHub release

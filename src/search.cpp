@@ -4,6 +4,8 @@
 #include <array>
 #include <cmath>
 #include <optional>
+#include <system_error>
+#include <thread>
 
 #include "game.h"
 
@@ -13,8 +15,6 @@ using search::INF;
 using search::MATE;
 using search::MATE_BOUND;
 using search::MAX_PLY;
-
-enum Bound : std::uint8_t { BOUND_NONE = 0, BOUND_UPPER = 1, BOUND_LOWER = 2, BOUND_EXACT = 3 };
 
 // Piece values for exchange evaluation and move ordering. The king's is large so it's always "most valuable".
 constexpr int SEE_VALUE[6] = {100, 320, 330, 500, 950, 20000};
@@ -139,39 +139,97 @@ bool search::staticExchangeAtLeast(const Board& board, Move move, int threshold)
     return result;
 }
 
-Searcher::Searcher(int hashMegabytes) { setHashSize(hashMegabytes); }
+int search::defaultThreads() {
+    return std::clamp(static_cast<int>(std::thread::hardware_concurrency() / 2), 1, 8);
+}
+
+// ---------- Threads ----------
+
+class Searcher::RunningHelpers {
+public:
+    RunningHelpers(Searcher& main, const Board& board, const std::vector<std::uint64_t>& history,
+                   const SearchSettings& settings)
+        : main_(main) {
+        main_.stopHelpers_ = false;
+        threads_.reserve(main_.helpers_.size());
+        try {
+            for (std::size_t i = 0; i < main_.helpers_.size(); ++i) {
+                threads_.emplace_back(&Searcher::help, main_.helpers_[i].get(), static_cast<int>(i) + 1,
+                                      std::cref(board), std::cref(history), std::cref(settings));
+            }
+        } catch (const std::system_error&) {
+            // The system has no more threads to give. The search is slower without them and just as right.
+        }
+    }
+    ~RunningHelpers() { finish(); }
+    RunningHelpers(const RunningHelpers&) = delete;
+    RunningHelpers& operator=(const RunningHelpers&) = delete;
+
+    void finish() {
+        main_.stopHelpers_ = true;
+        for (std::thread& t : threads_) t.join();
+        threads_.clear();
+    }
+
+private:
+    Searcher& main_;
+    std::vector<std::thread> threads_;
+};
+
+void Searcher::help(int number, const Board& board, const std::vector<std::uint64_t>& history,
+                    const SearchSettings& settings) {
+    begin(board, history, SearchLimits{}, settings);
+    canStop_ = true;
+    // Every other thread works a depth ahead. How they're spread hardly matters, though: starting them all at depth 1,
+    // or all a depth ahead, measured the same. Small differences in timing are enough to send them down different
+    // paths.
+    int score = 0;
+    for (int depth = 1 + number % 2; depth <= MAX_PLY - 8 && !stopped_; ++depth) score = searchDepth(depth, score);
+    publishedNodes_.store(nodes_, std::memory_order_relaxed);
+}
+
+std::uint64_t Searcher::helperNodes() const {
+    std::uint64_t total = 0;
+    for (const auto& helper : helpers_) total += helper->publishedNodes_.load(std::memory_order_relaxed);
+    return total;
+}
+
+void Searcher::setThreads(int threads) {
+    helpers_.resize(static_cast<std::size_t>(std::clamp(threads, 1, search::MAX_THREADS)) - 1);
+    for (auto& helper : helpers_) {
+        if (!helper) helper.reset(new Searcher(table_));
+        helper->main_ = this;
+    }
+}
+
+// ---------- Setup ----------
+
+Searcher::Searcher(int hashMegabytes, int threads) : table_(std::make_shared<TranspositionTable>(hashMegabytes)) {
+    setThreads(threads);
+}
+
+Searcher::Searcher(std::shared_ptr<TranspositionTable> table) : table_(std::move(table)) {}
+
+Searcher::~Searcher() = default;
 
 void Searcher::setHashSize(int megabytes) {
-    const std::size_t bytes = static_cast<std::size_t>(std::max(1, megabytes)) * 1024 * 1024;
-    std::size_t entries = 1;
-    while (entries * 2 * sizeof(TTEntry) <= bytes) entries *= 2;
-    table_.assign(entries, TTEntry{});
-    tableMask_ = entries - 1;
+    table_ = std::make_shared<TranspositionTable>(megabytes);
+    for (auto& helper : helpers_) helper->table_ = table_;
 }
 
 void Searcher::clear() {
-    std::fill(table_.begin(), table_.end(), TTEntry{});
-    for (auto& k : killers_) k[0] = k[1] = Move();
-    for (auto& c : history_)
-        for (auto& f : c)
-            for (int& h : f) h = 0;
+    table_->clear();
+    const auto forget = [](Searcher& s) {
+        for (auto& k : s.killers_) k[0] = k[1] = Move();
+        for (auto& c : s.history_)
+            for (auto& f : c)
+                for (int& h : f) h = 0;
+    };
+    forget(*this);
+    for (auto& helper : helpers_) forget(*helper);
 }
 
-Searcher::TTEntry* Searcher::probe(std::uint64_t key) {
-    TTEntry& e = table_[key & tableMask_];
-    return e.bound != BOUND_NONE && e.key == key ? &e : nullptr;
-}
-
-void Searcher::store(std::uint64_t key, int depth, int score, int bound, Move move, int ply) {
-    TTEntry& e = table_[key & tableMask_];
-    // Keep deeper results for the same position; always replace a different position.
-    if (e.key == key && e.bound != BOUND_NONE && depth < e.depth - 2 && bound != BOUND_EXACT) return;
-    if (e.key != key || !move.isNull()) e.move = move.raw();
-    e.key = key;
-    e.score = static_cast<std::int16_t>(scoreToTable(score, ply));
-    e.depth = static_cast<std::uint8_t>(std::clamp(depth, 0, 255));
-    e.bound = static_cast<std::uint8_t>(bound);
-}
+// ---------- The search ----------
 
 int Searcher::drawScore() const {
     // From the side to move's view: a draw is bad for the side that started the search (when contempt > 0).
@@ -195,8 +253,12 @@ bool Searcher::shouldStop() {
     // a board full of queens its captures alone can take over ten seconds, so past this many nodes the limits count too.
     constexpr std::uint64_t FIRST_ITERATION_NODES = 100'000;
     if (!canStop_ && nodes_ < FIRST_ITERATION_NODES) return false;
-    if (limits_.maxNodes && nodes_ >= limits_.maxNodes) stopped_ = true;
+    if (limits_.maxNodes && nodes_ + helperNodes() >= limits_.maxNodes) stopped_ = true;
     if ((nodes_ & 1023) == 0) {
+        if (main_) {
+            publishedNodes_.store(nodes_, std::memory_order_relaxed);
+            if (main_->stopHelpers_.load(std::memory_order_relaxed)) stopped_ = true;
+        }
         if (limits_.stop && limits_.stop->load(std::memory_order_relaxed)) stopped_ = true;
         if (limits_.moveTimeMs > 0 && elapsedMs() >= limits_.moveTimeMs) stopped_ = true;
     }
@@ -326,8 +388,8 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, bool pvNode, bool
 
     const std::uint64_t key = board_.hash();
     Move ttMove;
-    if (const TTEntry* e = probe(key)) {
-        ttMove = Move::fromRaw(e->move);
+    if (const std::optional<TranspositionTable::Entry> e = table_->probe(key)) {
+        ttMove = e->move;
         if (!pvNode && e->depth >= depth && ply > 0) {
             const int s = scoreFromTable(e->score, ply);
             if (e->bound == BOUND_EXACT || (e->bound == BOUND_LOWER && s >= beta) ||
@@ -374,7 +436,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, bool pvNode, bool
     int quietsTried = 0;
     int best = -INF;
     Move bestMove;
-    int bound = BOUND_UPPER;
+    Bound bound = BOUND_UPPER;
     Move quietsSearched[MoveList::CAPACITY];
     const LegalityShortcut shortcut(board_, checked);
 
@@ -465,7 +527,7 @@ int Searcher::negamax(int depth, int alpha, int beta, int ply, bool pvNode, bool
     }
 
     if (legal == 0) return checked ? -MATE + ply : drawScore();
-    store(key, depth, best, bound, bestMove, ply);
+    table_->store(key, {scoreToTable(best, ply), bestMove, depth, bound});
     return best;
 }
 
@@ -488,9 +550,29 @@ void Searcher::begin(const Board& board, const std::vector<std::uint64_t>& histo
             for (int& h : f) h /= 4;
 }
 
+int Searcher::searchDepth(int depth, int previous) {
+    // Aspiration window: expect a score near the last one and only widen if that guess was wrong.
+    int window = depth >= 5 ? 30 : INF;
+    int alpha = depth >= 5 ? std::max(-INF, previous - window) : -INF;
+    int beta = depth >= 5 ? std::min(INF, previous + window) : INF;
+    while (true) {
+        const int score = negamax(depth, alpha, beta, 0, true, false);
+        if (stopped_) return score;
+        if (score <= alpha) {
+            alpha = std::max(-INF, alpha - window);
+        } else if (score >= beta) {
+            beta = std::min(INF, beta + window);
+        } else {
+            return score;
+        }
+        window *= 2;
+    }
+}
+
 SearchResult Searcher::search(const Board& board, const std::vector<std::uint64_t>& history,
                               const SearchLimits& limits, const SearchSettings& settings) {
     begin(board, history, limits, settings);
+    for (auto& helper : helpers_) helper->publishedNodes_ = 0;
     SearchResult result;
 
     MoveList legal;
@@ -516,29 +598,15 @@ SearchResult Searcher::search(const Board& board, const std::vector<std::uint64_
         for (int j = 1; j < pvLength_[1]; ++j) result.pv.push_back(pv_[1][j]);
         result.nodes = nodes_;
         result.timeMs = elapsedMs();
+        if (limits.onDepth) limits.onDepth(result);
         return result;
     }
 
+    RunningHelpers helpers(*this, board, history, settings);
     int previous = 0;
     const int maxDepth = std::clamp(limits.maxDepth, 1, MAX_PLY - 8);
     for (int depth = 1; depth <= maxDepth; ++depth) {
-        // Aspiration window: expect a score near the last one and only widen if that guess was wrong.
-        int window = depth >= 5 ? 30 : INF;
-        int alpha = depth >= 5 ? std::max(-INF, previous - window) : -INF;
-        int beta = depth >= 5 ? std::min(INF, previous + window) : INF;
-        int score = 0;
-        while (true) {
-            score = negamax(depth, alpha, beta, 0, true, false);
-            if (stopped_) break;
-            if (score <= alpha) {
-                alpha = std::max(-INF, alpha - window);
-            } else if (score >= beta) {
-                beta = std::min(INF, beta + window);
-            } else {
-                break;
-            }
-            window *= 2;
-        }
+        const int score = searchDepth(depth, previous);
         canStop_ = true; // from here on there's a completed iteration to fall back on
         if (stopped_) break;
 
@@ -547,16 +615,22 @@ SearchResult Searcher::search(const Board& board, const std::vector<std::uint64_
         result.depth = depth;
         result.pv.assign(pv_[0], pv_[0] + pvLength_[0]);
         if (!result.pv.empty()) result.bestMove = result.pv[0];
+        if (limits.onDepth) {
+            result.nodes = nodes_ + helperNodes();
+            result.timeMs = elapsedMs();
+            limits.onDepth(result);
+        }
 
         // A found mate won't get any shorter by searching deeper than its length.
         if (search::isMateScore(score) && depth > 2 * std::abs(search::mateInMoves(score)) + 2) break;
         // The next iteration usually takes several times longer than this one, so don't start it if it likely
         // can't finish.
         if (limits.moveTimeMs > 0 && elapsedMs() * 2 > limits.moveTimeMs) break;
-        if (limits.maxNodes && nodes_ >= limits.maxNodes) break;
+        if (limits.maxNodes && nodes_ + helperNodes() >= limits.maxNodes) break;
     }
 
-    result.nodes = nodes_;
+    helpers.finish();
+    result.nodes = nodes_ + helperNodes();
     result.timeMs = elapsedMs();
     return result;
 }
