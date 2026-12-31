@@ -79,6 +79,8 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
 - Click or drag to move; right-drag draws arrows. Arrow keys step through the game. While a bot thinks you can
   pre-move: the move's squares are framed in red (orange in the color-blind themes) and it's played the moment the
   bot has moved, if it's legal then (right-click or Escape cancels it; it can be turned off in Settings).
+- Or play without the mouse: press `M` and type your moves, as `e4`, `Nf3`, `o-o` or `g1f3`, with Enter after each one.
+  The arrow keys still step through the game while the field is empty, and Escape leaves it.
 - To guard against slips of the mouse, turn on Confirm moves in Settings: a move then waits on the board until you
   click its tick (or press Enter), and Escape or a click elsewhere takes it back.
 - Stuck? Press `H` for a hint: first which piece to move, then, if you ask again, where to. Each player gets three a

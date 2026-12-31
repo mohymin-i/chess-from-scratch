@@ -463,6 +463,7 @@ void App::afterGameChanged() {
     tamerlaneProposed_.reset();
     arrows_.clear();
     tamerlaneArrows_.clear();
+    moveProblem_.clear();
     stopHint();
     for (Hints& h : s_.hints) h.hide();
     if (s_.review && s_.reviewKey != gameKey()) s_.review.reset();

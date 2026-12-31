@@ -424,6 +424,11 @@ private:
     void drawEvalGraph(float height); // the review's: who was winning, move by move
     void drawSettingsView();
     void drawEditor(ImVec2 pos, ImVec2 size);
+    // The text field for typing moves, ending at `right`, if that leaves it clear of `left`.
+    void drawMoveField(float left, float right, float y, float height);
+    void playTypedMove();
+    void typeMove(); // puts the keyboard in that field
+    void pressedEnter(); // on what's waiting for an answer: a move to confirm, the tutor's offer, or practice
     void drawMovesColumn(ImVec2 pos, ImVec2 size);
     void drawPanel(ImVec2 pos, ImVec2 size);
     void drawStatusBar(ImVec2 pos, ImVec2 size);
@@ -499,6 +504,11 @@ private:
     bool openAbout_ = false;
     int promotionFrame_ = -1;    // the frame the promotion picker opened on, whose click it must ignore
 
+    char moveText_[24] = {};    // being typed
+    std::string moveProblem_;   // with what was typed last
+    bool moveFieldUsed_ = false; // it has the keyboard, or had when it was last on screen, and will again
+    bool focusMoveField_ = false;
+    int moveFieldFrame_ = -1;    // the last one it was drawn on
     MoveInput input_;
     std::optional<BoardGeometry> lastBoard_; // as drawn on the last frame, or lastTamerlane_
     std::optional<TamerlaneGeometry> lastTamerlane_;
