@@ -9,6 +9,7 @@
 //   --min-games N     leave out moves played in fewer games than this (default 5)
 //   --min-share P     leave out moves played in less than P percent of the games in their position (default 2)
 //   --max-loss CP     leave out moves that our own engine thinks are more than CP centipawns worse than the best one
+//                     (it only takes a quick look, so below 150 or so it starts to leave out good openings too)
 //   --depth N         how deep it looks for that (default 10)
 //   --note TEXT       a line for the top of the file: where the games come from
 //
@@ -93,7 +94,7 @@ int main(int argc, char* argv[]) {
                  seconds());
 
     // Compares a position's best move, looked up once for all its moves, with the move people played.
-    Searcher searcher(64, search::defaultThreads());
+    Searcher searcher(64); // on one thread, so the same games always make the same book
     SearchLimits look;
     look.maxDepth = depth;
     const auto score = [&](const Board& board) { return searcher.search(board, {}, look).score; };

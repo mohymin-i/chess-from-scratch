@@ -130,16 +130,22 @@ their games open like real ones, and not always the same way. Pebble knows 4 pli
 Tempest 12 and Zenith 16; after that, or as soon as you play something the book doesn't have, they think for themselves.
 
 The book is `assets/openings.txt`, a text file with a move and its number of games on each line (`src/book.h` explains
-it). Without the file the bots simply think from the first move. `chess_book` makes one from any collection of games in
-PGN:
+it). Without the file the bots simply think from the first move. It comes from the games played on Lichess in December
+2014, which Lichess has [put in the public domain](https://database.lichess.org). Of 1,350,176 games it uses 18,607:
+those where both players were rated 2000 or higher and had at least 3 minutes, except 220 where they played on after a
+threefold repetition, which ends a game here. `chess_book` made it, and makes one
+from any other collection of games in PGN:
 
 ```sh
-zstd -dc games.pgn.zst | ./build-release/chess_book assets/openings.txt --min-rating 2000 --min-seconds 180 --max-loss 60
+zstd -dc lichess_db_standard_rated_2014-12.pgn.zst | ./build-release/chess_book assets/openings.txt \
+    --min-rating 2000 --min-seconds 180 --min-games 5 --min-share 3 --max-loss 150
 ```
 
-It leaves out games against programs, variants and abandoned games, and moves that were rare. With `--max-loss` it also
-asks this project's own engine about every move and leaves out those it thinks are much worse than the best one, so a
-popular mistake doesn't become part of a bot's repertoire.
+It leaves out games against programs, variants and abandoned games, and rare moves: here, those in fewer than 5 games
+or in less than 3% of the games that reached the position. With `--max-loss` it also asks this project's own engine
+about every move and leaves out clear mistakes. Don't set that too low. The engine only takes a quick look, and it
+underrates openings that give something up for later: at 60 centipawns it threw out the Open Sicilian and the King's
+Indian, and at 100 the King's Gambit.
 
 `Bot::setBook(&book)` gives a bot its book. `chess_ratings` doesn't, so the measured ratings are for the bots' own play.
 

@@ -17,7 +17,8 @@ _The planned pull requests for this project, in the order they should land. Writ
 - **Milestone 5:** #41-#49: evaluation v1 and v2, search with move ordering, a transposition table, pruning and
   reductions, several threads for Zenith and the analysis (not in the original plan), background thinking, six bots
   (see [BOTS.md](BOTS.md)), and the testing harness (`chess_bench` for speed and a bench signature, `chess_ratings` for
-  matches with error margins), and #51 (evaluation bar, best line and hints).
+  matches with error margins), #50 (an opening book made from public games) and #51 (evaluation bar, best line and
+  hints).
 - **The engine in other chess programs:** #62 (`chess_uci`, a small program that speaks UCI).
 - **Tooling:** CI on macOS, Linux and Windows (#5); property tests that feed damaged FEN and PGN to the parsers (#52 without
   libFuzzer); benchmarks with performance floors (#53 without a coverage report); packaging and releases (#54: a
@@ -31,7 +32,6 @@ _The planned pull requests for this project, in the order they should land. Writ
   [MULTIPLAYER.md](MULTIPLAYER.md)). What online play still needs: a server that pairs players up, so nobody has to
   set up a network, encryption with it, and time that's kept somewhere neither player controls.
 - **Not started:** #33 and #34 (piece-set creator, font export) and #36-#38 (theme files, image boards, theme editor).
-  #50 (opening book): the code is there, the book itself isn't yet.
 
 The CLI version has been scrapped, so the game is graphical.
 

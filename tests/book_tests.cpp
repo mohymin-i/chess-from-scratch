@@ -10,7 +10,9 @@
 #include "bot.h"
 #include "chess960.h"
 #include "game.h"
+#include "paths.h"
 #include "pgn.h"
+#include "savegame.h"
 #include "test_framework.h"
 
 namespace {
@@ -92,6 +94,42 @@ TEST(book_picks_common_moves_more_often) {
     CHECK(!book.pick(played({"h2h4"}).board(), random).has_value());
     // Chess960's standard arrangement looks the same, but castling is written another way there.
     CHECK(!book.pick(chess960Start(CHESS960_STANDARD_POSITION), random).has_value());
+}
+
+// assets/openings.txt, as the app reads it.
+TEST(book_in_the_app_is_a_good_one) {
+    const std::optional<std::string> text = readWholeFile(pathFromUtf8(CHESS_SOURCE_ASSETS) / "openings.txt");
+    CHECK(text.has_value());
+    const OpeningBook book = OpeningBook::read(*text);
+    CHECK(book.size() > 3000);
+    // The moves everyone knows, in the order of how often they're played.
+    std::vector<std::string> first;
+    for (const OpeningBook::Choice& c : book.choices(Board())) first.push_back(toUci(c.move));
+    CHECK(first == (std::vector<std::string>{"e2e4", "d2d4", "g1f3", "c2c4"}));
+    // Famous openings are in it: the Ruy Lopez, the Najdorf, the King's Indian, the King's Gambit.
+    for (const std::vector<std::string>& moves : std::vector<std::vector<std::string>>{
+             {"e2e4", "e7e5", "g1f3", "b8c6", "f1b5", "a7a6", "b5a4", "g8f6", "e1g1"},
+             {"e2e4", "c7c5", "g1f3", "d7d6", "d2d4", "c5d4", "f3d4", "g8f6", "b1c3", "a7a6"},
+             {"d2d4", "g8f6", "c2c4", "g7g6", "b1c3", "f8g7", "e2e4", "d7d6"},
+             {"e2e4", "e7e5", "f2f4"}}) {
+        Game game;
+        for (const std::string& m : moves) {
+            CHECK(line(book, game.board()).find(m + " ") != std::string::npos);
+            CHECK(game.playUci(m));
+        }
+    }
+    // The bots stay in it for a while: most lines go on for at least six moves by both sides together.
+    std::mt19937_64 random(3);
+    int plies = 0;
+    for (int i = 0; i < 200; ++i) {
+        Board board;
+        for (int ply = 0; ply < 16; ++ply, ++plies) {
+            const std::optional<Move> move = book.pick(board, random);
+            if (!move) break;
+            board.makeMove(*move);
+        }
+    }
+    CHECK(plies > 200 * 6);
 }
 
 TEST(book_builder_counts_games) {

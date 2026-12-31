@@ -17,7 +17,8 @@ The chess engine is in place, and the first version of the graphical app is play
 - **In other chess programs:** the engine also comes as a program of its own that speaks UCI, for Cute Chess, En
   Croissant and the like (see below).
 - **Bots:** six difficulty levels with different playing styles, from a beginner-friendly but still tricky level 1
-  to full strength, about 400 Elo apart, with ratings measured in bot-vs-bot matches. See [docs/BOTS.md](docs/BOTS.md).
+  to full strength, about 400 Elo apart, with ratings measured in bot-vs-bot matches. Their first moves come from an
+  opening book made from real games. See [docs/BOTS.md](docs/BOTS.md).
 - **Saved games and review:** SAN and PGN (with per-move think times), and a post-game review with accuracy scores,
   move labels from "best" to "blunder", and your mistakes turned into practice positions.
 
