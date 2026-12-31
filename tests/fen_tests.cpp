@@ -177,6 +177,11 @@ TEST(fen_rejects_positions_the_engine_cannot_handle) {
         "4k3/8/8/8/4P3/8/4N3/4K3 b - e3 0 1",         // e2 occupied, so the pawn didn't come from there
         "4k3/8/8/4p3/8/8/8/4K3 w - e5 0 1",           // en passant square on the wrong rank
         "4k3/8/8/8/8/8/8/4K3 w - a1 0 1",
+        "QQQQQQrk/Q5pp/Q6Q/Q6Q/Q6Q/Q6Q/Q6Q/KQQQQQQQ w - - 0 1", // 259 moves, more than a MoveList holds
+        "4k3/8/8/8/8/1QQQQQQQ/QQQQQQQ1/4K3 b - - 0 1", // 15 pieces, but 14 of them queens
+        "4k3/8/8/8/8/8/PPPPPPPP/QQ2K3 b - - 0 1",     // a second queen, and no pawn missing
+        "nnn1k3/pppppppp/8/8/8/8/8/4K3 w - - 0 1",    // the same with black's knights
+        "4k3/8/8/8/1P6/PPPPPPPP/8/4K3 w - - 0 1",     // nine pawns
         "r2k3r/8/8/8/8/8/8/4K3 w q - 0 1",            // 'q' but black king not on e8
         "4k3/8/8/8/8/8/8/4K3 w q - 0 1",              // 'q' but no rook on a8
         "4k2R/8/8/8/8/8/8/4K3 w k - 0 1",             // 'k' but white rook on h8
@@ -196,7 +201,20 @@ TEST(fen_error_messages_name_the_problem) {
     CHECK(contains(fenError("4k3/8/8/8/8/8/8/4K3 w - - 0 0"), "fullmove number"));
     CHECK(contains(fenError("4k3/8/8/8/8/8/7/4K3 w - - 0 1"), "rank 2 has 7 squares"));
     CHECK(contains(fenError("4k3/8/8/8/8/8/8/8/4K3 w - - 0 1"), "more than 8 ranks"));
+    CHECK(contains(fenError("4k3/8/8/8/QQQ5/QQQQQQQQ/QQQQQQQQ/4K3 b - - 0 1"), "white has 20 pieces"));
+    CHECK(contains(fenError("4k3/8/8/8/8/8/PPPPPPPP/QQ2K3 b - - 0 1"), "white has more extra pieces"));
     CHECK_EQ(fenError(std::string(START_FEN)), std::string(""));
+}
+
+TEST(fen_every_piece_a_game_can_give_fits_a_move_list) {
+    // The most moves any position in a game can have, with all eight pawns promoted.
+    const Board most = Board::fromFen("R6R/3Q4/1Q4Q1/4Q3/2Q4Q/Q4Q2/pp1Q4/kBNN1KB1 w - - 0 1");
+    MoveList moves;
+    generateLegal(most, moves);
+    CHECK_EQ(moves.size(), 218);
+    for (const char* fen : {"4k3/8/8/8/8/8/QQQQQQQQ/1Q2K3 b - - 0 1", "NNNNk3/NNNNNN2/8/8/8/8/8/4K3 b - - 0 1"}) {
+        CHECK_EQ(fenError(fen), std::string(""));
+    }
 }
 
 TEST(fen_error_is_an_invalid_argument) {
@@ -233,7 +251,11 @@ TEST(fen_random_boards_round_trip) {
             const auto type = static_cast<PieceType>(typeDist(rng));
             if (board.pieceAt(sq)) continue;
             if (type == PieceType::Pawn && (rankOf(sq) == 0 || rankOf(sq) == 7)) continue;
-            board.placePiece({type, static_cast<Color>(colorDist(rng))}, sq);
+            // At most one extra piece of each kind, and four pawns: the other four could have become those.
+            const auto color = static_cast<Color>(colorDist(rng));
+            const int most = type == PieceType::Pawn ? 4 : type == PieceType::Queen ? 2 : 3;
+            if (popCount(board.pieces(color, type)) == most) continue;
+            board.placePiece({type, color}, sq);
         }
         board.setSideToMove(static_cast<Color>(colorDist(rng)));
         board.setHalfmoveClock(clockDist(rng));
@@ -246,7 +268,7 @@ TEST(fen_random_boards_round_trip) {
         CHECK(parsed == board);
         CHECK_EQ(parsed.toFen(), fen);
     }
-    CHECK(checked > 1000); // most random boards are still usable
+    CHECK(checked > 800); // about half of them, whichever random numbers the standard library draws
 }
 
 // Randomly damaged FEN strings either throw FenError or give a consistent board. Never anything else.

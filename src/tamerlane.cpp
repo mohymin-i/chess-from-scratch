@@ -712,6 +712,20 @@ Position Position::fromText(std::string_view text) {
 
     for (const Color c : {Color::White, Color::Black}) {
         if (p.royalCount(c) == 0) reject("each side needs a king");
+        // A game never has as many pieces as this, and with many more there would be more moves than a MoveList holds:
+        // 28 a side, and of one kind two, plus the pawn that becomes a third.
+        std::array<int, NUM_KINDS> count{};
+        int total = 0;
+        for (Square sq = 0; sq < NUM_SQUARES; ++sq) {
+            const Cell cell = p.cell(sq);
+            if (!cell || colorOf(cell) != c) continue;
+            ++total;
+            const Kind kind = kindOf(cell);
+            const Kind becomes = kind >= Kind::PawnOfPawns ? Kind::PawnOfPawns : promotesTo(kind);
+            const int most = becomes == Kind::PawnOfPawns ? 3 : 4;
+            if (++count[static_cast<std::size_t>(becomes)] > most) reject("too many pieces of one kind on one side");
+        }
+        if (total > 28) reject("more than 28 pieces on one side");
         const Square inside = citadelOf(opposite(c));
         if (p.cell(inside) && colorOf(p.cell(inside)) == c && kindOf(p.cell(inside)) == Kind::King) {
             p.citadelReached_ = true;

@@ -5,6 +5,7 @@
 //   placement               side  castling  en passant  halfmove clock  fullmove number
 // Placement lists ranks 8 down to 1, each from the a-file to the h-file. Letters are pieces and digits are runs
 // of empty squares.
+#include <algorithm>
 #include <charconv>
 #include <cstdlib>
 #include <string>
@@ -103,6 +104,18 @@ Board Board::fromFen(std::string_view fen, bool chess960) {
             reject(std::string(name) + " has " + std::to_string(popCount(king)) + " kings instead of 1");
         }
         kings[idx(color)] = static_cast<Square>(std::countr_zero(king));
+    }
+    // More than a game can give a side: a position full of queens has more moves than a MoveList holds.
+    for (const Color color : {Color::White, Color::Black}) {
+        const auto count = [&](PieceType type) { return popCount(board.pieces(color, type)); };
+        const std::string name = color == Color::White ? "white" : "black";
+        const int total = popCount(board.occupancy(color));
+        if (total > 16) reject(name + " has " + std::to_string(total) + " pieces, more than the 16 a side starts with");
+        const int promoted = std::max(0, count(PieceType::Queen) - 1) + std::max(0, count(PieceType::Rook) - 2) +
+                             std::max(0, count(PieceType::Bishop) - 2) + std::max(0, count(PieceType::Knight) - 2);
+        if (promoted + count(PieceType::Pawn) > 8) {
+            reject(name + " has more extra pieces than its missing pawns could have become");
+        }
     }
     const int fileGap = std::abs(fileOf(kings[0]) - fileOf(kings[1]));
     const int rankGap = std::abs(rankOf(kings[0]) - rankOf(kings[1]));

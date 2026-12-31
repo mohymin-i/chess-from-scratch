@@ -10,7 +10,8 @@
 #include "board.h"
 #include "move.h"
 
-// A fixed-size list, so generating moves never allocates. No legal chess position has more than 218 moves.
+// A fixed-size list, so generating moves never allocates. No legal chess position has more than 218 moves, and
+// Board::fromFen turns away those with more pieces than a game can have.
 class MoveList {
 public:
     static constexpr int CAPACITY = 256;
