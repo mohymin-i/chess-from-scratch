@@ -89,6 +89,8 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
   too.
 - Play any of the six bots or a friend, with or without a clock, then review the game: accuracy, mistakes in the
   Problems panel, and the engine's choice for each.
+- Practice your mistakes: after a review, the positions where you went wrong come back one at a time, to find a better
+  move. Any good move counts, not only the engine's favorite. Your game is set aside and comes back as it was.
 - Play Chess960 or Tamerlane chess instead of standard chess: pick the game at the top of the Play view. In Chess960, castle by
   moving the king onto its rook. In Tamerlane chess, rest the mouse on a piece to see how it moves.
 - Play a friend on another computer: one of you presses Invite a friend and sends the invitation, the other pastes it and

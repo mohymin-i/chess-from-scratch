@@ -56,6 +56,7 @@
 #include "paths.h"
 #include "piece_renderer.h"
 #include "piece_set.h"
+#include "practice.h"
 #include "settings.h"
 #include "sound.h"
 #include "tamerlane.h"
@@ -162,6 +163,13 @@ private:
         Tutor tutor;
     };
 
+    // Practicing: the queue of positions, and the game they came from, set aside meanwhile.
+    struct PracticeMode {
+        Practice queue;
+        Session away;
+        Clock::time_point started;
+    };
+
     struct Toast {
         std::string text;
         ImVec4 color;
@@ -216,7 +224,8 @@ private:
     std::string numberedMove(int ply) const;
     // Whether the engine may look at the position: not in Tamerlane chess, which it doesn't know, and not while a game
     // against another person is on, which is between the two of them.
-    bool analysisAllowed() const { return !s_.tamerlane && !onlineGameOn(); }
+    // Nor while practicing, where it would give the answer away.
+    bool analysisAllowed() const { return !s_.tamerlane && !onlineGameOn() && !practice_; }
     bool evalBarShown() const { return settings_.showEvalBar && analysisAllowed(); }
     bool botThinking() const { return botWorker_.busy() || pendingReply_ || tamerlaneWorker_.busy() || tamerlaneReply_; }
     void endGame(const std::function<void(AnyGame&)>& how); // by resigning or the clock
@@ -359,6 +368,21 @@ private:
     // offer to take it back. The bot and both clocks wait until that's settled, by takeback() or playOn().
     void startTutor(const Board& before, Move move, const TurnClock& turn);
     void updateTutor();
+
+    // ---- Practicing mistakes (app_practice.cpp) ----
+    // Whose mistakes: against a bot, only the player's own; otherwise both players'.
+    std::optional<Color> practicePlayer() const;
+    bool hasMistakesToPractice() const; // in the review of the game on the board
+    void startPractice();
+    void endPractice(); // back to the game, if there's anything to come back from
+    void showPracticePosition();
+    void practiceMoved(Move move);
+    void practiceAgain();
+    void practiceShow();
+    void practiceNext();
+    void practiceEnter(); // the obvious next step
+    void drawPracticeView();
+    bool busyPracticing(); // true, and says so, while practicing: for what's about the game that's been set aside
     void playOn();
     void toggleTutor();
     // "You used 2 hints and 1 tutor tip", for a game where either player had any help; otherwise empty.
@@ -446,6 +470,7 @@ private:
     ImFont* monoFont_ = nullptr;
 
     Session s_;
+    std::optional<PracticeMode> practice_;
     bool gameOverCardShown_ = false; // last frame, so its pop starts when it appears
     double gameOverShownAt_ = -1e9;  // ImGui time
     int checkRipplePly_ = -1;        // the position in check whose ripple has been started, or -1
