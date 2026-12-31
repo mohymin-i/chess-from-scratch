@@ -92,7 +92,7 @@ App::App(SDL_Window* window, AppSettings settings, float displayScale)
         if (pieceSets_[i].id == settings_.pieceSet && i != pieceSetIndex_) choosePieceSet(i, false);
     }
     restoreAutosave();
-    if (positions_.empty()) {
+    if (s_.positions.empty()) {
         newGame(newGameOpponent_, newGameColor_, TimeControl::fromPgnTag(settings_.timeControl), chosenGame());
     }
     buildCommands();
@@ -154,11 +154,11 @@ void App::notify(std::string text, ImVec4 color) {
 
 std::string App::playerName(Color c) const {
     const int i = static_cast<int>(c);
-    if (!names_[i].empty()) return names_[i];
-    const Side& side = sides_[i];
+    if (!s_.names[i].empty()) return s_.names[i];
+    const Side& side = s_.sides[i];
     if (side.isBot()) return builtInBots()[side.bot].name;
     if (side.remote) return onlineName();
-    const Side& other = sides_[1 - i];
+    const Side& other = s_.sides[1 - i];
     if (!other.human()) return "You";
     return c == Color::White ? "White" : "Black";
 }
@@ -166,8 +166,8 @@ std::string App::playerName(Color c) const {
 std::string App::gameTitle() const { return playerName(Color::White) + " vs " + playerName(Color::Black); }
 
 std::uint64_t App::gameKey() const {
-    return game_.board().hash() ^ (static_cast<std::uint64_t>(game_.moves().size()) * 0x9E3779B97F4A7C15ULL) ^
-           game_.startingBoard().hash();
+    return s_.game.board().hash() ^ (static_cast<std::uint64_t>(s_.game.moves().size()) * 0x9E3779B97F4A7C15ULL) ^
+           s_.game.startingBoard().hash();
 }
 
 void App::cancelPendingPlay() {
@@ -177,7 +177,7 @@ void App::cancelPendingPlay() {
     tamerlaneReply_.reset();
     ++ticket_;
     tutorWorker_.cancel();
-    tutor_.finish();
+    s_.tutor.finish();
     premove_.reset();
     cancelProposed();
     input_.reset();
@@ -191,12 +191,12 @@ void App::playOrPropose(Move move, bool animate) {
     }
     stopHint(); // the player has made up their mind
     proposed_ = move;
-    proposedBoard_ = game_.board();
+    proposedBoard_ = s_.game.board();
     proposedBoard_.makeMove(move);
     proposedAt_ = ImGui::GetTime();
     animation_.reset();
     if (animate && animateMoves()) {
-        startMoveAnimation(game_.board(), move, viewPly_, Clock::now());
+        startMoveAnimation(s_.game.board(), move, s_.viewPly, Clock::now());
         proposedAt_ += motion::FAST; // once the piece has landed
     }
 }
@@ -243,18 +243,18 @@ void App::startMoveAnimation(const Board& before, Move move, int ply, Clock::tim
 
 void App::setGame(const AnyGame& game) {
     if (game.standard()) {
-        game_ = *game.standard();
-        tamerlane_.reset();
+        s_.game = *game.standard();
+        s_.tamerlane.reset();
     } else {
-        game_ = Game();
-        tamerlane_ = *game.tamerlane();
+        s_.game = Game();
+        s_.tamerlane = *game.tamerlane();
     }
 }
 
 std::string App::numberedMove(int ply) const {
-    const Color mover = tamerlane_ ? tamerlane_->positions()[ply].sideToMove() : positions_[ply].sideToMove();
-    const int number = tamerlane_ ? tamerlane_->positions()[ply].moveNumber() : positions_[ply].fullmoveNumber();
-    return std::to_string(number) + (mover == Color::White ? ". " : "... ") + san_[ply];
+    const Color mover = s_.tamerlane ? s_.tamerlane->positions()[ply].sideToMove() : s_.positions[ply].sideToMove();
+    const int number = s_.tamerlane ? s_.tamerlane->positions()[ply].moveNumber() : s_.positions[ply].fullmoveNumber();
+    return std::to_string(number) + (mover == Color::White ? ". " : "... ") + s_.san[ply];
 }
 
 App::GameChoice App::chosenGame() const {
@@ -265,10 +265,10 @@ App::GameChoice App::chosenGame() const {
 App::GameChoice App::sameGameAgain() const {
     GameChoice c = chosenGame();
     c.variant = currentGame().variant();
-    if (tamerlane_) c.setup = tamerlane_->positions().front().setup();
+    if (s_.tamerlane) c.setup = s_.tamerlane->positions().front().setup();
     // A random start means a new one each game, rematches too.
     if (c.variant == Variant::Chess960 && c.chess960Start >= 0) {
-        c.chess960Start = chess960Number(game_.startingBoard()).value_or(-1);
+        c.chess960Start = chess960Number(s_.game.startingBoard()).value_or(-1);
     }
     return c;
 }
@@ -300,30 +300,30 @@ void App::newGame(int opponent, int color, std::optional<TimeControl> timeContro
     cancelPendingPlay();
     reviewWorker_.cancel();
     setGame(startOf(choice));
-    names_ = {};
-    tags_ = newGameTags("Casual game");
-    for (Side& s : sides_) s = {};
-    flipped_ = false;
+    s_.names = {};
+    s_.tags = newGameTags("Casual game");
+    for (Side& s : s_.sides) s = {};
+    s_.flipped = false;
     if (opponent > 0 && opponent <= static_cast<int>(builtInBots().size())) {
         Color human = color == 1 ? Color::Black : Color::White;
         if (color == 2) human = std::random_device{}() % 2 ? Color::Black : Color::White;
-        Side& bot = sides_[1 - static_cast<int>(human)];
+        Side& bot = s_.sides[1 - static_cast<int>(human)];
         bot.bot = opponent - 1;
         bot.engine = std::make_unique<Bot>(builtInBots()[bot.bot]);
-        flipped_ = human == Color::Black;
+        s_.flipped = human == Color::Black;
     }
-    timeControl_ = timeControl;
-    if (timeControl_ && timeControl_->baseMs <= 0) timeControl_.reset();
-    remaining_.fill(timeControl_ ? timeControl_->baseMs : 0);
-    clockStarted_ = false;
-    turnStart_ = Clock::now();
-    review_.reset();
-    hints_ = {};
-    tutor_ = {};
-    openFile_.clear();
-    savedText_ = fileText();
-    gameOverDismissed_ = false;
-    viewPly_ = 0;
+    s_.timeControl = timeControl;
+    if (s_.timeControl && s_.timeControl->baseMs <= 0) s_.timeControl.reset();
+    s_.remaining.fill(s_.timeControl ? s_.timeControl->baseMs : 0);
+    s_.clockStarted = false;
+    s_.turnStart = Clock::now();
+    s_.review.reset();
+    s_.hints = {};
+    s_.tutor = {};
+    s_.openFile.clear();
+    s_.savedText = fileText();
+    s_.gameOverDismissed = false;
+    s_.viewPly = 0;
     animation_.reset();
     tamerlaneAnimation_.reset();
     afterGameChanged();
@@ -331,7 +331,7 @@ void App::newGame(int opponent, int color, std::optional<TimeControl> timeContro
     settings_.variant = variantKey(choice.variant);
     settings_.opponent = opponent > 0 ? builtInBots()[opponent - 1].name : "Human";
     settings_.color = color;
-    settings_.timeControl = timeControl_ ? timeControl_->toPgnTag() : "";
+    settings_.timeControl = s_.timeControl ? s_.timeControl->toPgnTag() : "";
     saveSettings();
 }
 
@@ -340,14 +340,14 @@ void App::rematch() {
         onlineRematch();
         return;
     }
-    const bool vsBot = sides_[0].human() != sides_[1].human();
+    const bool vsBot = s_.sides[0].human() != s_.sides[1].human();
     if (!vsBot) {
-        newGame(0, 0, timeControl_, sameGameAgain());
+        newGame(0, 0, s_.timeControl, sameGameAgain());
         return;
     }
-    const Color human = sides_[0].human() ? Color::White : Color::Black;
-    const int bot = sides_[static_cast<int>(opposite(human))].bot;
-    newGame(bot + 1, human == Color::White ? 1 : 0, timeControl_, sameGameAgain());
+    const Color human = s_.sides[0].human() ? Color::White : Color::Black;
+    const int bot = s_.sides[static_cast<int>(opposite(human))].bot;
+    newGame(bot + 1, human == Color::White ? 1 : 0, s_.timeControl, sameGameAgain());
 }
 
 void App::loadGame(const AnyGame& game, const PgnTags& tags, const std::string& source) {
@@ -356,10 +356,10 @@ void App::loadGame(const AnyGame& game, const PgnTags& tags, const std::string& 
     cancelPendingPlay();
     reviewWorker_.cancel();
     setGame(game);
-    names_ = {};
+    s_.names = {};
     // A position on its own, from a FEN, starts a new game.
-    tags_ = tags.empty() && game.plies() == 0 ? newGameTags("Casual game") : tagsToKeep(tags);
-    for (Side& s : sides_) s = {};
+    s_.tags = tags.empty() && game.plies() == 0 ? newGameTags("Casual game") : tagsToKeep(tags);
+    for (Side& s : s_.sides) s = {};
     // A bot is restored only from this app's own saves, which mark it with the standard WhiteType/BlackType tags.
     for (int i = 0; i < 2; ++i) {
         const std::string* name = findTag(tags, i == 0 ? "White" : "Black");
@@ -367,115 +367,117 @@ void App::loadGame(const AnyGame& game, const PgnTags& tags, const std::string& 
         if (name && type && *type == "program") {
             if (const auto bot = findBot(*name)) {
                 for (int b = 0; b < static_cast<int>(builtInBots().size()); ++b) {
-                    if (builtInBots()[b].name == bot->name) sides_[i].bot = b;
+                    if (builtInBots()[b].name == bot->name) s_.sides[i].bot = b;
                 }
-                sides_[i].engine = std::make_unique<Bot>(*bot);
+                s_.sides[i].engine = std::make_unique<Bot>(*bot);
                 continue;
             }
         }
         if (name && *name != "?" && !(type && *type == "human" && (*name == "You" || *name == "White" || *name == "Black"))) {
-            names_[i] = *name;
+            s_.names[i] = *name;
         }
     }
-    flipped_ = sides_[1].human() && !sides_[0].human();
+    s_.flipped = s_.sides[1].human() && !s_.sides[0].human();
 
     // Clocks pick up where they were.
-    timeControl_.reset();
-    if (const std::string* tc = findTag(tags, "TimeControl")) timeControl_ = TimeControl::fromPgnTag(*tc);
-    if (timeControl_ && timeControl_->baseMs <= 0) timeControl_.reset();
-    remaining_.fill(0);
-    if (timeControl_) {
+    s_.timeControl.reset();
+    if (const std::string* tc = findTag(tags, "TimeControl")) s_.timeControl = TimeControl::fromPgnTag(*tc);
+    if (s_.timeControl && s_.timeControl->baseMs <= 0) s_.timeControl.reset();
+    s_.remaining.fill(0);
+    if (s_.timeControl) {
         const Color first = plies() % 2 == 0 ? sideToMove() : opposite(sideToMove());
-        remaining_ = savedClocks(*timeControl_, tags, tamerlane_ ? tamerlane_->moveTimes() : game_.moveTimes(), first);
+        const std::vector<std::optional<int>>& times = s_.tamerlane ? s_.tamerlane->moveTimes() : s_.game.moveTimes();
+        s_.remaining = savedClocks(*s_.timeControl, tags, times, first);
     }
-    std::erase_if(tags_, [](const auto& tag) { return tag.first == CLOCK_TAGS[0] || tag.first == CLOCK_TAGS[1]; });
-    clockStarted_ = plies() > 0;
-    turnStart_ = Clock::now();
-    review_.reset();
-    openFile_.clear(); // openPath() sets it again: anything else, such as a paste, must not be saved over that file
-    tutor_ = {};
+    std::erase_if(s_.tags, [](const auto& tag) { return tag.first == CLOCK_TAGS[0] || tag.first == CLOCK_TAGS[1]; });
+    s_.clockStarted = plies() > 0;
+    s_.turnStart = Clock::now();
+    s_.review.reset();
+    s_.openFile.clear(); // openPath() sets it again: anything else, such as a paste, must not be saved over that file
+    s_.tutor = {};
     for (int i = 0; i < 2; ++i) {
         const std::string* used = findTag(tags, HINT_TAGS[i]);
-        hints_[i].restore(used ? *used : "");
+        s_.hints[i].restore(used ? *used : "");
         const std::string* tips = findTag(tags, TUTOR_TAGS[i]);
-        tutor_.restore(static_cast<Color>(i), tips ? *tips : "");
+        s_.tutor.restore(static_cast<Color>(i), tips ? *tips : "");
     }
-    viewPly_ = plies();
-    gameOverDismissed_ = status().isOver();
+    s_.viewPly = plies();
+    s_.gameOverDismissed = status().isOver();
     animation_.reset();
     tamerlaneAnimation_.reset();
-    savedText_.clear(); // like openFile_: a pasted game isn't in any file
+    s_.savedText.clear(); // like s_.openFile: a pasted game isn't in any file
     afterGameChanged();
     if (!source.empty()) notify("Opened " + source, theme().info);
 }
 
 void App::afterGameChanged() {
-    const bool wasLive = viewPly_ >= static_cast<int>(san_.size()); // still the game as it was
-    positions_.clear();
-    san_.clear();
-    Board b = game_.startingBoard();
-    positions_.push_back(b);
-    for (const Move m : game_.moves()) {
-        san_.push_back(toSan(b, m));
+    const bool wasLive = s_.viewPly >= static_cast<int>(s_.san.size()); // still the game as it was
+    s_.positions.clear();
+    s_.san.clear();
+    Board b = s_.game.startingBoard();
+    s_.positions.push_back(b);
+    for (const Move m : s_.game.moves()) {
+        s_.san.push_back(toSan(b, m));
         b.makeMove(m);
-        positions_.push_back(b);
+        s_.positions.push_back(b);
     }
-    if (tamerlane_) {
-        for (std::size_t i = 0; i < tamerlane_->moves().size(); ++i) {
-            san_.push_back(tamerlane::toSan(tamerlane_->positions()[i], tamerlane_->moves()[i]));
+    if (s_.tamerlane) {
+        for (std::size_t i = 0; i < s_.tamerlane->moves().size(); ++i) {
+            s_.san.push_back(tamerlane::toSan(s_.tamerlane->positions()[i], s_.tamerlane->moves()[i]));
         }
     }
     const int last = plies();
-    viewPly_ = wasLive ? last : std::clamp(viewPly_, 0, last);
+    s_.viewPly = wasLive ? last : std::clamp(s_.viewPly, 0, last);
     // A piece picked up for a pre-move stays in hand when the bot's move arrives, and carries on as a normal move.
     if (!input_.premoving() || status().isOver()) input_.reset();
-    else if (humanToMove()) input_.carryOnAsMove(game_.board());
+    else if (humanToMove()) input_.carryOnAsMove(s_.game.board());
     tamerlaneInput_.reset();
     proposed_.reset();
     tamerlaneProposed_.reset();
     arrows_.clear();
     tamerlaneArrows_.clear();
     stopHint();
-    for (Hints& h : hints_) h.hide();
-    if (review_ && reviewKey_ != gameKey()) review_.reset();
+    for (Hints& h : s_.hints) h.hide();
+    if (s_.review && s_.reviewKey != gameKey()) s_.review.reset();
     autosave();
 }
 
 int App::thinkMsAt(Clock::time_point now) const {
-    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - turnStart_);
-    return recordedThinkMs(static_cast<int>(elapsed.count()), timeControl_.has_value(), clockStarted_);
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - s_.turnStart);
+    return recordedThinkMs(static_cast<int>(elapsed.count()), s_.timeControl.has_value(), s_.clockStarted);
 }
 
 bool App::finishTurn(Color mover, const std::string& move, std::optional<int> thinkMs, Clock::time_point now) {
     const int elapsed = thinkMsAt(now);
-    std::array<int, 2> remaining = remaining_;
-    if (timeControl_) remaining[static_cast<int>(mover)] += timeControl_->incrementMs - elapsed;
-    if (onlineMatch() && !sides_[static_cast<int>(mover)].remote) {
-        const std::optional<int> clock = timeControl_ ? std::optional(remaining[static_cast<int>(mover)]) : std::nullopt;
+    std::array<int, 2> remaining = s_.remaining;
+    if (s_.timeControl) remaining[static_cast<int>(mover)] += s_.timeControl->incrementMs - elapsed;
+    if (onlineMatch() && !s_.sides[static_cast<int>(mover)].remote) {
+        const std::optional<int> clock =
+            s_.timeControl ? std::optional(remaining[static_cast<int>(mover)]) : std::nullopt;
         if (!online_->session.move(move, thinkMs ? thinkMs : std::optional<int>(elapsed), clock)) return false;
     }
-    remaining_ = remaining;
-    clockStarted_ = clockStarted_ || timeControl_.has_value();
-    turnStart_ = now;
+    s_.remaining = remaining;
+    s_.clockStarted = s_.clockStarted || s_.timeControl.has_value();
+    s_.turnStart = now;
     return true;
 }
 
 void App::playMove(Move move, std::optional<int> thinkMs, bool animate) {
-    if (game_.status().isOver() || !game_.legalMoves().contains(move)) return;
+    if (s_.game.status().isOver() || !s_.game.legalMoves().contains(move)) return;
     const auto now = Clock::now();
     const int elapsed = thinkMsAt(now);
-    const Board before = game_.board();
-    const TurnClock turn{remaining_, turnStart_, clockStarted_};
+    const Board before = s_.game.board();
+    const TurnClock turn{s_.remaining, s_.turnStart, s_.clockStarted};
     const bool follow = live(); // decided before the move lengthens the game
     if (!finishTurn(before.sideToMove(), toUci(move), thinkMs, now)) return;
-    game_.play(move, thinkMs ? thinkMs : std::optional<int>(elapsed));
-    viewPly_ = follow ? static_cast<int>(game_.moves().size()) : viewPly_;
+    s_.game.play(move, thinkMs ? thinkMs : std::optional<int>(elapsed));
+    s_.viewPly = follow ? static_cast<int>(s_.game.moves().size()) : s_.viewPly;
     animation_.reset();
     if (animate && animateMoves() && follow) {
-        startMoveAnimation(before, move, static_cast<int>(game_.moves().size()), now);
+        startMoveAnimation(before, move, static_cast<int>(s_.game.moves().size()), now);
     }
     afterGameChanged();
-    playMoveSound(static_cast<int>(game_.moves().size()) - 1);
+    playMoveSound(static_cast<int>(s_.game.moves().size()) - 1);
     startTutor(before, move, turn);
 }
 
@@ -515,19 +517,19 @@ void App::choosePieceSet(int index, bool tellUser) {
 void App::playMoveSound(int ply) {
     if (!settings_.sound || ply < 0 || ply >= plies()) return;
     SoundEffect effect = SoundEffect::Move;
-    if (tamerlane_) {
-        const tamerlane::Position& before = tamerlane_->positions()[ply];
-        const tamerlane::Position& after = tamerlane_->positions()[ply + 1];
-        const std::optional<tamerlane::Piece> taken = before.at(tamerlane_->moves()[ply].to);
+    if (s_.tamerlane) {
+        const tamerlane::Position& before = s_.tamerlane->positions()[ply];
+        const tamerlane::Position& after = s_.tamerlane->positions()[ply + 1];
+        const std::optional<tamerlane::Piece> taken = before.at(s_.tamerlane->moves()[ply].to);
         if (ply + 1 == plies() && status().isOver()) effect = SoundEffect::GameEnd;
         else if (after.inCheck(after.sideToMove())) effect = SoundEffect::Check;
         else if (taken && taken->color != before.sideToMove()) effect = SoundEffect::Capture;
         sound_.play(effect, settings_.volume);
         return;
     }
-    const Move m = game_.moves()[ply];
-    const Board& after = positions_[ply + 1];
-    if (ply + 1 == static_cast<int>(game_.moves().size()) && game_.status().isOver()) effect = SoundEffect::GameEnd;
+    const Move m = s_.game.moves()[ply];
+    const Board& after = s_.positions[ply + 1];
+    if (ply + 1 == static_cast<int>(s_.game.moves().size()) && s_.game.status().isOver()) effect = SoundEffect::GameEnd;
     else if (inCheck(after)) effect = SoundEffect::Check;
     else if (m.isCastle()) effect = SoundEffect::Castle;
     else if (m.isCapture()) effect = SoundEffect::Capture;
@@ -538,12 +540,12 @@ void App::setView(int ply, bool animate) {
     ply = std::clamp(ply, 0, plies());
     animation_.reset();
     tamerlaneAnimation_.reset();
-    if (animate && animateMoves() && ply == viewPly_ + 1) {
-        if (tamerlane_) animateTamerlaneMove(tamerlane_->moves()[viewPly_], ply);
-        else startMoveAnimation(positions_[viewPly_], game_.moves()[viewPly_], ply, Clock::now());
+    if (animate && animateMoves() && ply == s_.viewPly + 1) {
+        if (s_.tamerlane) animateTamerlaneMove(s_.tamerlane->moves()[s_.viewPly], ply);
+        else startMoveAnimation(s_.positions[s_.viewPly], s_.game.moves()[s_.viewPly], ply, Clock::now());
     }
-    const bool stepForward = ply == viewPly_ + 1;
-    viewPly_ = ply;
+    const bool stepForward = ply == s_.viewPly + 1;
+    s_.viewPly = ply;
     input_.reset();
     tamerlaneInput_.reset();
     proposed_.reset();
@@ -566,24 +568,24 @@ void App::takeback() {
         else if (online_->session.askTakeback()) notify("Asked " + onlineName() + " to take the move back", theme().info);
         return;
     }
-    const bool tutorWaiting = tutor_.waiting();
-    const auto thought = turnStart_ - turnBefore_.start;
+    const bool tutorWaiting = s_.tutor.waiting();
+    const auto thought = s_.turnStart - turnBefore_.start;
     cancelPendingPlay();
-    const bool vsBot = !sides_[0].human() || !sides_[1].human();
-    const auto undo = [this] { tamerlane_ ? tamerlane_->undo() : game_.undo(); };
+    const bool vsBot = !s_.sides[0].human() || !s_.sides[1].human();
+    const auto undo = [this] { s_.tamerlane ? s_.tamerlane->undo() : s_.game.undo(); };
     undo();
     // Against a bot, take back its reply too, so it's the player's turn again.
-    if (vsBot && plies() > 0 && !sides_[static_cast<int>(sideToMove())].human()) undo();
-    turnStart_ = Clock::now();
+    if (vsBot && plies() > 0 && !s_.sides[static_cast<int>(sideToMove())].human()) undo();
+    s_.turnStart = Clock::now();
     if (tutorWaiting) {
         // The bot hadn't been given its turn yet, so the player's carries on from where the clock stopped: the time
         // they thought stays spent, and the move's increment goes back with the move.
-        remaining_ = turnBefore_.remaining;
-        clockStarted_ = turnBefore_.started;
-        turnStart_ -= thought;
+        s_.remaining = turnBefore_.remaining;
+        s_.clockStarted = turnBefore_.started;
+        s_.turnStart -= thought;
     }
-    gameOverDismissed_ = false;
-    viewPly_ = plies();
+    s_.gameOverDismissed = false;
+    s_.viewPly = plies();
     animation_.reset();
     tamerlaneAnimation_.reset();
     afterGameChanged();
@@ -596,7 +598,7 @@ void App::resign() {
         return; // pollOnline() shows the result
     }
     Color loser = sideToMove();
-    if (sides_[0].human() != sides_[1].human()) loser = sides_[0].human() ? Color::White : Color::Black;
+    if (s_.sides[0].human() != s_.sides[1].human()) loser = s_.sides[0].human() ? Color::White : Color::Black;
     endGame([loser](AnyGame& game) { game.resign(loser); });
 }
 
@@ -605,25 +607,25 @@ void App::endGame(const std::function<void(AnyGame&)>& how) {
     AnyGame game = currentGame();
     how(game);
     setGame(game);
-    gameOverDismissed_ = false;
+    s_.gameOverDismissed = false;
     afterGameChanged();
     if (settings_.sound) sound_.play(SoundEffect::GameEnd, settings_.volume);
 }
 
 bool App::humanToMove() const {
-    return !status().isOver() && sides_[static_cast<int>(sideToMove())].human();
+    return !status().isOver() && s_.sides[static_cast<int>(sideToMove())].human();
 }
 
 bool App::clockRunning() const {
     // While the tutor looks at a move or waits for an answer, neither player is choosing one.
-    return timeControl_ && clockStarted_ && !status().isOver() && !tutor_.waiting() && !onlinePaused_;
+    return s_.timeControl && s_.clockStarted && !status().isOver() && !s_.tutor.waiting() && !onlinePaused_;
 }
 
 int App::clockRemaining(Color c) const {
-    int ms = remaining_[static_cast<int>(c)];
+    int ms = s_.remaining[static_cast<int>(c)];
     if (clockRunning() && sideToMove() == c) {
         ms -= static_cast<int>(
-            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - turnStart_).count());
+            std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - s_.turnStart).count());
     }
     return std::max(0, ms);
 }
@@ -634,45 +636,45 @@ void App::updateClocks() {
     if (clockRemaining(toMove) > 0) return;
     if (onlineMatch()) {
         // Each app keeps its own player's clock, so the other one says when theirs has run out.
-        if (!sides_[static_cast<int>(toMove)].remote) online_->session.flag();
+        if (!s_.sides[static_cast<int>(toMove)].remote) online_->session.flag();
         return;
     }
-    remaining_[static_cast<int>(toMove)] = 0;
+    s_.remaining[static_cast<int>(toMove)] = 0;
     endGame([toMove](AnyGame& game) { game.timeout(toMove); });
 }
 
 void App::startBotIfNeeded() {
-    if (status().isOver() || botThinking() || tutor_.waiting()) return;
+    if (status().isOver() || botThinking() || s_.tutor.waiting()) return;
     const Color toMove = sideToMove();
-    Side& side = sides_[static_cast<int>(toMove)];
+    Side& side = s_.sides[static_cast<int>(toMove)];
     if (!side.isBot()) return;
     if (!side.engine) side.engine = std::make_unique<Bot>(builtInBots()[side.bot]);
     // The bot gets the whole machine: analysis pauses while it thinks.
     analysisWorker_.cancel();
     analysisKey_ = 0;
     std::optional<int> clock;
-    if (timeControl_) clock = clockRemaining(toMove);
-    if (tamerlane_) {
-        tamerlaneWorker_.start(*tamerlane_, builtInBots()[side.bot].level, clock,
-                               timeControl_ ? timeControl_->incrementMs : 0, ticket_);
+    if (s_.timeControl) clock = clockRemaining(toMove);
+    if (s_.tamerlane) {
+        tamerlaneWorker_.start(*s_.tamerlane, builtInBots()[side.bot].level, clock,
+                               s_.timeControl ? s_.timeControl->incrementMs : 0, ticket_);
         botStarted_ = Clock::now();
         return;
     }
-    botWorker_.start(*side.engine, game_, clock, timeControl_ ? timeControl_->incrementMs : 0, ticket_);
+    botWorker_.start(*side.engine, s_.game, clock, s_.timeControl ? s_.timeControl->incrementMs : 0, ticket_);
     botStarted_ = Clock::now();
 }
 
 std::optional<Color> App::premoveSide() const {
-    if (!settings_.premoves || tamerlane_ || game_.status().isOver() || tutor_.offering()) return std::nullopt;
-    const Color toMove = game_.board().sideToMove();
+    if (!settings_.premoves || s_.tamerlane || s_.game.status().isOver() || s_.tutor.offering()) return std::nullopt;
+    const Color toMove = s_.game.board().sideToMove();
     const Color other = toMove == Color::White ? Color::Black : Color::White;
-    if (sides_[static_cast<int>(toMove)].human() || !sides_[static_cast<int>(other)].human()) return std::nullopt;
+    if (s_.sides[static_cast<int>(toMove)].human() || !s_.sides[static_cast<int>(other)].human()) return std::nullopt;
     return other;
 }
 
 void App::playPremoveIfReady() {
     if (!premove_ || animation_ || input_.promotionPending()) return;
-    if (game_.status().isOver()) {
+    if (s_.game.status().isOver()) {
         premove_.reset();
         return;
     }
@@ -680,7 +682,7 @@ void App::playPremoveIfReady() {
     const Premove p = *premove_;
     premove_.reset();
     input_.reset();
-    if (const std::optional<Move> m = resolvePremove(game_.legalMoves(), p.from, p.to)) {
+    if (const std::optional<Move> m = resolvePremove(s_.game.legalMoves(), p.from, p.to)) {
         playMove(*m, std::nullopt, true);
     }
 }
@@ -694,10 +696,10 @@ void App::pollWorkers() {
     }
     if (pendingReply_ || tamerlaneReply_) {
         const auto bot = static_cast<std::size_t>(sideToMove());
-        const std::optional<int> clock = timeControl_ ? std::optional(remaining_[bot]) : std::nullopt;
+        const std::optional<int> clock = s_.timeControl ? std::optional(s_.remaining[bot]) : std::nullopt;
         const int minimumMs = settings_.instantBotMoves ? 0
-                                                        : botPauseMs(builtInBots()[sides_[bot].bot].level, clock,
-                                                                     timeControl_ ? timeControl_->incrementMs : 0);
+                                                        : botPauseMs(builtInBots()[s_.sides[bot].bot].level, clock,
+                                                                     s_.timeControl ? s_.timeControl->incrementMs : 0);
         const auto waited = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - botStarted_);
         if (waited.count() >= minimumMs && tamerlaneReply_) {
             const tamerlane::Move move = tamerlaneReply_->move;
@@ -713,11 +715,11 @@ void App::pollWorkers() {
     playPremoveIfReady();
     if (auto r = reviewWorker_.poll()) {
         if (r->second == gameKey()) {
-            review_ = std::move(r->first);
+            s_.review = std::move(r->first);
             reviewShownAt_ = ImGui::GetTime();
-            reviewKey_ = r->second;
+            s_.reviewKey = r->second;
             int problems = 0;
-            for (const MoveAnalysis& m : review_->moves) {
+            for (const MoveAnalysis& m : s_.review->moves) {
                 if (m.quality == MoveQuality::Inaccuracy || m.quality == MoveQuality::Mistake ||
                     m.quality == MoveQuality::Blunder) {
                     ++problems;
@@ -739,45 +741,45 @@ PgnTags App::newGameTags(const std::string& event) {
 }
 
 std::string App::eventName() const {
-    const std::string* event = findTag(tags_, "Event");
+    const std::string* event = findTag(s_.tags, "Event");
     return event && !event->empty() && *event != "?" ? *event : "Casual game";
 }
 
 PgnTags App::currentTags() const {
-    PgnTags tags = tags_;
+    PgnTags tags = s_.tags;
     setTag(tags, "White", playerName(Color::White));
     setTag(tags, "Black", playerName(Color::Black));
     for (int i = 0; i < 2; ++i) {
-        if (names_[i].empty()) {
-            setTag(tags, i == 0 ? "WhiteType" : "BlackType", sides_[i].isBot() ? "program" : "human");
+        if (s_.names[i].empty()) {
+            setTag(tags, i == 0 ? "WhiteType" : "BlackType", s_.sides[i].isBot() ? "program" : "human");
         }
     }
-    if (timeControl_) setTag(tags, "TimeControl", timeControl_->toPgnTag());
+    if (s_.timeControl) setTag(tags, "TimeControl", s_.timeControl->toPgnTag());
     // A game played with help says so, wherever the file goes.
     for (int i = 0; i < 2; ++i) {
-        const int tips = tutor_.tips(static_cast<Color>(i));
-        if (hints_[i].used() > 0) setTag(tags, HINT_TAGS[i], std::to_string(hints_[i].used()));
+        const int tips = s_.tutor.tips(static_cast<Color>(i));
+        if (s_.hints[i].used() > 0) setTag(tags, HINT_TAGS[i], std::to_string(s_.hints[i].used()));
         if (tips > 0) setTag(tags, TUTOR_TAGS[i], std::to_string(tips));
     }
     return tags;
 }
 
 std::string App::gameText(bool times) const {
-    if (tamerlane_) return tamerlane::toPgn(*tamerlane_, currentTags(), timeControl_);
+    if (s_.tamerlane) return tamerlane::toPgn(*s_.tamerlane, currentTags(), s_.timeControl);
     PgnWriteOptions options;
     options.tags = currentTags();
-    options.timeControl = timeControl_;
+    options.timeControl = s_.timeControl;
     options.clocks = options.clocks && times;
     options.elapsed = options.elapsed && times;
-    return toPgn(game_, options);
+    return toPgn(s_.game, options);
 }
 
 std::string App::textWithClocks(PgnTags tags, const std::array<int, 2>& clocks) const {
-    for (std::size_t i = 0; timeControl_ && i < 2; ++i) setTag(tags, CLOCK_TAGS[i], formatClock(clocks[i]));
-    return tamerlane_ ? tamerlane::toPgn(*tamerlane_, tags, timeControl_) : savedGameText(game_, tags);
+    for (std::size_t i = 0; s_.timeControl && i < 2; ++i) setTag(tags, CLOCK_TAGS[i], formatClock(clocks[i]));
+    return s_.tamerlane ? tamerlane::toPgn(*s_.tamerlane, tags, s_.timeControl) : savedGameText(s_.game, tags);
 }
 
-std::string App::fileText() const { return textWithClocks(currentTags(), remaining_); }
+std::string App::fileText() const { return textWithClocks(currentTags(), s_.remaining); }
 
 bool App::writeGame(const std::filesystem::path& path, std::string* error) const {
     return writeFileAtomically(path, fileText(), error);
@@ -816,12 +818,12 @@ AnyGame App::positionFromText(const std::string& text) {
 }
 
 void App::autosave() {
-    unsaved_ = fileText() != savedText_;
+    s_.unsaved = fileText() != s_.savedText;
     const std::filesystem::path path = autosavePath();
     if (path.empty()) return;
     PgnTags tags = currentTags();
-    if (!openFile_.empty()) setTag(tags, AUTOSAVE_FILE_TAG, pathToUtf8(openFile_));
-    if (!unsaved_) setTag(tags, AUTOSAVE_SAVED_TAG, "1");
+    if (!s_.openFile.empty()) setTag(tags, AUTOSAVE_FILE_TAG, pathToUtf8(s_.openFile));
+    if (!s_.unsaved) setTag(tags, AUTOSAVE_SAVED_TAG, "1");
     // The clocks as they stand, so closing the app mid-turn doesn't give any time back.
     const std::string text = textWithClocks(tags, {clockRemaining(Color::White), clockRemaining(Color::Black)});
     std::string error;
@@ -834,12 +836,12 @@ void App::autosave() {
 
 void App::keepGame() {
     // One move each at least: anything less is a false start.
-    if (!settings_.keepGames || !unsaved_ || plies() < 2) return;
+    if (!settings_.keepGames || !s_.unsaved || plies() < 2) return;
     const std::filesystem::path path = newGameFile();
     if (path.empty()) return;
     std::string error;
     if (writeGame(path, &error)) {
-        unsaved_ = false;
+        s_.unsaved = false;
         explorerScanned_ = {};
         notify("Kept your last game in Games", theme().info);
     } else {
@@ -877,10 +879,10 @@ void App::restoreAutosave() {
     }
     std::error_code ec;
     if (file && std::filesystem::exists(pathFromUtf8(*file), ec)) {
-        openFile_ = pathFromUtf8(*file);
-        if (saved) savedText_ = fileText();
+        s_.openFile = pathFromUtf8(*file);
+        if (saved) s_.savedText = fileText();
     } else if (!file && saved) {
-        savedText_ = fileText(); // a new game, with nothing to save yet
+        s_.savedText = fileText(); // a new game, with nothing to save yet
     }
     autosave();
 }
@@ -893,8 +895,8 @@ std::filesystem::path App::gamesFolder() const {
 void App::savePath(const std::filesystem::path& path) {
     std::string error;
     if (writeGame(path, &error)) {
-        openFile_ = path;
-        savedText_ = fileText();
+        s_.openFile = path;
+        s_.savedText = fileText();
         autosave(); // which says where the game is saved
         notify("Saved " + pathToUtf8(path.filename()), theme().success);
         explorerScanned_ = {};
@@ -910,14 +912,14 @@ std::filesystem::path App::newGameFile() const {
 }
 
 void App::saveToGamesFolder() {
-    if (!openFile_.empty()) {
+    if (!s_.openFile.empty()) {
         std::error_code ec;
-        if (!unsaved_ && std::filesystem::exists(openFile_, ec)) {
-            notify("Already saved in " + pathToUtf8(openFile_.filename()), theme().info);
+        if (!s_.unsaved && std::filesystem::exists(s_.openFile, ec)) {
+            notify("Already saved in " + pathToUtf8(s_.openFile.filename()), theme().info);
             return;
         }
-        if (safeToReplace(openFile_)) {
-            savePath(openFile_);
+        if (safeToReplace(s_.openFile)) {
+            savePath(s_.openFile);
             return;
         }
     }
@@ -926,9 +928,9 @@ void App::saveToGamesFolder() {
         saveFileDialog();
         return;
     }
-    const std::filesystem::path original = openFile_;
+    const std::filesystem::path original = s_.openFile;
     savePath(path);
-    if (!original.empty() && openFile_ == path) {
+    if (!original.empty() && s_.openFile == path) {
         notify(pathToUtf8(original.filename()) + " has other games or notes in it, so it was left alone", theme().info);
     }
 }
@@ -955,8 +957,8 @@ void App::openPath(const std::filesystem::path& path) {
             return;
         }
         if (openLeave_) return; // the player is asked about their online game first
-        openFile_ = path;
-        savedText_ = fileText();
+        s_.openFile = path;
+        s_.savedText = fileText();
         autosave(); // which says where the game is saved
         if (games > 1) notify("The file has " + std::to_string(games) + " games; showing the first", theme().info);
     } catch (const PgnError& e) {
@@ -998,8 +1000,8 @@ void App::copyPgn() {
 }
 
 void App::copyFen() {
-    SDL_SetClipboardText((tamerlane_ ? viewedTamerlane().toText() : viewedBoard().toFen()).c_str());
-    notify(tamerlane_ ? "Position copied" : "Position copied (FEN)", theme().info);
+    SDL_SetClipboardText((s_.tamerlane ? viewedTamerlane().toText() : viewedBoard().toFen()).c_str());
+    notify(s_.tamerlane ? "Position copied" : "Position copied (FEN)", theme().info);
 }
 
 void App::pasteFromClipboard() {
@@ -1035,15 +1037,15 @@ void App::pasteFromClipboard() {
 
 void App::startReview() {
     if (!analysisAllowed()) {
-        notify(tamerlane_ ? "Reviews are for standard chess and Chess960" : "You can review the game once it's over",
+        notify(s_.tamerlane ? "Reviews are for standard chess and Chess960" : "You can review the game once it's over",
                theme().info);
         return;
     }
-    if (game_.moves().empty()) {
+    if (s_.game.moves().empty()) {
         notify("There are no moves to review yet", theme().warning);
         return;
     }
-    reviewWorker_.start(game_, REVIEW_DEPTH, gameKey());
+    reviewWorker_.start(s_.game, REVIEW_DEPTH, gameKey());
     view_ = View::Review;
     settings_.showSideBar = true;
 }
@@ -1061,18 +1063,19 @@ void App::stopUnusedAnalysis() {
 }
 
 void App::updateAnalysis() {
-    if (!(evalBarShown() || hintThinking_) || botWorker_.busy() || pendingReply_ || tutor_.checking()) return;
-    const std::uint64_t key = positionKey(viewedBoard(), viewPly_);
+    if (!(evalBarShown() || hintThinking_) || botWorker_.busy() || pendingReply_ || s_.tutor.checking()) return;
+    const std::uint64_t key = positionKey(viewedBoard(), s_.viewPly);
     if (key == analysisKey_) return;
     analysisKey_ = key;
-    const std::vector<std::uint64_t>& all = game_.positionHistory();
-    const std::vector<std::uint64_t> history(all.begin(), all.begin() + std::min<std::size_t>(viewPly_ + 1, all.size()));
+    const std::vector<std::uint64_t>& all = s_.game.positionHistory();
+    const std::vector<std::uint64_t> history(all.begin(),
+                                             all.begin() + std::min<std::size_t>(s_.viewPly + 1, all.size()));
     analysisWorker_.analyze(viewedBoard(), history, key);
 }
 
 std::optional<AnalysisWorker::Info> App::currentAnalysis() const {
     std::optional<AnalysisWorker::Info> info = analysisWorker_.latest();
-    if (info && (info->key != analysisKey_ || info->key != positionKey(viewedBoard(), viewPly_))) info.reset();
+    if (info && (info->key != analysisKey_ || info->key != positionKey(viewedBoard(), s_.viewPly))) info.reset();
     return info;
 }
 
@@ -1083,12 +1086,12 @@ bool App::canAskHint() const {
 
 void App::askHint() {
     if (!analysisAllowed()) {
-        notify(tamerlane_ ? "Hints are for standard chess and Chess960" : "There are no hints in online games",
+        notify(s_.tamerlane ? "Hints are for standard chess and Chess960" : "There are no hints in online games",
                theme().info);
         return;
     }
     if (!humanToMove()) {
-        notify(game_.status().isOver() ? "The game is over" : "Hints are for your own turn", theme().info);
+        notify(s_.game.status().isOver() ? "The game is over" : "Hints are for your own turn", theme().info);
         return;
     }
     if (hintThinking_) return;
@@ -1096,10 +1099,10 @@ void App::askHint() {
         notify("No hints left in this game", theme().warning);
         return; // before anything the player was doing is put away
     }
-    if (!live()) setView(static_cast<int>(game_.moves().size()), false); // it's about the position being played
+    if (!live()) setView(static_cast<int>(s_.game.moves().size()), false); // it's about the position being played
     cancelProposed();
     input_.reset();
-    Hints& hints = hints_[static_cast<int>(game_.board().sideToMove())];
+    Hints& hints = s_.hints[static_cast<int>(s_.game.board().sideToMove())];
     if (hints.ask(hintKey())) {
         hintShownAt_ = ImGui::GetTime();
         showHintToast();
@@ -1125,7 +1128,7 @@ void App::updateHint() {
     if (!info->finished && info->depth < DEPTH && Clock::now() - hintAsked_ < PATIENCE) return;
     const Move move = info->pv[0];
     stopHint();
-    hints_[static_cast<int>(game_.board().sideToMove())].give(hintKey(), move);
+    s_.hints[static_cast<int>(s_.game.board().sideToMove())].give(hintKey(), move);
     hintShownAt_ = ImGui::GetTime();
     autosave(); // closing the app doesn't give the hint back
     showHintToast();
@@ -1139,7 +1142,7 @@ void App::stopHint() {
 
 void App::showHintToast() {
     static constexpr const char* NAMES[] = {"pawn", "knight", "bishop", "rook", "queen", "king"};
-    const Board& board = game_.board();
+    const Board& board = s_.game.board();
     const Hints& hints = hintsToMove();
     const Move move = hints.move(hintKey());
     if (hintStep() == Hints::Step::Move) {
@@ -1153,37 +1156,39 @@ void App::showHintToast() {
 }
 
 void App::startTutor(const Board& before, Move move, const TurnClock& turn) {
-    if (!settings_.tutor || onlineMatch() || !Tutor::wantsToCheck(game_, sides_[0].human(), sides_[1].human())) return;
-    const std::uint64_t position = positionKey(before, static_cast<int>(game_.moves().size()) - 1);
-    if (tutor_.settled(position, move) || hints_[static_cast<int>(before.sideToMove())].gave(position, move)) return;
+    if (!settings_.tutor || onlineMatch()) return;
+    if (!Tutor::wantsToCheck(s_.game, s_.sides[0].human(), s_.sides[1].human())) return;
+    const std::uint64_t position = positionKey(before, static_cast<int>(s_.game.moves().size()) - 1);
+    if (s_.tutor.settled(position, move)) return;
+    if (s_.hints[static_cast<int>(before.sideToMove())].gave(position, move)) return;
     // Like the bot, the tutor gets the machine to itself: analysis pauses while it looks.
     analysisWorker_.cancel();
     analysisKey_ = 0;
     turnBefore_ = turn;
-    tutor_.beginCheck(game_, position);
-    tutorWorker_.start(game_);
+    s_.tutor.beginCheck(s_.game, position);
+    tutorWorker_.start(s_.game);
 }
 
 void App::updateTutor() {
     const std::optional<MoveAnalysis> verdict = tutorWorker_.poll();
     if (!verdict) return;
-    if (!tutor_.judge(*verdict)) {
-        turnStart_ = Clock::now(); // the bot's time starts now, not when the look at the move did
+    if (!s_.tutor.judge(*verdict)) {
+        s_.turnStart = Clock::now(); // the bot's time starts now, not when the look at the move did
         return;
     }
     // A pre-move was meant for a game that carries on.
     cancelPremove();
     if (input_.premoving()) input_.reset();
-    if (!live()) setView(static_cast<int>(game_.moves().size()), false);
+    if (!live()) setView(static_cast<int>(s_.game.moves().size()), false);
     tutorShownAt_ = ImGui::GetTime() + (animation_ ? motion::FAST : 0); // once the piece has landed
     autosave(); // the tip counts even if the app is closed now
 }
 
 void App::playOn() {
-    if (!tutor_.waiting()) return;
+    if (!s_.tutor.waiting()) return;
     tutorWorker_.cancel();
-    tutor_.finish();
-    turnStart_ = Clock::now(); // as in updateTutor()
+    s_.tutor.finish();
+    s_.turnStart = Clock::now(); // as in updateTutor()
 }
 
 void App::toggleTutor() {
@@ -1196,7 +1201,7 @@ std::string App::assistanceText() const {
     std::string text;
     for (int i = 0; i < 2; ++i) {
         const auto player = static_cast<Color>(i);
-        const std::string help = helpText(hints_[i].used(), tutor_.tips(player));
+        const std::string help = helpText(s_.hints[i].used(), s_.tutor.tips(player));
         if (help.empty()) continue;
         if (!text.empty()) text += " \xc2\xb7 ";
         text += playerName(player) + " used " + help;
@@ -1213,7 +1218,7 @@ std::string App::statusText() const {
             if (s.result == GameResult::Draw) return "Draw by stalemate";
             return std::string(s.result == GameResult::WhiteWins ? "Black" : "White") + " has no moves left and loses";
         case GameEndReason::FiftyMoveRule:
-            return tamerlane_ ? "Draw: 100 moves without a capture or a pawn move" : "Draw by the 50-move rule";
+            return s_.tamerlane ? "Draw: 100 moves without a capture or a pawn move" : "Draw by the 50-move rule";
         case GameEndReason::ThreefoldRepetition: return "Draw by threefold repetition";
         case GameEndReason::InsufficientMaterial: return "Draw: neither side can mate";
         case GameEndReason::Resignation:
@@ -1231,7 +1236,7 @@ std::string App::statusText() const {
 int App::idleWaitMs() const {
     const bool moving = animation_ || tamerlaneAnimation_ || animatedThisFrame_ || input_.dragging() ||
                         tamerlaneInput_.dragging() || botThinking() ||
-                        premove_ || reviewWorker_.busy() || hintThinking_ || tutor_.checking() || !toasts_.empty() ||
+                        premove_ || reviewWorker_.busy() || hintThinking_ || s_.tutor.checking() || !toasts_.empty() ||
                         ImGui::IsAnyItemActive();
     if (moving) return 0;
     // The analysis updates its numbers as it deepens, and a running clock shows tenths in its last 20 seconds.

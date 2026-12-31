@@ -96,10 +96,10 @@ void App::endOnline(const std::string& why, ImVec4 color) {
     if (online_->started) {
         // The game stays on the board under both names, but nobody plays the other side any more and no clock runs.
         for (int i = 0; i < 2; ++i) {
-            names_[i] = playerName(static_cast<Color>(i));
-            sides_[i].remote = false;
+            s_.names[i] = playerName(static_cast<Color>(i));
+            s_.sides[i].remote = false;
         }
-        clockStarted_ = false;
+        s_.clockStarted = false;
         cancelPendingPlay();
     }
     online_.reset();
@@ -134,16 +134,16 @@ void App::showOnlineGame() {
     reviewWorker_.cancel();
     setGame(*s.game());
     const int me = static_cast<int>(s.myColor());
-    for (Side& side : sides_) side = {};
-    sides_[1 - me].remote = true;
-    names_ = {};
-    names_[me] = settings_.playerName;
-    names_[1 - me] = s.peerName();
-    timeControl_ = s.timeControl();
+    for (Side& side : s_.sides) side = {};
+    s_.sides[1 - me].remote = true;
+    s_.names = {};
+    s_.names[me] = settings_.playerName;
+    s_.names[1 - me] = s.peerName();
+    s_.timeControl = s.timeControl();
     animation_.reset();
     tamerlaneAnimation_.reset();
-    viewPly_ = plies();
-    gameOverDismissed_ = false;
+    s_.viewPly = plies();
+    s_.gameOverDismissed = false;
     afterGameChanged();
 }
 
@@ -240,19 +240,19 @@ void App::pollOnline() {
                 o.started = true;
                 o.retryUntil = {};
                 onlinePaused_ = false;
-                if (first || o.session.game()->plies() == 0) tags_ = newGameTags("Online game");
-                hints_ = {};
-                tutor_ = {};
-                review_.reset();
-                openFile_.clear();
-                savedText_.clear();
+                if (first || o.session.game()->plies() == 0) s_.tags = newGameTags("Online game");
+                s_.hints = {};
+                s_.tutor = {};
+                s_.review.reset();
+                s_.openFile.clear();
+                s_.savedText.clear();
                 showOnlineGame();
-                flipped_ = o.session.myColor() == Color::Black;
+                s_.flipped = o.session.myColor() == Color::Black;
                 for (const Color c : {Color::White, Color::Black}) {
-                    remaining_[static_cast<int>(c)] = o.session.clock(c).value_or(0);
+                    s_.remaining[static_cast<int>(c)] = o.session.clock(c).value_or(0);
                 }
-                clockStarted_ = plies() > 0;
-                turnStart_ = now;
+                s_.clockStarted = plies() > 0;
+                s_.turnStart = now;
                 if (first || plies() == 0) {
                     notify("Playing " + onlineName() + ". You have the " +
                                (o.session.myColor() == Color::White ? "white" : "black") + " pieces.",
@@ -264,33 +264,33 @@ void App::pollOnline() {
                 if (plies() >= o.session.game()->plies()) break; // came with the game already
                 const int ply = plies();
                 const auto mover = static_cast<std::size_t>(sideToMove());
-                if (tamerlane_) {
-                    for (const tamerlane::Move m : tamerlane::MoveList(tamerlane_->legalMoves())) {
+                if (s_.tamerlane) {
+                    for (const tamerlane::Move m : tamerlane::MoveList(s_.tamerlane->legalMoves())) {
                         if (tamerlane::toText(m) != e->text) continue;
                         playTamerlaneMove(m, e->thinkMs, true);
                         break;
                     }
                 } else {
-                    for (const Move m : MoveList(game_.legalMoves())) {
+                    for (const Move m : MoveList(s_.game.legalMoves())) {
                         if (toUci(m) != e->text) continue;
                         playMove(m, e->thinkMs, true);
                         break;
                     }
                 }
-                if (plies() > ply && e->clockMs) remaining_[mover] = *e->clockMs; // their app keeps their clock
+                if (plies() > ply && e->clockMs) s_.remaining[mover] = *e->clockMs; // their app keeps their clock
                 break;
             }
             case Kind::GameEnded:
                 for (const Color c : {Color::White, Color::Black}) {
-                    remaining_[static_cast<int>(c)] = clockRemaining(c);
-                    if (o.session.clock(c) == 0) remaining_[static_cast<int>(c)] = 0;
+                    s_.remaining[static_cast<int>(c)] = clockRemaining(c);
+                    if (o.session.clock(c) == 0) s_.remaining[static_cast<int>(c)] = 0;
                 }
                 showOnlineGame();
                 gameEndSound();
                 break;
             case Kind::TakenBack:
                 showOnlineGame();
-                turnStart_ = now;
+                s_.turnStart = now;
                 break;
             case Kind::DrawOffered:
                 notify(onlineName() + " offers a draw", theme().info);
@@ -312,7 +312,7 @@ void App::pollOnline() {
                 OnlineGameSetup setup;
                 setup.variant = start.variant();
                 setup.start = start.startText();
-                setup.timeControl = timeControl_;
+                setup.timeControl = s_.timeControl;
                 setup.hostColor = opposite(o.session.myColor());
                 o.session.startGame(setup, randomNumber());
                 break;
@@ -324,14 +324,14 @@ void App::pollOnline() {
                     break;
                 }
                 if (status().isOver()) break;
-                remaining_[static_cast<int>(sideToMove())] = clockRemaining(sideToMove());
-                turnStart_ = now;
+                s_.remaining[static_cast<int>(sideToMove())] = clockRemaining(sideToMove());
+                s_.turnStart = now;
                 onlinePaused_ = true;
                 notify("Lost the connection to " + onlineName() + ". The game goes on once it's back.", theme().warning);
                 break;
             case Kind::PeerBack:
                 o.retryUntil = {};
-                if (onlinePaused_) turnStart_ = now;
+                if (onlinePaused_) s_.turnStart = now;
                 onlinePaused_ = false;
                 notify(onlineName() + " is back", theme().success);
                 break;

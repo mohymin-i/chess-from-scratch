@@ -16,9 +16,10 @@
 //   | status bar: whose move, clocks, bot thinking, theme                 |
 //   +----------------------------------------------------------------------+
 //
-// The same workbench plays three games (variant.h). Standard chess and Chess960 share game_ and everything built for it;
-// Tamerlane chess has its own rules engine and board, in tamerlane_ and app_tamerlane.cpp, and goes without the tools that
-// rest on the standard engine: hints, the tutor, the evaluation and reviews. Playing online is in app_online.cpp.
+// The same workbench plays three games (variant.h). Standard chess and Chess960 share Session::game and everything built
+// for it; Tamerlane chess has its own rules engine and board, in Session::tamerlane and app_tamerlane.cpp, and goes
+// without the tools that rest on the standard engine: hints, the tutor, the evaluation and reviews. Playing online is in
+// app_online.cpp.
 //
 // The side bar has four views picked from the activity bar: Explorer (saved games), Play, Review and Settings.
 // Everything is also reachable from the command palette (Ctrl/Cmd+Shift+P).
@@ -129,9 +130,35 @@ private:
     };
 
     struct TurnClock {
-        std::array<int, 2> remaining{}; // remaining_, turnStart_ and clockStarted_ as they were
+        std::array<int, 2> remaining{}; // s_.remaining, s_.turnStart and s_.clockStarted as they were
         Clock::time_point start;
         bool started = false;
+    };
+
+    // The game on the board and everything that belongs to it, in one place, so it can be set aside for another and
+    // brought back.
+    struct Session {
+        Game game;
+        std::optional<tamerlane::Game> tamerlane; // the game, if it's Tamerlane chess. `game` is then unused
+        std::array<Side, 2> sides;
+        std::array<std::string, 2> names; // from a loaded file; otherwise names come from the sides
+        PgnTags tags;                     // the game's own details: event, date, and what an opened file said about it
+        std::optional<TimeControl> timeControl;
+        std::array<int, 2> remaining{}; // clock time left at the start of the current turn, ms
+        Clock::time_point turnStart = Clock::now();
+        bool clockStarted = false;
+        std::vector<Board> positions; // positions[i] is the board after i moves
+        std::vector<std::string> san; // san[i] is move i in SAN
+        int viewPly = 0;
+        bool flipped = false;
+        bool gameOverDismissed = false;
+        std::filesystem::path openFile; // the file the game came from or was saved to
+        std::string savedText;          // fileText() when the game was last read from a file or saved to one, or ""
+        bool unsaved = false;           // whether it's different now
+        std::optional<GameAnalysis> review;
+        std::uint64_t reviewKey = 0;
+        std::array<Hints, 2> hints; // each player's
+        Tutor tutor;
     };
 
     struct Toast {
@@ -176,17 +203,19 @@ private:
     void rematch();
     void loadGame(const AnyGame& game, const PgnTags& tags, const std::string& source);
     // The game on the board, whichever of the three it is.
-    bool playingTamerlane() const { return tamerlane_.has_value(); }
-    AnyGame currentGame() const { return tamerlane_ ? AnyGame(*tamerlane_) : AnyGame(game_); }
+    bool playingTamerlane() const { return s_.tamerlane.has_value(); }
+    AnyGame currentGame() const { return s_.tamerlane ? AnyGame(*s_.tamerlane) : AnyGame(s_.game); }
     void setGame(const AnyGame& game);
-    GameStatus status() const { return tamerlane_ ? tamerlane_->status() : game_.status(); }
-    Color sideToMove() const { return tamerlane_ ? tamerlane_->position().sideToMove() : game_.board().sideToMove(); }
-    int plies() const { return static_cast<int>(tamerlane_ ? tamerlane_->moves().size() : game_.moves().size()); }
+    GameStatus status() const { return s_.tamerlane ? s_.tamerlane->status() : s_.game.status(); }
+    Color sideToMove() const {
+        return s_.tamerlane ? s_.tamerlane->position().sideToMove() : s_.game.board().sideToMove();
+    }
+    int plies() const { return static_cast<int>(s_.tamerlane ? s_.tamerlane->moves().size() : s_.game.moves().size()); }
     // "12. Nf3", or "12... Nc6" for Black.
     std::string numberedMove(int ply) const;
     // Whether the engine may look at the position: not in Tamerlane chess, which it doesn't know, and not while a game
     // against another person is on, which is between the two of them.
-    bool analysisAllowed() const { return !tamerlane_ && !onlineGameOn(); }
+    bool analysisAllowed() const { return !s_.tamerlane && !onlineGameOn(); }
     bool evalBarShown() const { return settings_.showEvalBar && analysisAllowed(); }
     bool botThinking() const { return botWorker_.busy() || pendingReply_ || tamerlaneWorker_.busy() || tamerlaneReply_; }
     void endGame(const std::function<void(AnyGame&)>& how); // by resigning or the clock
@@ -216,8 +245,8 @@ private:
     int clockRemaining(Color c) const;
     bool clockRunning() const;
     bool humanToMove() const;
-    bool live() const { return viewPly_ == plies(); }
-    const Board& viewedBoard() const { return positions_[tamerlane_ ? 0 : viewPly_]; }
+    bool live() const { return s_.viewPly == plies(); }
+    const Board& viewedBoard() const { return s_.positions[s_.tamerlane ? 0 : s_.viewPly]; }
     void setView(int ply, bool animate);
     const PieceSet& pieceSet() const { return pieceSets_[pieceSetIndex_]; }
     // Finds the bundled and the user's piece sets again, and reloads their files.
@@ -253,7 +282,9 @@ private:
     // What `by` has taken, as small pieces. False if that's nothing.
     bool drawTamerlaneCaptures(ImDrawList* draw, ImVec2 at, float icon, float room, Color by, const Theme& icons);
     void drawTamerlanePieceList();
-    const tamerlane::Position& viewedTamerlane() const { return tamerlane_->positions()[static_cast<std::size_t>(viewPly_)]; }
+    const tamerlane::Position& viewedTamerlane() const {
+        return s_.tamerlane->positions()[static_cast<std::size_t>(s_.viewPly)];
+    }
 
     // ---- Playing online (gui/app_online.cpp) ----
     bool onlineMatch() const { return online_ && online_->started; }
@@ -307,14 +338,14 @@ private:
     bool canAskHint() const;
     void updateHint();
     void stopHint(); // gives up on the one being worked out, which then costs nothing
-    const Hints& hintsToMove() const { return hints_[static_cast<int>(game_.board().sideToMove())]; }
+    const Hints& hintsToMove() const { return s_.hints[static_cast<int>(s_.game.board().sideToMove())]; }
     Hints::Step hintStep() const { return hintsToMove().step(hintKey()); }
     // Tells apart the positions of one game, and the same position reached again later: the engine judges a repeat
     // differently, since it's a step towards a draw. Taking a move back gives the same key again.
     static std::uint64_t positionKey(const Board& board, int ply) {
         return board.hash() ^ (static_cast<std::uint64_t>(ply + 1) << 48);
     }
-    std::uint64_t hintKey() const { return positionKey(game_.board(), static_cast<int>(game_.moves().size())); }
+    std::uint64_t hintKey() const { return positionKey(s_.game.board(), static_cast<int>(s_.game.moves().size())); }
     void showHintToast();
     // Tutor mode (tutor.h): the player's move is looked at before the bot gets its turn, and a clear mistake brings an
     // offer to take it back. The bot and both clocks wait until that's settled, by takeback() or playOn().
@@ -406,20 +437,7 @@ private:
     ImFont* uiFont_ = nullptr;
     ImFont* monoFont_ = nullptr;
 
-    Game game_;
-    std::optional<tamerlane::Game> tamerlane_; // the game on the board, if it's Tamerlane chess. game_ is then unused
-    std::array<Side, 2> sides_;
-    std::array<std::string, 2> names_; // from a loaded file; otherwise names come from the sides
-    PgnTags tags_;                     // the game's own details: event, date, and what an opened file said about it
-    std::optional<TimeControl> timeControl_;
-    std::array<int, 2> remaining_{};  // clock time left at the start of the current turn, ms
-    Clock::time_point turnStart_ = Clock::now();
-    bool clockStarted_ = false;
-    std::vector<Board> positions_;     // positions_[i] is the board after i moves
-    std::vector<std::string> san_;     // san_[i] is move i in SAN
-    int viewPly_ = 0;
-    bool flipped_ = false;
-    bool gameOverDismissed_ = false;
+    Session s_;
     bool gameOverCardShown_ = false; // last frame, so its pop starts when it appears
     double gameOverShownAt_ = -1e9;  // ImGui time
     int checkRipplePly_ = -1;        // the position in check whose ripple has been started, or -1
@@ -428,9 +446,6 @@ private:
     bool openShortcuts_ = false; // popups are opened at the root ID scope, not from inside a menu
     bool openAbout_ = false;
     int promotionFrame_ = -1;    // the frame the promotion picker opened on, whose click it must ignore
-    std::filesystem::path openFile_; // the file the game came from or was saved to
-    std::string savedText_;          // fileText() when the game was last read from a file or saved to one, or ""
-    bool unsaved_ = false;           // whether it's different now
 
     MoveInput input_;
     std::optional<BoardGeometry> lastBoard_; // as drawn on the last frame, or lastTamerlane_
@@ -475,14 +490,10 @@ private:
     AnalysisWorker analysisWorker_;
     std::uint64_t analysisKey_ = 0;
     ReviewWorker reviewWorker_;
-    std::optional<GameAnalysis> review_;
     double reviewShownAt_ = -1e9; // ImGui time the latest review arrived, as its results fade up
-    std::uint64_t reviewKey_ = 0;
-    std::array<Hints, 2> hints_; // each player's
     bool hintThinking_ = false;
     Clock::time_point hintAsked_;
     double hintShownAt_ = -1e9; // ImGui time, for its fade
-    Tutor tutor_;
     TutorWorker tutorWorker_;
     TurnClock turnBefore_;       // the turn the move being looked at was played in, for taking it back
     double tutorShownAt_ = -1e9; // ImGui time the offer appears
