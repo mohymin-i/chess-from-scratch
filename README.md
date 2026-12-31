@@ -179,7 +179,7 @@ The search, the online games and the app's background work use several threads. 
 ```sh
 cmake -S . -B build-tsan -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCHESS_SANITIZE_THREADS=ON
 cmake --build build-tsan --target chess_tests
-for part in table_ threads_ worker_ online analysis; do ./build-tsan/chess_tests $part; done
+for part in table_ threads_ worker_ uci_ online analysis; do ./build-tsan/chess_tests $part; done
 ```
 
 If it stops with "unexpected memory mapping" on Linux, put `setarch -R` in front of the program.
