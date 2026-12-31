@@ -132,13 +132,14 @@ target_sources(chess_tests PRIVATE tests/online_tests.cpp)
 add_library(chess_ui gui/board_view.cpp gui/contrast.cpp gui/eval_graph.cpp gui/exports.cpp gui/font_encoding.cpp
         gui/game_clock.cpp gui/game_file.cpp gui/hints.cpp gui/motion.cpp gui/palette.cpp gui/piece_set.cpp
         gui/practice.cpp gui/settings.cpp gui/sound_synth.cpp gui/tamerlane_view.cpp gui/tutor.cpp
-        gui/wording.cpp gui/workers.cpp)
+        gui/typed_move.cpp gui/wording.cpp gui/workers.cpp)
 target_include_directories(chess_ui PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/gui)
 target_link_libraries(chess_ui PUBLIC chess_core chess_online)
 target_link_libraries(chess_tests PRIVATE chess_ui)
 target_sources(chess_tests PRIVATE tests/contrast_tests.cpp tests/eval_graph_tests.cpp tests/exports_tests.cpp
         tests/game_clock_tests.cpp tests/game_file_tests.cpp tests/gui_logic_tests.cpp
-        tests/piece_set_tests.cpp tests/practice_tests.cpp tests/tutor_tests.cpp tests/worker_tests.cpp)
+        tests/piece_set_tests.cpp tests/practice_tests.cpp tests/tutor_tests.cpp tests/typed_move_tests.cpp
+        tests/worker_tests.cpp)
 target_compile_definitions(chess_tests PRIVATE CHESS_SOURCE_ASSETS="${CMAKE_SOURCE_DIR}/assets")
 
 option(CHESS_GUI "Build the graphical app if SDL3 is available" ON)

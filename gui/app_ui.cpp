@@ -18,6 +18,7 @@
 #include "san.h"
 #include "savegame.h"
 #include "type_scale.h"
+#include "typed_move.h"
 #include "widgets.h"
 #include "wording.h"
 
@@ -703,6 +704,7 @@ void App::drawMenuBar() {
                             plies() > 0 || proposed_ || tamerlaneProposed_)) {
             takeback();
         }
+        if (ImGui::MenuItem("Type a Move", "M", false, !over)) typeMove();
         if (ImGui::MenuItem("Hint", "H", false, canAskHint())) askHint();
         if (ImGui::MenuItem("Offer a Draw", nullptr, false, !over && plies() > 0 && !practice_)) offerDraw();
         if (ImGui::MenuItem("Resign", nullptr, false, !over && !practice_)) {
@@ -1608,6 +1610,10 @@ void App::drawEditor(ImVec2 pos, ImVec2 size) {
             if (pressed) playFromHere();
         }
     }
+    if (live() && !status().isOver() && (s_.sides[0].human() || s_.sides[1].human())) {
+        drawMoveField(pos.x + px(16) + ImGui::CalcTextSize(crumbs.c_str()).x + px(16), pos.x + size.x - px(16), crumbY,
+                      crumbH);
+    }
     ImGui::PopFont();
 
     const float contentY = crumbY + crumbH;
@@ -1615,6 +1621,77 @@ void App::drawEditor(ImVec2 pos, ImVec2 size) {
     drawBoardArea(ImVec2(pos.x, contentY), ImVec2(size.x - movesW, pos.y + size.y - contentY));
     if (movesW > 0) drawMovesColumn(ImVec2(pos.x + size.x - movesW, contentY), ImVec2(movesW, pos.y + size.y - contentY));
     ImGui::End();
+}
+
+void App::drawMoveField(float left, float right, float y, float height) {
+    const Theme& t = theme();
+    const float w = px(150);
+    if (right - w < left) return;
+    const int frame = ImGui::GetFrameCount();
+    // Back from an earlier position, or the next game: carry on typing if that's what the player was doing.
+    if (moveFieldUsed_ && moveFieldFrame_ != frame - 1) focusMoveField_ = true;
+    moveFieldFrame_ = frame;
+    if (std::exchange(focusMoveField_, false)) ImGui::SetKeyboardFocusHere();
+    const float h = std::round(ImGui::GetTextLineHeight() + px(8));
+    ImGui::SetCursorScreenPos(ImVec2(right - w, y + std::round((height - h) / 2)));
+    ImGui::SetNextItemWidth(w);
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(px(8), px(4)));
+    if (!moveProblem_.empty()) ImGui::PushStyleColor(ImGuiCol_Border, t.warning);
+    const bool entered = ImGui::InputTextWithHint("##move", "Type a move (M)", moveText_, sizeof moveText_,
+                                                  ImGuiInputTextFlags_EnterReturnsTrue);
+    if (!moveProblem_.empty()) ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
+    focusRing();
+    moveFieldUsed_ = ImGui::IsItemActive() || entered; // Enter lets go of the keyboard
+    if (ImGui::IsItemEdited()) moveProblem_.clear();
+    if (!moveProblem_.empty()) {
+        ImGui::SetNextWindowPos(ImVec2(right, ImGui::GetItemRectMax().y + px(5)), ImGuiCond_Always, ImVec2(1, 0));
+        ImGui::PushStyleColor(ImGuiCol_WindowBg, ImGui::GetStyle().Colors[ImGuiCol_PopupBg]);
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(px(10), px(6)));
+        ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 1.0f);
+        ImGui::Begin("##moveProblem", nullptr,
+                     ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoSavedSettings |
+                         ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_AlwaysAutoResize);
+        ImGui::PopStyleVar(2);
+        ImGui::PopStyleColor();
+        ImGui::TextUnformatted(moveProblem_.c_str());
+        ImGui::End();
+    }
+    if (!entered) return;
+    focusMoveField_ = true; // for the next move
+    if (moveText_[0]) playTypedMove();
+    else pressedEnter();
+}
+
+void App::playTypedMove() {
+    if (!humanToMove() || s_.tutor.waiting()) {
+        moveProblem_ = "It isn't your turn yet"; // the move stays in the field
+        return;
+    }
+    cancelProposed();
+    const auto play = [&](const auto& typed, const auto& how) {
+        moveProblem_ = typed.problem;
+        if (!typed.move) return;
+        moveText_[0] = 0;
+        how(*typed.move);
+    };
+    if (s_.tamerlane) {
+        play(readTypedMove(s_.tamerlane->position(), moveText_),
+             [this](tamerlane::Move move) { proposeTamerlaneMove(move, true); });
+    } else {
+        play(readTypedMove(s_.game.board(), moveText_), [this](Move move) { playOrPropose(move, true); });
+    }
+}
+
+void App::typeMove() {
+    if (!live()) setView(plies(), false);
+    focusMoveField_ = true;
+}
+
+void App::pressedEnter() {
+    if (s_.tutor.offering() && live()) takeback();
+    else if (practice_ && !proposed_) practiceEnter();
+    else confirmProposed();
 }
 
 void App::drawMovesColumn(ImVec2 pos, ImVec2 size) {
@@ -2141,6 +2218,7 @@ void App::buildCommands() {
     add("Game: Rematch", "", [this] { rematch(); });
     add("Game: Play from Here", "", [this] { playFromHere(); });
     add("Game: Take Back", keys(true, false, "Z"), [this] { takeback(); });
+    add("Game: Type a Move", "M", [this] { typeMove(); });
     add("Game: Hint", "H", [this] { askHint(); });
     add("Game: Toggle Tutor Mode", "", [this] {
         toggleTutor();
@@ -2282,20 +2360,26 @@ void App::handleShortcuts() {
         styleDirty_ = true;
     }
     // Single keys only when no text field or popup wants them.
-    if (io.WantTextInput || paletteOpen_ || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) return;
+    if (paletteOpen_ || ImGui::IsPopupOpen("", ImGuiPopupFlags_AnyPopupId)) return;
+    // The field for typing moves has no use for the arrow keys while it's empty.
+    const bool typing = io.WantTextInput;
+    if (typing && !(moveFieldUsed_ && moveFieldFrame_ == ImGui::GetFrameCount() - 1 && !moveText_[0])) return;
     const int last = plies();
     if (ImGui::IsKeyPressed(ImGuiKey_LeftArrow)) setView(s_.viewPly - 1, false);
     if (ImGui::IsKeyPressed(ImGuiKey_RightArrow)) setView(s_.viewPly + 1, true);
     if (ImGui::IsKeyPressed(ImGuiKey_Home, false) || ImGui::IsKeyPressed(ImGuiKey_UpArrow, false)) setView(0, false);
     if (ImGui::IsKeyPressed(ImGuiKey_End, false) || ImGui::IsKeyPressed(ImGuiKey_DownArrow, false)) setView(last, false);
-    if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !io.KeyCtrl && !io.KeySuper) s_.flipped = !s_.flipped;
-    if (ImGui::IsKeyPressed(ImGuiKey_H, false) && !io.KeyCtrl && !io.KeySuper) askHint();
-    if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
-        if (s_.tutor.offering() && live()) takeback();
-        else if (practice_ && !proposed_) practiceEnter();
-        else confirmProposed();
+    if (!typing) {
+        if (ImGui::IsKeyPressed(ImGuiKey_M, false) && !io.KeyCtrl && !io.KeySuper) typeMove();
+        if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !io.KeyCtrl && !io.KeySuper) s_.flipped = !s_.flipped;
+        if (ImGui::IsKeyPressed(ImGuiKey_H, false) && !io.KeyCtrl && !io.KeySuper) askHint();
+        if (ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false)) {
+            pressedEnter();
+        }
     }
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false)) {
+        // Escape also leaves a text field. It says no to a question first, and the player goes on typing.
+        if (typing && (proposed_ || tamerlaneProposed_ || s_.tutor.offering())) focusMoveField_ = true;
         if (s_.tutor.offering() && live()) playOn();
         input_.reset();
         tamerlaneInput_.reset();
@@ -2537,7 +2621,7 @@ void App::drawModals() {
         const std::pair<std::string, std::string> rows[] = {
             {"Command palette", keys(true, true, "P")}, {"New game", keys(true, false, "N")},
             {"Open / Save", keys(true, false, "O") + " / " + keys(true, false, "S")},
-            {"Take back", keys(true, false, "Z")}, {"Hint", "H"}, {"Flip board", "F"},
+            {"Type a move", "M"}, {"Take back", keys(true, false, "Z")}, {"Hint", "H"}, {"Flip board", "F"},
             {"Step through moves", "\xe2\x86\x90 \xe2\x86\x92"}, {"Start / latest", "Home / End"},
             {"Evaluation bar", keys(true, false, "E")}, {"Side bar / panel", keys(true, false, "B") + " / " + keys(true, false, "J")},
             {"Copy position / paste", keys(true, true, "C") + " / " + keys(true, true, "V")},

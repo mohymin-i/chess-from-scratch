@@ -93,17 +93,19 @@ void pushScriptedDrags(const App& app, SDL_Window* window, const std::vector<Scr
     }
 }
 
-// Types into whatever has the keyboard, for the CHESS_GUI_TYPE dev hook. A line break is the Enter key. `text` has to
-// last until the events have been handled.
+// Types into whatever has the keyboard, for the CHESS_GUI_TYPE dev hook. "<Return>" presses that key; any name SDL has
+// for a key will do. `text` has to last until the events have been handled.
 void pushScriptedText(SDL_Window* window, const std::string& text) {
     SDL_Event e{};
-    if (text == "\n") {
+    if (text.size() > 2 && text.front() == '<' && text.back() == '>') {
+        const SDL_Keycode key = SDL_GetKeyFromName(text.substr(1, text.size() - 2).c_str());
+        if (key == SDLK_UNKNOWN) std::fprintf(stderr, "No key named %s\n", text.c_str());
         for (const bool down : {true, false}) {
             e = {};
             e.type = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
             e.key.windowID = SDL_GetWindowID(window);
-            e.key.scancode = SDL_SCANCODE_RETURN;
-            e.key.key = SDLK_RETURN;
+            e.key.scancode = SDL_GetScancodeFromKey(key, nullptr);
+            e.key.key = key;
             e.key.down = down;
             SDL_PushEvent(&e);
         }
@@ -204,7 +206,7 @@ int main(int argc, char** argv) {
     //                                     given frame
     //   CHESS_GUI_DRAGS="20:e2e4;40:g1f3"  drag a piece with the mouse, starting on the given frame
     //   CHESS_GUI_DRAGS="20:120,400;40:120,400>200,400"  click a point in the window, or drag between two
-    //   CHESS_GUI_TYPE=$'30:carlsen;40:\n'  type into the text field in use, and press Enter
+    //   CHESS_GUI_TYPE="30:carlsen;40:<Return>"  type into the text field in use, and press a key
     //   CHESS_GUI_ONLINE="host:ABC234"  wait for another app with this join code (on online_port in settings.ini), or
     //   CHESS_GUI_ONLINE="join:127.0.0.1:29960#ABC234"  join one
     const char* screenshotPath = std::getenv("CHESS_GUI_SCREENSHOT");
