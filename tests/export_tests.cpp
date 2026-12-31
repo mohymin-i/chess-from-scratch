@@ -41,6 +41,9 @@ std::vector<std::string> lines(const std::string& text) {
 TEST(export_time_control_tag) {
     CHECK(TimeControl::fromPgnTag("300+3") == (TimeControl{300'000, 3'000}));
     CHECK(TimeControl::fromPgnTag("600") == (TimeControl{600'000, 0}));
+    CHECK(TimeControl::fromPgnTag("604800+3600").has_value());
+    CHECK(!TimeControl::fromPgnTag("9999999").has_value()); // more milliseconds than an int holds
+    CHECK(!TimeControl::fromPgnTag("300+9999999").has_value());
     for (const char* bad : {"", "-", "?", "0", "40/7200", "300+", "+3", "abc", "300+x", "*60", "99999999"}) {
         CHECK(!TimeControl::fromPgnTag(bad).has_value());
     }

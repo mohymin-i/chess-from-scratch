@@ -89,9 +89,9 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
   call a mistake or a blunder), it shows what the move cost you and what was better, and offers to take it back. Enter
   takes it back, Escape plays on, and the bot and both clocks wait meanwhile. Games where the tutor spoke up are marked
   too.
-- Play any of the six bots or a friend, with or without a clock, then review the game: accuracy, a graph of White's
-  winning chances, mistakes in the Problems panel, and the engine's choice for each. Click the graph to go to a move, or
-  drag along it to run through the game.
+- Play any of the six bots or a friend, with no clock, a usual one or your own minutes and seconds, then review the
+  game: accuracy, a graph of White's winning chances, mistakes in the Problems panel, and the engine's choice for each.
+  Click the graph to go to a move, or drag along it to run through the game.
 - Wonder how it could have gone? Step back to any position and press Play from here to start a new game there, against
   the opponent and with the clock chosen in the Play view.
 - See what the opening is called, next to the last move above the board. It goes by the position, so it also knows an

@@ -1,6 +1,7 @@
 #include "game_clock.h"
 
 #include <algorithm>
+#include <iterator>
 #include <string>
 
 int recordedThinkMs(int elapsedMs, bool timed, bool clockStarted) { return timed && !clockStarted ? 0 : elapsedMs; }
@@ -30,4 +31,34 @@ int botPauseMs(int level, std::optional<int> clockMs, int incrementMs) {
     constexpr int HURRY = 5000; // with this little left, every moment goes to the moves
     if (*clockMs <= HURRY) return 0;
     return std::min(pause, (*clockMs - HURRY) / 40 + incrementMs / 2);
+}
+
+namespace {
+// In the order of ClockChoice::LABELS, without the first and the last.
+constexpr TimeControl PRESETS[] = {{60'000, 0},      {180'000, 2'000},  {300'000, 3'000},
+                                   {600'000, 5'000}, {900'000, 10'000}, {1'800'000, 0}};
+static_assert(std::size(PRESETS) + 2 == ClockChoice::LABELS.size());
+} // namespace
+
+ClockChoice::ClockChoice(std::string_view chosen, std::string_view custom) {
+    if (const auto own = TimeControl::fromPgnTag(custom)) setCustom(own->baseMs / 60'000, own->incrementMs / 1000);
+    const std::optional<TimeControl> last = TimeControl::fromPgnTag(chosen);
+    if (!last) return;
+    const auto preset = std::find(std::begin(PRESETS), std::end(PRESETS), *last);
+    if (preset != std::end(PRESETS)) {
+        index_ = static_cast<int>(preset - std::begin(PRESETS)) + 1;
+    } else {
+        index_ = CUSTOM;
+        setCustom(last->baseMs / 60'000, last->incrementMs / 1000);
+    }
+}
+
+void ClockChoice::setCustom(int minutes, int increment) {
+    minutes_ = std::clamp(minutes, 1, MAX_MINUTES);
+    increment_ = std::clamp(increment, 0, MAX_INCREMENT);
+}
+
+std::optional<TimeControl> ClockChoice::timeControl() const {
+    if (index_ <= 0 || index_ > CUSTOM) return std::nullopt;
+    return isCustom() ? custom() : PRESETS[index_ - 1];
 }

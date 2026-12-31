@@ -179,6 +179,7 @@ TEST(gui_settings_round_trip) {
     s.opponent = "Human";
     s.color = 2;
     s.timeControl = "300+3";
+    s.customClock = "420+7";
     s.sideBarWidth = 333;
     s.windowWidth = 1920;
     CHECK(parseSettings(serializeSettings(s)) == s);

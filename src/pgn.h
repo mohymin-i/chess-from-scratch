@@ -41,7 +41,8 @@ struct TimeControl {
     int incrementMs = 0;
 
     std::string toPgnTag() const;
-    // nullopt for "-", "?", anything malformed, and forms this app doesn't play (moves/seconds, sandglass).
+    // nullopt for "-", "?", anything malformed, forms this app doesn't play (moves/seconds, sandglass), and more than a
+    // week for the game or an hour a move, which could add up to more milliseconds than an int holds.
     static std::optional<TimeControl> fromPgnTag(std::string_view tag);
     bool operator==(const TimeControl&) const = default;
 };

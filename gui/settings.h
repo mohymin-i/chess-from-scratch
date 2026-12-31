@@ -37,6 +37,7 @@ struct AppSettings {
     std::string opponent = "Corvid"; // "Human" for two players on one computer
     int color = 0;                   // 0 white, 1 black, 2 random
     std::string timeControl;         // PGN style, "300+3"; empty for no clock
+    std::string customClock = "1200+10"; // the player's own, whether or not it's the one chosen
     std::string variant = "standard"; // a variantKey()
     int chess960Start = -1;           // the start position's number, or -1 for a random one each game
     int tamerlaneSetup = 0;           // a tamerlane::Setup
