@@ -411,3 +411,16 @@ TEST(tamerlane_bots_play_legal_games) {
         }
     }
 }
+
+TEST(tamerlane_pgn_knows_what_a_file_would_lose) {
+    namespace tl = tamerlane;
+    tl::Game game(tl::Setup::Masculine);
+    CHECK(game.play(game.legalMoves()[0], 1500));
+    CHECK(game.play(game.legalMoves()[0]));
+    const std::string text = tl::toPgn(game, {{"White", "Me"}}, std::nullopt);
+    CHECK(!tl::parsePgn(text).extras);
+    CHECK(tl::parsePgn(text + "\n" + text).extras); // a second game
+    std::string noted = text;
+    noted.insert(noted.rfind('*'), "{ a slow start } ");
+    CHECK(tl::parsePgn(noted).extras);
+}

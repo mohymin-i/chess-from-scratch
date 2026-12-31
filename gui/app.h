@@ -50,6 +50,7 @@
 #include "net_link.h"
 #include "online.h"
 #include "pgn.h"
+#include "paths.h"
 #include "piece_renderer.h"
 #include "piece_set.h"
 #include "settings.h"
@@ -71,6 +72,8 @@ public:
     // Instead of frame() while the window is minimized and nothing is drawn: an online game goes on, and clocks run.
     void whileMinimized();
     void handleEvent(const SDL_Event& event);
+    // Opens a PGN or FEN file, given by its path in UTF-8: one the app was started with.
+    void openFile(const std::string& path) { openPath(pathFromUtf8(path)); }
     bool quitRequested() const { return quit_; }
     // Where the middle of a square ("e4", or "k10" in Tamerlane chess) was drawn on the last frame, in window
     // coordinates (for the input dev hook).
@@ -228,8 +231,13 @@ private:
     std::string gameTitle() const;
     std::string statusText() const;
     PgnTags currentTags() const;
+    static PgnTags newGameTags(const std::string& event); // for a game starting now
+    std::string eventName() const;
     void autosave();
     void restoreAutosave();
+    // Another game is about to take this one's place: puts it in the games folder, unless it's saved already or has
+    // hardly begun.
+    void keepGame();
     std::uint64_t gameKey() const;
 
     // ---- Tamerlane chess (gui/app_tamerlane.cpp) ----
@@ -269,11 +277,13 @@ private:
     // A position as FEN text, of whichever game it belongs to. Throws, saying what's wrong with it.
     static AnyGame positionFromText(const std::string& text);
     std::string gameText(bool times) const;
+    std::string fileText() const; // what saving writes
     void openFileDialog();
     void saveFileDialog();
     void openPath(const std::filesystem::path& path);
     void savePath(const std::filesystem::path& path);
     void saveToGamesFolder();
+    std::filesystem::path newGameFile() const; // a name in the games folder that isn't taken; empty without a folder
     void copyPgn();
     void copyFen();
     void pasteFromClipboard();
@@ -395,7 +405,7 @@ private:
     std::optional<tamerlane::Game> tamerlane_; // the game on the board, if it's Tamerlane chess. game_ is then unused
     std::array<Side, 2> sides_;
     std::array<std::string, 2> names_; // from a loaded file; otherwise names come from the sides
-    std::string event_ = "Casual game";
+    PgnTags tags_;                     // the game's own details: event, date, and what an opened file said about it
     std::optional<TimeControl> timeControl_;
     std::array<int, 2> remaining_{};  // clock time left at the start of the current turn, ms
     Clock::time_point turnStart_ = Clock::now();
@@ -414,6 +424,8 @@ private:
     bool openAbout_ = false;
     int promotionFrame_ = -1;    // the frame the promotion picker opened on, whose click it must ignore
     std::filesystem::path openFile_; // the file the game came from or was saved to
+    std::string savedText_;          // fileText() when the game was last read from a file or saved to one, or ""
+    bool unsaved_ = false;           // whether it's different now
 
     MoveInput input_;
     std::optional<BoardGeometry> lastBoard_; // as drawn on the last frame, or lastTamerlane_

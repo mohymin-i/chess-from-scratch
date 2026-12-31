@@ -25,6 +25,10 @@ constexpr int NUM_TIME_CONTROLS = static_cast<int>(std::size(TIME_CONTROLS));
 constexpr const char* HINT_TAGS[] = {"WhiteHints", "BlackHints"};
 constexpr const char* TUTOR_TAGS[] = {"WhiteTutorTips", "BlackTutorTips"};
 
+// In the autosave only: the file the game came from or was saved to, and whether that has all of it.
+constexpr const char* AUTOSAVE_FILE_TAG = "AutosaveFile";
+constexpr const char* AUTOSAVE_SAVED_TAG = "AutosaveSaved";
+
 std::string todayPgnDate() {
     const std::time_t now = std::time(nullptr);
     std::tm local{};
@@ -292,11 +296,12 @@ void App::newGameAsChosen() { newGame(newGameOpponent_, newGameColor_, chosenClo
 
 void App::newGame(int opponent, int color, std::optional<TimeControl> timeControl, GameChoice choice) {
     if (askToLeaveOnline([=, this] { newGame(opponent, color, timeControl, choice); })) return;
+    keepGame();
     cancelPendingPlay();
     reviewWorker_.cancel();
     setGame(startOf(choice));
     names_ = {};
-    event_ = "Casual game";
+    tags_ = newGameTags("Casual game");
     for (Side& s : sides_) s = {};
     flipped_ = false;
     if (opponent > 0 && opponent <= static_cast<int>(builtInBots().size())) {
@@ -316,6 +321,7 @@ void App::newGame(int opponent, int color, std::optional<TimeControl> timeContro
     hints_ = {};
     tutor_ = {};
     openFile_.clear();
+    savedText_ = fileText();
     gameOverDismissed_ = false;
     viewPly_ = 0;
     animation_.reset();
@@ -346,10 +352,13 @@ void App::rematch() {
 
 void App::loadGame(const AnyGame& game, const PgnTags& tags, const std::string& source) {
     if (askToLeaveOnline([=, this] { loadGame(game, tags, source); })) return;
+    keepGame();
     cancelPendingPlay();
     reviewWorker_.cancel();
     setGame(game);
     names_ = {};
+    // A position on its own, from a FEN, starts a new game.
+    tags_ = tags.empty() && game.plies() == 0 ? newGameTags("Casual game") : tagsToKeep(tags);
     for (Side& s : sides_) s = {};
     // A bot is restored only from this app's own saves, which mark it with the standard WhiteType/BlackType tags.
     for (int i = 0; i < 2; ++i) {
@@ -368,7 +377,6 @@ void App::loadGame(const AnyGame& game, const PgnTags& tags, const std::string& 
             names_[i] = *name;
         }
     }
-    if (const std::string* ev = findTag(tags, "Event"); ev && *ev != "?") event_ = *ev;
     flipped_ = sides_[1].human() && !sides_[0].human();
 
     // Clocks pick up where they were: the base time, plus increments, minus the recorded think times.
@@ -401,6 +409,7 @@ void App::loadGame(const AnyGame& game, const PgnTags& tags, const std::string& 
     gameOverDismissed_ = status().isOver();
     animation_.reset();
     tamerlaneAnimation_.reset();
+    savedText_.clear(); // like openFile_: a pasted game isn't in any file
     afterGameChanged();
     if (!source.empty()) notify("Opened " + source, theme().info);
 }
@@ -728,20 +737,30 @@ void App::pollWorkers() {
 
 // ---------- Saving ----------
 
+PgnTags App::newGameTags(const std::string& event) {
+    return {{"Event", event}, {"Site", "Chess from Scratch"}, {"Date", todayPgnDate()}};
+}
+
+std::string App::eventName() const {
+    const std::string* event = findTag(tags_, "Event");
+    return event && !event->empty() && *event != "?" ? *event : "Casual game";
+}
+
 PgnTags App::currentTags() const {
-    PgnTags tags = {{"Event", event_}, {"Site", "Chess from Scratch"}, {"Date", todayPgnDate()},
-                    {"White", playerName(Color::White)}, {"Black", playerName(Color::Black)}};
+    PgnTags tags = tags_;
+    setTag(tags, "White", playerName(Color::White));
+    setTag(tags, "Black", playerName(Color::Black));
     for (int i = 0; i < 2; ++i) {
         if (names_[i].empty()) {
-            tags.push_back({i == 0 ? "WhiteType" : "BlackType", sides_[i].isBot() ? "program" : "human"});
+            setTag(tags, i == 0 ? "WhiteType" : "BlackType", sides_[i].isBot() ? "program" : "human");
         }
     }
-    if (timeControl_) tags.push_back({"TimeControl", timeControl_->toPgnTag()});
+    if (timeControl_) setTag(tags, "TimeControl", timeControl_->toPgnTag());
     // A game played with help says so, wherever the file goes.
     for (int i = 0; i < 2; ++i) {
         const int tips = tutor_.tips(static_cast<Color>(i));
-        if (hints_[i].used() > 0) tags.push_back({HINT_TAGS[i], std::to_string(hints_[i].used())});
-        if (tips > 0) tags.push_back({TUTOR_TAGS[i], std::to_string(tips)});
+        if (hints_[i].used() > 0) setTag(tags, HINT_TAGS[i], std::to_string(hints_[i].used()));
+        if (tips > 0) setTag(tags, TUTOR_TAGS[i], std::to_string(tips));
     }
     return tags;
 }
@@ -756,9 +775,10 @@ std::string App::gameText(bool times) const {
     return toPgn(game_, options);
 }
 
+std::string App::fileText() const { return tamerlane_ ? gameText(true) : savedGameText(game_, currentTags()); }
+
 bool App::writeGame(const std::filesystem::path& path, std::string* error) const {
-    if (tamerlane_) return writeFileAtomically(path, gameText(true), error);
-    return saveGame(game_, currentTags(), path, error);
+    return writeFileAtomically(path, fileText(), error);
 }
 
 int App::openPgn(const std::string& text, const std::string& source) {
@@ -788,13 +808,34 @@ AnyGame App::positionFromText(const std::string& text) {
 }
 
 void App::autosave() {
+    unsaved_ = fileText() != savedText_;
     const std::filesystem::path path = autosavePath();
     if (path.empty()) return;
+    PgnTags tags = currentTags();
+    if (!openFile_.empty()) setTag(tags, AUTOSAVE_FILE_TAG, pathToUtf8(openFile_));
+    if (!unsaved_) setTag(tags, AUTOSAVE_SAVED_TAG, "1");
+    const std::string text =
+        tamerlane_ ? tamerlane::toPgn(*tamerlane_, tags, timeControl_) : savedGameText(game_, tags);
     std::string error;
     static bool warned = false;
-    if (!writeGame(path, &error) && !warned) {
+    if (!writeFileAtomically(path, text, &error) && !warned) {
         warned = true;
         notify("Couldn't autosave: " + error, theme().warning);
+    }
+}
+
+void App::keepGame() {
+    // One move each at least: anything less is a false start.
+    if (!settings_.keepGames || !unsaved_ || plies() < 2) return;
+    const std::filesystem::path path = newGameFile();
+    if (path.empty()) return;
+    std::string error;
+    if (writeGame(path, &error)) {
+        unsaved_ = false;
+        explorerScanned_ = {};
+        notify("Kept your last game in Games", theme().info);
+    } else {
+        notify("Couldn't keep your last game: " + error, theme().danger);
     }
 }
 
@@ -802,17 +843,38 @@ void App::restoreAutosave() {
     const std::filesystem::path path = autosavePath();
     if (path.empty() || !std::filesystem::exists(path)) return;
     std::string error;
+    // What the autosave says about where the game is saved is for here only, not for the files the app writes.
+    std::optional<std::string> file, saved;
+    const auto withoutNotes = [&](PgnTags tags) {
+        if (const std::string* value = findTag(tags, AUTOSAVE_FILE_TAG)) file = *value;
+        if (const std::string* value = findTag(tags, AUTOSAVE_SAVED_TAG)) saved = *value;
+        std::erase_if(tags, [](const auto& tag) {
+            return tag.first == AUTOSAVE_FILE_TAG || tag.first == AUTOSAVE_SAVED_TAG;
+        });
+        return tags;
+    };
     if (const std::optional<std::string> text = readWholeFile(path); text && tamerlane::isTamerlanePgn(*text)) {
         try {
-            openPgn(*text, "");
+            const tamerlane::SavedGame game = tamerlane::parsePgn(*text);
+            loadGame(AnyGame(game.game), withoutNotes(game.tags), "");
         } catch (const std::exception& e) {
             notify(std::string("The last game couldn't be restored: ") + e.what(), theme().warning);
+            return;
         }
-    } else if (std::optional<SavedGame> saved = loadSavedGame(path, &error)) {
-        loadGame(AnyGame(saved->game), saved->tags, "");
+    } else if (const std::optional<SavedGame> game = loadSavedGame(path, &error)) {
+        loadGame(AnyGame(game->game), withoutNotes(game->tags), "");
     } else {
         notify("The last game couldn't be restored: " + error, theme().warning);
+        return;
     }
+    std::error_code ec;
+    if (file && std::filesystem::exists(pathFromUtf8(*file), ec)) {
+        openFile_ = pathFromUtf8(*file);
+        if (saved) savedText_ = fileText();
+    } else if (!file && saved) {
+        savedText_ = fileText(); // a new game, with nothing to save yet
+    }
+    autosave();
 }
 
 std::filesystem::path App::gamesFolder() const {
@@ -824,6 +886,8 @@ void App::savePath(const std::filesystem::path& path) {
     std::string error;
     if (writeGame(path, &error)) {
         openFile_ = path;
+        savedText_ = fileText();
+        autosave(); // which says where the game is saved
         notify("Saved " + pathToUtf8(path.filename()), theme().success);
         explorerScanned_ = {};
     } else {
@@ -831,17 +895,34 @@ void App::savePath(const std::filesystem::path& path) {
     }
 }
 
+std::filesystem::path App::newGameFile() const {
+    const std::filesystem::path dir = gamesFolder();
+    if (dir.empty()) return {};
+    return unusedPath(dir / pathFromUtf8(safeFileName(fileTimestamp() + " " + gameTitle() + ".pgn")));
+}
+
 void App::saveToGamesFolder() {
     if (!openFile_.empty()) {
-        savePath(openFile_);
-        return;
+        std::error_code ec;
+        if (!unsaved_ && std::filesystem::exists(openFile_, ec)) {
+            notify("Already saved in " + pathToUtf8(openFile_.filename()), theme().info);
+            return;
+        }
+        if (safeToReplace(openFile_)) {
+            savePath(openFile_);
+            return;
+        }
     }
-    const std::filesystem::path dir = gamesFolder();
-    if (dir.empty()) {
+    const std::filesystem::path path = newGameFile();
+    if (path.empty()) {
         saveFileDialog();
         return;
     }
-    savePath(dir / pathFromUtf8(safeFileName(fileTimestamp() + " " + gameTitle() + ".pgn")));
+    const std::filesystem::path original = openFile_;
+    savePath(path);
+    if (!original.empty() && openFile_ == path) {
+        notify(pathToUtf8(original.filename()) + " has other games or notes in it, so it was left alone", theme().info);
+    }
 }
 
 void App::openPath(const std::filesystem::path& path) {
@@ -867,6 +948,8 @@ void App::openPath(const std::filesystem::path& path) {
         }
         if (openLeave_) return; // the player is asked about their online game first
         openFile_ = path;
+        savedText_ = fileText();
+        autosave(); // which says where the game is saved
         if (games > 1) notify("The file has " + std::to_string(games) + " games; showing the first", theme().info);
     } catch (const PgnError& e) {
         notify(std::string("Couldn't read the game: ") + e.what(), theme().danger);

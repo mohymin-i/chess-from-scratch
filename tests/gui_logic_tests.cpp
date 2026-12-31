@@ -174,6 +174,7 @@ TEST(gui_settings_round_trip) {
     s.premoves = false;
     s.confirmMoves = true;
     s.tutor = true;
+    s.keepGames = false;
     s.opponent = "Human";
     s.color = 2;
     s.timeControl = "300+3";

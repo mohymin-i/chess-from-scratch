@@ -982,6 +982,9 @@ SavedGame parsePgn(std::string_view text) {
                 const std::size_t from = emt + 6;
                 const std::size_t to = std::min(comment.find(']', from), comment.size());
                 saved.game.setMoveTime(saved.game.moves().size() - 1, parseClock(comment.substr(from, to - from)));
+                saved.extras = saved.extras || emt != 1 || to + 1 != comment.size(); // "{[%emt 0:00:05]}" is all toPgn writes
+            } else {
+                saved.extras = true;
             }
             pos = end + 1;
             continue;
@@ -1008,6 +1011,7 @@ SavedGame parsePgn(std::string_view text) {
                            (now.sideToMove() == Color::White ? " for white" : " for black"));
         }
     }
+    if (text.find_first_not_of(" \t\r\n", pos) != std::string_view::npos) saved.extras = true;
     if (!saved.game.status().isOver()) {
         const bool onTime = tag("Termination") == "time forfeit";
         if (result == "1/2-1/2") saved.game.agreeDraw();

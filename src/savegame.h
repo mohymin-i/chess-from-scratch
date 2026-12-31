@@ -27,6 +27,9 @@ bool writeFileAtomically(const std::filesystem::path& path, std::string_view con
 // The file's contents, or nullopt if it can't be read.
 std::optional<std::string> readWholeFile(const std::filesystem::path& path);
 
+// `wanted` if there's no such file yet, otherwise the first free one of "name (2).pgn", "name (3).pgn" and so on.
+std::filesystem::path unusedPath(const std::filesystem::path& wanted);
+
 struct SavedGame {
     Game game;
     PgnTags tags;
@@ -36,6 +39,19 @@ struct SavedGame {
 // control); they're stored as PGN tags. Result, Termination, SetUp and FEN are always taken from the game, so
 // passing back the tags of a loaded save is safe.
 bool saveGame(const Game& game, const PgnTags& tags, const std::filesystem::path& path, std::string* error = nullptr);
+// What saveGame writes.
+std::string savedGameText(const Game& game, const PgnTags& tags);
+
+// Whether a game that came from this file can be saved over it without losing anything else: the file holds one game and
+// nothing the app doesn't keep (see PgnGame::extras), or isn't there any more. False if it can't be read.
+bool safeToReplace(const std::filesystem::path& path);
+
+// The tags of an opened game to write back when it's saved again: its event, date, ratings and whatever else its file
+// says. Without the ones that describe the game itself (Result, Termination, SetUp, FEN, Variant and, for Tamerlane
+// chess, Arrangement and Position), which always come from the game.
+PgnTags tagsToKeep(const PgnTags& tags);
+// Gives the tag called `name` this value, adding it at the end if there's none.
+void setTag(PgnTags& tags, std::string_view name, std::string value);
 
 // Loads the first game in a PGN file. Returns nullopt for a missing, unreadable or corrupt file, with the reason
 // in `error`. A corrupt save never throws, so a bad file can't stop the app from starting.

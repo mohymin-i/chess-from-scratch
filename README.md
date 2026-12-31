@@ -94,8 +94,10 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
 - Play a friend on another computer: one of you presses Invite a friend and sends the invitation, the other pastes it and
   joins. It works on the same network, over a VPN, or with a forwarded port; there's no server in between yet.
 - The game in progress is saved after every move and comes back when the app reopens. Games save as PGN in the
-  app's data folder and show in the Games view; PGN and FEN files can also be opened, dropped on the window or
-  pasted.
+  app's data folder and show in the Games view; PGN and FEN files can also be opened, dropped on the window, pasted or
+  given on the command line. A game that another one replaces is kept in the Games view too (Settings can turn that
+  off). Saving a game you opened keeps its event, date and ratings, and never writes over a file that has other games,
+  comments or variations in it: you get a copy instead.
 - Themes: GitHub Dark (the default), GitHub Light, VS Code Dark+ and VS Code Light+, plus GitHub Dark Colorblind and
   GitHub Light Colorblind, which don't rely on telling red from green. There's a choice of board colors, and Settings
   says so if a highlight is hard to see on the ones you pick. There's also an interface size setting. The evaluation
