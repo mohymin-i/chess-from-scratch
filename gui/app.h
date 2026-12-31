@@ -44,6 +44,7 @@
 #include "board_view.h"
 #include "bot.h"
 #include "game.h"
+#include "game_clock.h"
 #include "hints.h"
 #include "imgui.h"
 #include "motion.h"
@@ -69,7 +70,8 @@ public:
 
     // Builds and handles the whole interface for one frame.
     void frame();
-    // Instead of frame() while the window is minimized and nothing is drawn: an online game goes on, and clocks run.
+    // Instead of frame() while the window is minimized and nothing is drawn: clocks run, bots play, and so does an
+    // online game.
     void whileMinimized();
     void handleEvent(const SDL_Event& event);
     // Opens a PGN or FEN file, given by its path in UTF-8: one the app was started with.
@@ -192,6 +194,7 @@ private:
     // Charges the mover's clock for a move, starts the other's, and passes the move on in an online game. False if the
     // match won't have the move now, and then it mustn't be played.
     bool finishTurn(Color mover, const std::string& move, std::optional<int> thinkMs, Clock::time_point now);
+    int thinkMsAt(Clock::time_point now) const; // what a move made now is recorded as having taken
     // A move the player picked on the board: played now or, with "Confirm moves" on, shown on the board until they
     // say yes (confirmProposed) or no (cancelProposed).
     void playOrPropose(Move move, bool animate);
@@ -277,7 +280,8 @@ private:
     // A position as FEN text, of whichever game it belongs to. Throws, saying what's wrong with it.
     static AnyGame positionFromText(const std::string& text);
     std::string gameText(bool times) const;
-    std::string fileText() const; // what saving writes
+    std::string fileText() const; // what saving writes: with the clocks as they were when the turn began
+    std::string textWithClocks(PgnTags tags, const std::array<int, 2>& clocks) const;
     void openFileDialog();
     void saveFileDialog();
     void openPath(const std::filesystem::path& path);

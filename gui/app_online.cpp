@@ -38,8 +38,15 @@ std::function<void()> App::wakeUp() const {
 }
 
 void App::whileMinimized() {
+    // The game goes on: a bot still plays its moves, since its clock runs too. Nothing is drawn, so a move that would
+    // be shown gliding is simply there, and a pre-move doesn't wait for it.
+    animation_.reset();
+    tamerlaneAnimation_.reset();
     pollOnline();
+    pollWorkers();
     updateClocks();
+    updateTutor();
+    startBotIfNeeded();
 }
 
 std::string App::onlineName() const {
