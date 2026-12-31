@@ -563,11 +563,14 @@ void App::frame() {
     {
         std::optional<std::filesystem::path> open;
         std::optional<std::filesystem::path> save;
+        std::optional<std::pair<std::filesystem::path, ExportFile>> exported;
         {
             std::lock_guard lock(dialogMutex_);
             open.swap(dialogOpen_);
             save.swap(dialogSave_);
+            exported.swap(dialogExport_);
         }
+        if (exported) writeExport(exported->first, exported->second);
         if (open) openPath(*open);
         if (save) savePath(save->extension().empty() ? save->replace_extension(".pgn") : *save);
     }
@@ -676,6 +679,12 @@ void App::drawMenuBar() {
         if (ImGui::MenuItem("Open...", keys(true, false, "O").c_str())) openFileDialog();
         if (ImGui::MenuItem("Save", keys(true, false, "S").c_str())) saveToGamesFolder();
         if (ImGui::MenuItem("Save As...", keys(true, true, "S").c_str())) saveFileDialog();
+        if (ImGui::BeginMenu("Export")) {
+            if (ImGui::MenuItem("Reviewed Game (PGN)...")) exportAnnotatedGame();
+            if (ImGui::MenuItem("Mistakes to Practice (EPD)...")) exportMistakes();
+            if (ImGui::MenuItem("Table of Saved Games (CSV)...")) exportGameTable();
+            ImGui::EndMenu();
+        }
         ImGui::Separator();
         if (ImGui::MenuItem("Copy Game (PGN)")) copyPgn();
         if (ImGui::MenuItem("Copy Position (FEN)", keys(true, true, "C").c_str())) copyFen();
@@ -829,21 +838,26 @@ void App::drawSideBar(ImVec2 pos, ImVec2 size) {
     ImGui::End();
 }
 
+std::vector<std::filesystem::path> App::savedGameFiles() const {
+    std::vector<std::filesystem::path> files;
+    const std::filesystem::path dir = gamesFolder();
+    std::error_code ec;
+    if (!dir.empty() && std::filesystem::is_directory(dir, ec)) {
+        for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+            const std::string ext = pathToUtf8(entry.path().extension());
+            if (entry.is_regular_file() && (ext == ".pgn" || ext == ".fen")) files.push_back(entry.path());
+        }
+    }
+    std::sort(files.begin(), files.end(), std::greater<>()); // file names start with the date
+    return files;
+}
+
 void App::drawExplorerView() {
     const Theme& t = theme();
     const std::filesystem::path dir = gamesFolder();
     if (Clock::now() - explorerScanned_ > std::chrono::seconds(3)) {
         explorerScanned_ = Clock::now();
-        explorerFiles_.clear();
-        std::error_code ec;
-        if (!dir.empty() && std::filesystem::is_directory(dir, ec)) {
-            for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
-                const std::string ext = pathToUtf8(entry.path().extension());
-                if (entry.is_regular_file() && (ext == ".pgn" || ext == ".fen")) explorerFiles_.push_back(entry.path());
-            }
-        }
-        // Newest first: file names start with the date.
-        std::sort(explorerFiles_.begin(), explorerFiles_.end(), std::greater<>());
+        explorerFiles_ = savedGameFiles();
     }
 
     if (sectionHeader("Open game")) {
@@ -1192,8 +1206,13 @@ void App::drawReviewView() {
             ImGui::ProgressBar(static_cast<float>(reviewWorker_.done()) / total, ImVec2(-1, px(6)), "");
             ImGui::PopStyleColor();
             if (ImGui::Button("Cancel")) reviewWorker_.cancel();
-        } else if (ImGui::Button("Review again")) {
-            startReview();
+        } else {
+            if (ImGui::Button("Review again")) startReview();
+            ImGui::SameLine();
+            if (ImGui::Button("Export...")) exportAnnotatedGame();
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip)) {
+                tip("Save the game with this review in it, to open in other chess programs");
+            }
         }
         ImGui::SetCursorPosY(ImGui::GetCursorPosY() - rise);
         ImGui::PopStyleVar(); // Alpha
@@ -1948,6 +1967,9 @@ void App::buildCommands() {
     add("File: Copy Game (PGN)", "", [this] { copyPgn(); });
     add("File: Copy Position (FEN)", keys(true, true, "C"), [this] { copyFen(); });
     add("File: Paste Game or Position", keys(true, true, "V"), [this] { pasteFromClipboard(); });
+    add("File: Export Reviewed Game (PGN)", "", [this] { exportAnnotatedGame(); });
+    add("File: Export Mistakes to Practice (EPD)", "", [this] { exportMistakes(); });
+    add("File: Export Table of Saved Games (CSV)", "", [this] { exportGameTable(); });
     add("View: Show All Commands", keys(true, true, "P"), [this] {
         paletteOpen_ = true;
         paletteJustOpened_ = true;

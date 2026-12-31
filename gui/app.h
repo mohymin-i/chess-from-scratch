@@ -44,6 +44,7 @@
 #include "analysis.h"
 #include "board_view.h"
 #include "bot.h"
+#include "exports.h"
 #include "game.h"
 #include "game_clock.h"
 #include "hints.h"
@@ -315,6 +316,13 @@ private:
     std::string fileText() const; // what saving writes: with the clocks as they were when the turn began
     std::string textWithClocks(PgnTags tags, const std::array<int, 2>& clocks) const;
     void openFileDialog();
+    // File > Export. Each asks where to put the file, or says why there's nothing to export.
+    void exportAnnotatedGame();
+    void exportMistakes();
+    void exportGameTable();
+    void exportDialog(ExportFile file);
+    std::vector<std::filesystem::path> savedGameFiles() const; // PGN and FEN files in the games folder, newest first
+    void writeExport(const std::filesystem::path& path, const ExportFile& file);
     void saveFileDialog();
     void openPath(const std::filesystem::path& path);
     void savePath(const std::filesystem::path& path);
@@ -542,6 +550,7 @@ private:
     std::mutex dialogMutex_;
     std::optional<std::filesystem::path> dialogOpen_;
     std::optional<std::filesystem::path> dialogSave_;
+    std::optional<std::pair<std::filesystem::path, ExportFile>> dialogExport_; // where to, and what
     std::string windowTitle_;
 };
 

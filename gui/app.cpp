@@ -994,6 +994,82 @@ void App::saveFileDialog() {
     SDL_ShowSaveFileDialog(onOpenDialog, slot, window_, filters, 1, where.empty() ? nullptr : where.c_str());
 }
 
+namespace {
+// An export on its way through the save dialog, which answers later and maybe on another thread.
+struct ExportSlot {
+    std::mutex* mutex;
+    std::optional<std::pair<std::filesystem::path, ExportFile>>* chosen;
+    ExportFile file;
+};
+
+void SDLCALL onExportDialog(void* userdata, const char* const* files, int) {
+    const std::unique_ptr<ExportSlot> slot(static_cast<ExportSlot*>(userdata));
+    if (!files || !files[0]) return;
+    std::lock_guard lock(*slot->mutex);
+    *slot->chosen = {pathFromUtf8(files[0]), std::move(slot->file)};
+}
+} // namespace
+
+void App::exportDialog(ExportFile file) {
+    static const SDL_DialogFileFilter pgn[] = {{"PGN game", "pgn"}};
+    static const SDL_DialogFileFilter epd[] = {{"EPD positions", "epd"}};
+    static const SDL_DialogFileFilter csv[] = {{"CSV table", "csv"}};
+    // Not in the games folder: an export is for another program.
+    const char* documents = SDL_GetUserFolder(SDL_FOLDER_DOCUMENTS);
+    const std::filesystem::path name = pathFromUtf8(safeFileName(file.name));
+    const std::string where = pathToUtf8(documents ? pathFromUtf8(documents) / name : name);
+    const SDL_DialogFileFilter* filter = name.extension() == ".pgn" ? pgn : name.extension() == ".epd" ? epd : csv;
+    auto* slot = new ExportSlot{&dialogMutex_, &dialogExport_, std::move(file)};
+    SDL_ShowSaveFileDialog(onExportDialog, slot, window_, filter, 1, where.c_str());
+}
+
+void App::writeExport(const std::filesystem::path& path, const ExportFile& file) {
+    std::filesystem::path to = path;
+    if (to.extension().empty()) to.replace_extension(pathFromUtf8(file.name).extension());
+    std::string error;
+    if (writeFileAtomically(to, file.text, &error)) notify("Exported " + pathToUtf8(to.filename()), theme().success);
+    else notify("Couldn't export: " + error, theme().danger);
+}
+
+void App::exportAnnotatedGame() {
+    if (!s_.review) {
+        notify("Review the game first: the export has what the review found", theme().info);
+        return;
+    }
+    exportDialog(annotatedGame(s_.game, currentTags(), s_.timeControl, *s_.review));
+}
+
+void App::exportMistakes() {
+    if (!s_.review) {
+        notify("Review the game first, to find the mistakes", theme().info);
+        return;
+    }
+    // Against a bot, the player's own.
+    std::optional<Color> player;
+    if (s_.sides[0].human() != s_.sides[1].human()) player = s_.sides[0].human() ? Color::White : Color::Black;
+    if (std::optional<ExportFile> file = mistakePositions(s_.game, currentTags(), *s_.review, player)) {
+        exportDialog(std::move(*file));
+    } else {
+        notify("There are no mistakes to export", theme().success);
+    }
+}
+
+void App::exportGameTable() {
+    std::vector<std::filesystem::path> files = savedGameFiles();
+    std::erase_if(files, [](const std::filesystem::path& path) { return path.extension() != ".pgn"; });
+    GameTable table = gameTable(files);
+    if (table.games == 0) {
+        notify("There are no saved games to compare yet", theme().info);
+        return;
+    }
+    if (table.leftOut > 0) {
+        notify(std::to_string(table.leftOut) + (table.leftOut == 1 ? " saved game isn't" : " saved games aren't") +
+                   " in the table: it has standard chess and Chess960 only",
+               theme().info);
+    }
+    exportDialog(std::move(table.file));
+}
+
 void App::copyPgn() {
     SDL_SetClipboardText(gameText(true).c_str());
     notify("Game copied (PGN)", theme().info);
