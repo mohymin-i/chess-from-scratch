@@ -25,12 +25,12 @@ _The planned pull requests for this project, in the order they should land. Writ
 - **Milestone 6:** #55-#57 (review with a graph of the winning chances, accuracy, human-like weak bots, practice
   positions), #58 (tutor mode, judged as a game review would, before the bot starts thinking), #59 (autosave, and
   keeping games that another one replaces), #60 (measured bot ratings) and #61 (move confirmation, pre-moves, takebacks, choosing your color,
-  three hints a game, arrows and circles).
+  three hints a game, arrows and circles), and #62 (`chess_uci`, the engine for other chess programs).
 - **Not in the plan:** Chess960 and Tamerlane chess (see [VARIANTS.md](VARIANTS.md)), and playing online, app to app (see
   [MULTIPLAYER.md](MULTIPLAYER.md)). What online play still needs: a server that pairs players up, so nobody has to
   set up a network, encryption with it, and time that's kept somewhere neither player controls.
 - **Not started:** #33 and #34 (piece-set creator, font export) and #36-#38 (theme files, image boards, theme editor).
-  #50 (opening book) and #62 (UCI) wait on decisions.
+  #50 (opening book) waits on a decision.
 
 The CLI version has been scrapped, so the game is graphical.
 
@@ -375,10 +375,10 @@ ratings are approximate.
 Move confirmation (optional), premoves, takebacks against bots, choosing your color, hints (a limited number per
 game, marked as assisted), and right-click arrows and square highlights.
 
-**#62 UCI protocol for the engine** (M, decision)
+**#62 UCI protocol for the engine** (M)
 Lets the engine run inside other chess programs (En Croissant, Cute Chess) and play engine tournaments, which is
-the usual way to measure strength (#48, #60). This is an engine protocol, not a game interface, but it is a small
-command-line program, so it needs a decision given that the CLI version was scrapped.
+the usual way to measure strength (#48, #60). **Decided: yes,** as a small program of its own, `chess_uci`. The CLI
+version was scrapped as a way to play; this isn't one, but an engine protocol for other programs to use.
 
 Sources:
 [Lichess forum: why you prefer Lichess](https://lichess.org/forum/general-chess-discussion/why-you-prefer-lichess-over-chesscom-which-chesscom-features-you-miss-on-lichesscom),

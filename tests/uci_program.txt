@@ -1,0 +1,7 @@
+uci
+setoption name Hash value 8
+isready
+position fen 6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0 1
+go infinite
+stop
+quit
