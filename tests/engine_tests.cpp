@@ -588,3 +588,15 @@ TEST(bot_new_game_clock_and_naturalness_edges) {
     CHECK(moveNaturalness(checkPos, *moveFromUci(checkPos.board(), "f1b5")) >
           moveNaturalness(checkPos, *moveFromUci(checkPos.board(), "f1e2")));
 }
+
+TEST(bot_takes_a_draw_when_it_should) {
+    CHECK(!takesDraw(-900, 5));  // too early, however bad it looks
+    CHECK(takesDraw(-100, 10));
+    CHECK(takesDraw(-search::MATE + 5, 25)); // about to be mated
+    CHECK(!takesDraw(-99, 25));
+    CHECK(!takesDraw(0, 39));
+    CHECK(takesDraw(0, 40));
+    CHECK(takesDraw(20, 60));
+    CHECK(!takesDraw(21, 60));
+    CHECK(!takesDraw(search::MATE - 5, 60));
+}

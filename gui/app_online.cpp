@@ -152,11 +152,7 @@ void App::onlineRematch() {
     if (!online_->session.rematchAsked(false)) notify("Asked " + onlineName() + " for a rematch", theme().info);
 }
 
-void App::offerDraw() {
-    if (!onlineGameOn()) {
-        notify("Draws are offered in online games", theme().info);
-        return;
-    }
+void App::offerDrawOnline() {
     const bool answering = online_->session.drawOffered(false);
     if (online_->session.offerDraw() && !answering) notify("Offered " + onlineName() + " a draw", theme().info);
 }

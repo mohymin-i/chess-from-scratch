@@ -700,7 +700,7 @@ void App::drawMenuBar() {
             takeback();
         }
         if (ImGui::MenuItem("Hint", "H", false, canAskHint())) askHint();
-        if (ImGui::MenuItem("Offer a Draw", nullptr, false, onlineGameOn())) offerDraw();
+        if (ImGui::MenuItem("Offer a Draw", nullptr, false, !over && plies() > 0 && !practice_)) offerDraw();
         if (ImGui::MenuItem("Resign", nullptr, false, !over && !practice_)) {
             if (settings_.confirmResign) resignConfirm_ = true;
             else resign();
@@ -1038,6 +1038,10 @@ void App::drawPlayView() {
             const bool offered = online_->session.drawOffered(true);
             ImGui::BeginDisabled(offered);
             if (ImGui::Button(offered ? "Draw offered###draw" : "Offer a draw###draw")) offerDraw();
+            ImGui::EndDisabled();
+        } else if (!s.isOver()) {
+            ImGui::BeginDisabled(plies() == 0 || practice_.has_value());
+            if (ImGui::Button("Offer a draw")) offerDraw();
             ImGui::EndDisabled();
         }
         if (s_.tamerlane) {
@@ -2252,6 +2256,7 @@ void App::drawModals() {
         modalOpenedAt_ = now;
     };
     open(resignConfirm_, "Resign?");
+    open(drawConfirm_, "Draw?");
     open(openShortcuts_, "Keyboard Shortcuts");
     open(openAbout_, "About");
     open(openLeave_, "Leave?");
@@ -2292,6 +2297,24 @@ void App::drawModals() {
             ImGui::CloseCurrentPopup();
         }
         ImGui::PopStyleColor(3);
+        ImGui::SameLine();
+        if (ImGui::Button("Keep playing", ImVec2(px(130), 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::EndPopup();
+    }
+    place();
+    if (ImGui::BeginPopupModal("Draw?", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoTitleBar)) {
+        ImGui::PushFont(nullptr, type::HEADING);
+        ImGui::TextUnformatted("Agree to a draw?");
+        ImGui::PopFont();
+        ImGui::TextColored(t.textMuted, "Only if both players want it.");
+        ImGui::Spacing();
+        if (status().isOver()) ImGui::CloseCurrentPopup(); // a clock ran out while this was open
+        if (ImGui::Button("Agree", ImVec2(px(110), 0))) {
+            if (!status().isOver()) agreeDraw();
+            ImGui::CloseCurrentPopup();
+        }
         ImGui::SameLine();
         if (ImGui::Button("Keep playing", ImVec2(px(130), 0)) || ImGui::IsKeyPressed(ImGuiKey_Escape)) {
             ImGui::CloseCurrentPopup();

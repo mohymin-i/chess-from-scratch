@@ -197,6 +197,13 @@ std::optional<BotSettings> findBot(std::string_view nameOrLevel) {
     return std::nullopt;
 }
 
+bool takesDraw(int score, int moveNumber) {
+    constexpr int WORSE = -100; // a pawn down, or as good as
+    constexpr int LEVEL = 20;
+    if (moveNumber < 10) return false;
+    return score <= WORSE || (moveNumber >= 40 && score <= LEVEL);
+}
+
 int timeForMove(int remainingMs, int incrementMs, int movesToGo) {
     if (remainingMs <= 0) return 1;
     const int divisor = movesToGo > 0 ? movesToGo + 1 : 30;
