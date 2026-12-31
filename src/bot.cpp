@@ -39,6 +39,7 @@ std::vector<BotSettings> makeBuiltIns() {
     pebble.search.weights.pawnStructure = 60;
     pebble.humanLikeChoice = true;
     pebble.hashMegabytes = 4;
+    pebble.bookPlies = 4;
     bots.push_back(pebble);
 
     BotSettings juniper = make(2, "Juniper",
@@ -54,6 +55,7 @@ std::vector<BotSettings> makeBuiltIns() {
     juniper.search.weights.mobility = 80;
     juniper.humanLikeChoice = true;
     juniper.hashMegabytes = 8;
+    juniper.bookPlies = 6;
     bots.push_back(juniper);
 
     BotSettings corvid = make(3, "Corvid",
@@ -69,6 +71,7 @@ std::vector<BotSettings> makeBuiltIns() {
     corvid.search.weights.mobility = 125;
     corvid.search.contempt = 5;
     corvid.humanLikeChoice = true;
+    corvid.bookPlies = 8;
     bots.push_back(corvid);
 
     BotSettings bastion = make(4, "Bastion",
@@ -84,6 +87,7 @@ std::vector<BotSettings> makeBuiltIns() {
     bastion.search.weights.passedPawns = 120;
     bastion.search.contempt = 10;
     bastion.hashMegabytes = 32;
+    bastion.bookPlies = 10;
     bots.push_back(bastion);
 
     BotSettings tempest = make(5, "Tempest",
@@ -98,6 +102,7 @@ std::vector<BotSettings> makeBuiltIns() {
     tempest.search.weights.mobility = 130;
     tempest.search.contempt = 30;
     tempest.hashMegabytes = 64;
+    tempest.bookPlies = 12;
     bots.push_back(tempest);
 
     BotSettings zenith = make(6, "Zenith",
@@ -111,6 +116,7 @@ std::vector<BotSettings> makeBuiltIns() {
     zenith.search.contempt = 15;
     zenith.hashMegabytes = 128;
     zenith.threads = 0;
+    zenith.bookPlies = 16;
     bots.push_back(zenith);
 
     return bots;
@@ -174,6 +180,7 @@ BotSettings BotSettings::validated() const {
     s.candidateDepth = std::clamp(s.candidateDepth, 0, s.maxDepth);
     s.openingVarietyPlies = std::clamp(s.openingVarietyPlies, 0, 40);
     s.openingVarietyMargin = std::clamp(s.openingVarietyMargin, 0, 200);
+    s.bookPlies = std::clamp(s.bookPlies, 0, 100);
     s.hashMegabytes = std::clamp(s.hashMegabytes, 1, 1024);
     s.threads = s.threads <= 0 ? search::defaultThreads() : std::min(s.threads, search::MAX_THREADS);
     s.search.contempt = std::clamp(s.search.contempt, -200, 200);
@@ -234,6 +241,13 @@ Move Bot::chooseMove(const Game& game, std::optional<int> clockMs, int increment
     last_ = SearchResult{};
     if (game.status().isOver()) return Move(); // that includes having no legal moves
     const Board& board = game.board();
+    if (book_ && gamePly(board) < settings_.bookPlies) {
+        if (const std::optional<Move> known = book_->pick(board, rng_)) {
+            last_.bestMove = *known;
+            last_.pv = {*known};
+            return *known;
+        }
+    }
     const SearchLimits l = limits(clockMs, incrementMs);
 
     int margin = settings_.randomMargin;

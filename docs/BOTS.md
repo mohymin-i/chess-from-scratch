@@ -113,6 +113,7 @@ Move m = bot.chooseMove(game);
 | `candidateDepth` | Search depth used when choosing among candidates (defaults to `maxDepth`). It caps the whole search for those moves, so a time limit only matters if the bot reaches this depth in less time. |
 | `humanLikeChoice` | When settling for a less-than-best move, prefer natural ones (recaptures, development, castling, checks) over aimless king walks, early edge-pawn pushes, early queen trips and moving a piece twice. On for levels 1-3. |
 | `openingVarietyPlies`, `openingVarietyMargin` | Lets even full-strength bots vary their first few moves so games don't repeat. |
+| `bookPlies` | How many plies (both sides' moves) the bot plays from the opening book, if it's given one. |
 | `search.weights` | Percent scales for evaluation terms: `material`, `pieceSquare`, `mobility`, `kingSafety`, `pawnStructure`, `passedPawns`. This is where the personalities come from. |
 | `search.contempt` | How many centipawns worse than equal a draw is for the bot. Positive values make it avoid repetitions. |
 | `search.nullMovePruning`, `lateMoveReductions`, `futilityPruning` | Search features. They're on by default and only worth turning off for testing. |
@@ -121,6 +122,32 @@ Move m = bot.chooseMove(game);
 
 `BotSettings::validated()` clamps every field into a working range, so a hand-edited bot can't break the engine.
 A bot with no limits at all gets a 1-second time limit.
+
+## Opening book
+
+The bots play their first moves from a book: the moves people chose in real games, each as likely as it was common. So
+their games open like real ones, and not always the same way. Pebble knows 4 plies, Juniper 6, Corvid 8, Bastion 10,
+Tempest 12 and Zenith 16; after that, or as soon as you play something the book doesn't have, they think for themselves.
+
+The book is `assets/openings.txt`, a text file with a move and its number of games on each line (`src/book.h` explains
+it). Without the file the bots simply think from the first move. It comes from the games played on Lichess in December
+2014, which Lichess has [put in the public domain](https://database.lichess.org). Of 1,350,176 games it uses 18,607:
+those where both players were rated 2000 or higher and had at least 3 minutes, except 220 where they played on after a
+threefold repetition, which ends a game here. `chess_book` made it, and makes one
+from any other collection of games in PGN:
+
+```sh
+zstd -dc lichess_db_standard_rated_2014-12.pgn.zst | ./build-release/chess_book assets/openings.txt \
+    --min-rating 2000 --min-seconds 180 --min-games 5 --min-share 3 --max-loss 150
+```
+
+It leaves out games against programs, variants and abandoned games, and rare moves: here, those in fewer than 5 games
+or in less than 3% of the games that reached the position. With `--max-loss` it also asks this project's own engine
+about every move and leaves out clear mistakes. Don't set that too low. The engine only takes a quick look, and it
+underrates openings that give something up for later: at 60 centipawns it threw out the Open Sicilian and the King's
+Indian, and at 100 the King's Gambit.
+
+`Bot::setBook(&book)` gives a bot its book. `chess_ratings` doesn't, so the measured ratings are for the bots' own play.
 
 ## Playing with a clock
 

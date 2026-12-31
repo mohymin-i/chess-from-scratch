@@ -91,6 +91,7 @@ App::App(SDL_Window* window, AppSettings settings, float displayScale)
     for (int i = 0; i < static_cast<int>(pieceSets_.size()); ++i) {
         if (pieceSets_[i].id == settings_.pieceSet && i != pieceSetIndex_) choosePieceSet(i, false);
     }
+    loadOpeningBook();
     restoreAutosave();
     if (s_.positions.empty()) {
         newGame(newGameOpponent_, newGameColor_, TimeControl::fromPgnTag(settings_.timeControl), chosenGame());
@@ -502,6 +503,24 @@ void App::scanPieceSets() {
     buildCommands();
 }
 
+void App::loadOpeningBook() {
+    std::vector<std::filesystem::path> folders;
+    if (const char* base = SDL_GetBasePath()) folders.push_back(pathFromUtf8(base) / "assets");
+#ifdef CHESS_SOURCE_ASSETS
+    folders.push_back(pathFromUtf8(CHESS_SOURCE_ASSETS)); // running from the build folder
+#endif
+    for (const std::filesystem::path& folder : folders) {
+        const std::optional<std::string> text = readWholeFile(folder / "openings.txt");
+        if (!text) continue;
+        try {
+            book_ = OpeningBook::read(*text);
+            return;
+        } catch (const BookError& e) {
+            SDL_Log("Can't use the opening book in %s: %s", pathToUtf8(folder).c_str(), e.what());
+        }
+    }
+}
+
 void App::choosePieceSet(int index, bool tellUser) {
     if (index < 0 || index >= static_cast<int>(pieceSets_.size())) return;
     const PieceSet& set = pieceSets_[index];
@@ -709,6 +728,7 @@ void App::startBotIfNeeded() {
         botStarted_ = Clock::now();
         return;
     }
+    side.engine->setBook(&book_);
     botWorker_.start(*side.engine, s_.game, clock, s_.timeControl ? s_.timeControl->incrementMs : 0, ticket_);
     botStarted_ = Clock::now();
 }

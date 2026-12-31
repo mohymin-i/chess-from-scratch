@@ -17,7 +17,8 @@ _The planned pull requests for this project, in the order they should land. Writ
 - **Milestone 5:** #41-#49: evaluation v1 and v2, search with move ordering, a transposition table, pruning and
   reductions, several threads for Zenith and the analysis (not in the original plan), background thinking, six bots
   (see [BOTS.md](BOTS.md)), and the testing harness (`chess_bench` for speed and a bench signature, `chess_ratings` for
-  matches with error margins), and #51 (evaluation bar, best line and hints).
+  matches with error margins), #50 (an opening book made from public games) and #51 (evaluation bar, best line and
+  hints).
 - **The engine in other chess programs:** #62 (`chess_uci`, a small program that speaks UCI).
 - **Tooling:** CI on macOS, Linux and Windows (#5); property tests that feed damaged FEN and PGN to the parsers (#52 without
   libFuzzer); benchmarks with performance floors (#53 without a coverage report); packaging and releases (#54: a
@@ -31,7 +32,6 @@ _The planned pull requests for this project, in the order they should land. Writ
   [MULTIPLAYER.md](MULTIPLAYER.md)). What online play still needs: a server that pairs players up, so nobody has to
   set up a network, encryption with it, and time that's kept somewhere neither player controls.
 - **Not started:** #33 and #34 (piece-set creator, font export) and #36-#38 (theme files, image boards, theme editor).
-  #50 (opening book) waits on a decision.
 
 The CLI version has been scrapped, so the game is graphical.
 
@@ -48,7 +48,7 @@ The CLI version has been scrapped, so the game is graphical.
 | Graphics library | #22 | **Decided: SDL3 + Dear ImGui** (SDL renderer backend, ImGui fetched by CMake). Original recommendation: **SFML 3** for drawing, PNG loading and TrueType text (FreeType is built in), plus **Dear ImGui** (via ImGui-SFML) for menus, settings and the theme editor. Both fit the spec's "graphics libraries" allowance and install through CMake `FetchContent`. Alternatives: raylib (simpler, C API) or SDL3 (needs separate image and font add-ons). |
 | Theme and manifest file format | #33, #39 | Use a JSON library such as nlohmann/json, which the spec allows as a non-chess library, or a hand-written `key = value` parser. JSON handles nested data such as glyph maps better. |
 | License | #5 | MIT unless you have a reason otherwise. Bundled fonts and images each need a license that permits redistribution. |
-| Opening book | #50 | Defer. See #50 for how it interacts with the spec's rules. |
+| Opening book | #50 | **Decided: made by our own code from public games.** See #50 for how it interacts with the spec's rules. |
 
 ---
 
@@ -297,10 +297,10 @@ command that measures positions searched per second. Every strength PR has to pr
 Limit depth, time or nodes, and add controlled randomness and deliberate mistakes at lower levels. Give the bots
 names and playing styles, and make the strongest genuinely hard, per the spec's goal.
 
-**#50 Opening book** (M, decision)
-Variety in the opening. Options: a small book you build by hand, or one your own code extracts from public game
-databases. The spec forbids other people's chess tools, so a book built by your own code from public games is
-probably fine, but that's your call.
+**#50 Opening book** (M)
+Variety in the opening, and first moves like the ones people play. **Decided:** a book that this project's own code
+(`chess_book`) extracts from public games, since the spec forbids other people's chess tools but not public
+information.
 
 **#51 Analysis mode** (M) · needs #47, #25
 An evaluation bar, the engine's best line, and a hint button during play.
