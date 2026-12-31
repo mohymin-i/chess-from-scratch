@@ -10,6 +10,7 @@
 #include "app.h"
 #include "contrast.h"
 #include "type_scale.h"
+#include "widgets.h"
 #include "wording.h"
 #include "movegen.h"
 #include "pieces.h"
@@ -696,8 +697,8 @@ void App::drawEvalBar(ImDrawList* draw, ImVec2 pos, ImVec2 size) {
     const float whiteShare = std::clamp(shown, 2.0f, 98.0f) / 100;
     const float whiteH = size.y * whiteShare;
     const ImVec2 p1(pos.x + size.x, pos.y + size.y);
-    const ImU32 blackCol = toU32(ImVec4(0.17f, 0.17f, 0.18f, 1));
-    const ImU32 whiteCol = toU32(ImVec4(0.93f, 0.93f, 0.92f, 1));
+    const ImU32 blackCol = toU32(BLACK_SHARE);
+    const ImU32 whiteCol = toU32(WHITE_SHARE);
     draw->AddRectFilled(pos, p1, blackCol, px(3));
     if (s_.flipped) draw->AddRectFilled(pos, ImVec2(p1.x, pos.y + whiteH), whiteCol, px(3), ImDrawFlags_RoundCornersTop);
     else draw->AddRectFilled(ImVec2(pos.x, p1.y - whiteH), p1, whiteCol, px(3), ImDrawFlags_RoundCornersBottom);

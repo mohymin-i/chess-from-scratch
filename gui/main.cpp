@@ -22,8 +22,8 @@ namespace {
 // A mouse drag for the CHESS_GUI_DRAGS dev hook: press on `from` on frame `frame`, let go over `to` a few frames later.
 struct ScriptedDrag {
     int frame = 0;
-    std::string from; // "e2", or "k10" on the bigger board of Tamerlane chess
-    std::string to;
+    std::string from; // "e2", or "k10" on the bigger board of Tamerlane chess, or a point in the window: "120,400"
+    std::string to;   // the same as `from` for a click
 };
 
 std::vector<ScriptedDrag> parseScriptedDrags(const std::string& text) {
@@ -36,7 +36,12 @@ std::vector<ScriptedDrag> parseScriptedDrags(const std::string& text) {
         const std::size_t colon = item.find(':');
         const auto isLetter = [](char c) { return c >= 'a' && c <= 'z'; };
         ScriptedDrag d;
-        if (colon != std::string::npos) {
+        if (colon != std::string::npos && item.find(',') != std::string::npos) {
+            d.frame = std::atoi(item.substr(0, colon).c_str());
+            const std::size_t arrow = std::min(item.find('>'), item.size());
+            d.from = item.substr(colon + 1, arrow - colon - 1);
+            d.to = arrow < item.size() ? item.substr(arrow + 1) : d.from;
+        } else if (colon != std::string::npos) {
             d.frame = std::atoi(item.substr(0, colon).c_str());
             std::size_t second = colon + 2;
             while (second < item.size() && !isLetter(item[second])) ++second;
@@ -54,8 +59,10 @@ std::vector<ScriptedDrag> parseScriptedDrags(const std::string& text) {
 void pushScriptedDrags(const App& app, SDL_Window* window, const std::vector<ScriptedDrag>& drags, int frame) {
     constexpr int DRAG_FRAMES = 4;
     const SDL_WindowID id = SDL_GetWindowID(window);
-    const auto mouse = [&](const std::string& sq, Uint32 type) {
-        const std::optional<ImVec2> at = app.squareCenter(sq);
+    const auto mouse = [&](const std::string& where, Uint32 type) {
+        ImVec2 point;
+        const bool given = std::sscanf(where.c_str(), "%f,%f", &point.x, &point.y) == 2;
+        const std::optional<ImVec2> at = given ? point : app.squareCenter(where);
         if (!at) return;
         SDL_Event e{};
         e.type = type;
@@ -159,6 +166,7 @@ int main(int argc, char** argv) {
     //   CHESS_GUI_COMMAND="name;90:name"  run command-palette commands at startup, e.g. "Game: Review Game", or on the
     //                                     given frame
     //   CHESS_GUI_DRAGS="20:e2e4;40:g1f3"  drag a piece with the mouse, starting on the given frame
+    //   CHESS_GUI_DRAGS="20:120,400;40:120,400>200,400"  click a point in the window, or drag between two
     //   CHESS_GUI_ONLINE="host:ABC234"  wait for another app with this join code (on online_port in settings.ini), or
     //   CHESS_GUI_ONLINE="join:127.0.0.1:29960#ABC234"  join one
     const char* screenshotPath = std::getenv("CHESS_GUI_SCREENSHOT");
