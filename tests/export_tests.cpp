@@ -420,3 +420,11 @@ TEST(export_inaccuracy_mistake_variation_fallback_and_epd_edges) {
     CHECK(has(epd, "dm -2;"));
     CHECK(has(epd, "bm c5; am e5;"));
 }
+
+TEST(export_table_never_holds_a_formula) {
+    Game game;
+    CHECK(game.playUci("e2e4"));
+    const PgnTags tags = {{"White", "=1+1"}, {"Black", "@SUM(A1)"}, {"Event", "A-B"}};
+    const std::string csv = exportSummaryCsv({{&game, tags, std::nullopt, nullptr}});
+    CHECK(has(csv, "A-B,????.??.??,'=1+1,'@SUM(A1),"));
+}

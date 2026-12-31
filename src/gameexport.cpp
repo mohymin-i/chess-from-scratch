@@ -36,6 +36,15 @@ std::string tagValue(const PgnTags& tags, std::string_view name, const char* fal
     return value ? *value : fallback;
 }
 
+// The same for a table. A name like "=HYPERLINK(...)" in a downloaded game would run as a formula when a spreadsheet
+// opens the file, so anything that looks like one gets the apostrophe that marks plain text.
+std::string tagCell(const PgnTags& tags, std::string_view name, const char* fallback) {
+    std::string value = tagValue(tags, name, fallback);
+    constexpr std::string_view FORMULA_STARTS = "=+-@\t\r";
+    if (!value.empty() && FORMULA_STARTS.find(value.front()) != std::string_view::npos) value.insert(0, "'");
+    return value;
+}
+
 std::string fixed(double value, int decimals) {
     char buffer[32];
     std::snprintf(buffer, sizeof buffer, "%.*f", decimals, value);
@@ -249,10 +258,10 @@ std::string exportSummaryCsv(const std::vector<GameSummaryInput>& games) {
         const bool blackFirst = g.startingBoard().sideToMove() == Color::Black;
         const int fullMoves = (plies + (blackFirst ? 1 : 0) + 1) / 2;
         std::vector<std::string> row = {
-            tagValue(in.tags, "Event", "?"),
-            tagValue(in.tags, "Date", "????.??.??"),
-            tagValue(in.tags, "White", "?"),
-            tagValue(in.tags, "Black", "?"),
+            tagCell(in.tags, "Event", "?"),
+            tagCell(in.tags, "Date", "????.??.??"),
+            tagCell(in.tags, "White", "?"),
+            tagCell(in.tags, "Black", "?"),
             resultToken(status),
             terminationText(status),
             in.timeControl ? in.timeControl->toPgnTag() : "-",

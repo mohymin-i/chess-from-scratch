@@ -111,7 +111,9 @@ running. Every action is in the command palette (`Ctrl/Cmd+Shift+P`).
 ## Export formats
 
 Games can be exported for analysis in Lichess, ChessBase, En Croissant, Scid or any other chess program, and
-compared side by side in a spreadsheet:
+compared side by side in a spreadsheet. Saving writes plain PGN; File > Export has the rest: the game with its review
+written in, the positions you made mistakes in, and a table of all your saved games. The table has the accuracy and
+mistake columns too, but they stay empty, since reviews aren't saved with the games.
 
 | What | Format | Details |
 |---|---|---|
